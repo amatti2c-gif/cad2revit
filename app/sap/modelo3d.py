@@ -30,7 +30,8 @@ TOL = 0.003                     # m: puntos que caen sobre una barra (para parti
 TOL_NUDO = 0.02                 # m: puntos a menos de esta distancia son el mismo nudo (evita tramos de pocos mm que
                                 # dejan la rigidez mal condicionada: uniones de Revit con 1 a 2 cm de desfase)
 TOL_UNION = 0.10                # m: barras que pasan a menos de esto se unen (excentricidades de modelación en Revit)
-R_CONVERGENCIA = 0.20           # m: 3 o más extremos de barras a menos de esto convergen a un mismo nudo
+R_CONVERGENCIA = 0.12           # m: 3 o más extremos de barras a menos de esto convergen a un mismo nudo (menos que
+                                # la separación de barandas o costaneras paralelas, ~20 cm)
 
 
 @dataclass
@@ -73,10 +74,12 @@ def _seccion3d(m: dict, s: dict, avisos: list, cambios: dict | None = None) -> s
     d = dict(m.get("dims") or {})
     cam = (cambios or {}).get(nombre) or {}
     txt = str(m.get("seccion") or "") + " " + str(m.get("familia") or "")
-    circ = re.search(r"(?:\bD|Ø|ø|diam\w*\s*)\s*(\d+(?:[.,]\d+)?)\s*(mm)?", txt, re.I) if re.search(r"circ|tubo|pipe|Ø|ø|\bD\d", txt, re.I) else None
+    es_circ = bool(re.search(r"circ|tubo|pipe|redond|Ø|ø|\bD\d", txt, re.I)) or ("D" in d and "bf" not in d)
+    circ = (re.search(r"(?:\bD|Ø|ø|diam\w*\s*)\s*(\d+(?:[.,]\d+)?)\s*(mm)?", txt, re.I) or
+            re.search(r"(\d+(?:[.,]\d+)?)\s*mm", txt, re.I)) if es_circ else None
     caja = re.search(r"(\d+(?:[.,]\d+)?)\s*[xX×]\s*(\d+(?:[.,]\d+)?)\s*[xX×]\s*(\d+(?:[.,]\d+)?)(?!\s*[xX×])", txt)
     mm = lambda v: float(str(v).replace(",", ".")) / 1000                                    # noqa: E731
-    if cam.get("forma") == "Pipe" or ("D" in cam) or (circ and not cam.get("forma")):
+    if cam.get("forma") == "Pipe" or ("D" in cam) or ((circ or (es_circ and "D" in d)) and not cam.get("forma")):
         D_nom = mm(circ.group(1)) if circ else None
         D_fam = d.get("D") or (d.get("d") if not D_nom else None)
         D = cam.get("D") or cam.get("d") or (D_nom if D_nom and (not D_fam or abs(D_fam - D_nom) > 0.2 * D_nom) else D_fam) or 0.1
