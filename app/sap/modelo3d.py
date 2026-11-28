@@ -98,11 +98,17 @@ def _seccion3d(m: dict, s: dict, avisos: list, cambios: dict | None = None) -> s
         return nombre
     if caja and not cam and not all(k in d for k in ("tw", "tf")):
         a, b, t = (mm(caja.group(i)) for i in (1, 2, 3))
+        # el orden del nombre (alto × ancho o ancho × alto) se toma de la familia: si en Revit d < b y en el nombre el
+        # primero es el mayor, el nombre está como ancho × alto (p. ej. RHS «360x100x3» con d 50, b 180 a escala ½)
+        invertido = "d" in d and "bf" in d and abs(d["d"] - d["bf"]) > 1e-6 and abs(a - b) > 1e-6 and ((d["d"] < d["bf"]) != (a < b))
+        if invertido:
+            a, b = b, a
         if not ("d" in d and "bf" in d and "t" in d) or abs(d["d"] - a) > 0.2 * a or abs(d["bf"] - b) > 0.2 * b:
             if "d" in d:
                 avisos.append(f"Sección {nombre}: las dimensiones de la familia (d {d.get('d', 0) * 1000:.0f}, b "
-                              f"{d.get('bf', 0) * 1000:.0f} mm) no calzan con el nombre; se usó el nombre: cajón "
-                              f"{a * 1000:.0f}x{b * 1000:.0f}x{t * 1000:g}")
+                              f"{d.get('bf', 0) * 1000:.0f} mm) no calzan con el nombre; se usó el nombre: cajón de alto "
+                              f"{a * 1000:.0f} y ancho {b * 1000:.0f} mm, e = {t * 1000:g} mm" +
+                              (" (en la familia el nombre va como ancho × alto)" if invertido else ""))
             s[nombre] = {"forma": "Box", "material": "ACERO", "d": a, "bf": b, "t": t}
             return nombre
     return _seccion(m, s, avisos, cambios)
@@ -263,6 +269,16 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
     cabezas = [c["p1"] for c in pilares]
     fijo = lambda p_: any(math.dist(p_, q) < TOL_NUDO for q in cabezas)                      # noqa: E731
     n_uniones = 0
+    alto_v = {}
+    secs_tmp: dict = {}
+    for v in vigas:
+        try:
+            sx = secs_tmp[_seccion3d(v, secs_tmp, [], op.get("secciones"))]
+            rot = abs(math.sin(math.radians(float(v.get("giro") or 0))))
+            alto_v[id(v)] = float(sx["d"] if sx["forma"] == "Pipe" or rot < 0.7 else sx["bf"])
+        except Exception:                                              # noqa: BLE001
+            alto_v[id(v)] = 0.1
+    n_encima = 0
     for ia in range(len(vigas)):
         for ib in range(ia + 1, len(vigas)):
             A, B = vigas[ia], vigas[ib]
@@ -273,8 +289,15 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
                 continue
             ta, tb = _mas_cercanos(a0, da, b0, db)
             pa, pb = a0 + ta * da, b0 + tb * db
-            if float(np.linalg.norm(pa - pb)) > TOL_UNION:
+            dab = pb - pa
+            sep = float(np.linalg.norm(dab))
+            tol_ab = TOL_UNION
+            if sep > TOL_UNION and abs(float(dab[2])) > 0.8 * sep:          # una encima de la otra: se apoyan
+                tol_ab = max(TOL_UNION, (alto_v[id(A)] + alto_v[id(B)]) / 2 + 0.03)
+            if sep > tol_ab:
                 continue
+            if sep > TOL_UNION:
+                n_encima += 1
             ext_a = "p0" if ta * La <= TOL_UNION else ("p1" if (1 - ta) * La <= TOL_UNION else None)
             ext_b = "p0" if tb * Lb <= TOL_UNION else ("p1" if (1 - tb) * Lb <= TOL_UNION else None)
             if ext_a and ext_b:
@@ -292,6 +315,9 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
                 else:
                     V_.setdefault("cortes", []).append(q)
             n_uniones += 1
+    if n_encima:
+        mod.avisos.append(f"{n_encima} cruce(s) de barras una encima de otra (p. ej. cerchas apoyadas sobre vigas): unidas en el "
+                          "cruce, porque la distancia entre sus ejes no pasa de la suma de sus medios altos")
     if n_uniones:
         mod.avisos.append(f"{n_uniones} unión(es) entre vigas que en Revit no se tocan exactamente (≤ {TOL_UNION * 100:.0f} cm): "
                           "se unieron en un nudo común")
@@ -563,6 +589,10 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
         usados = {n_ for b in mod.barras for n_ in b[1:3]} | {n_ for a in mod.areas for n_ in a[1]}
         mod.nudos = {k: v for k, v in mod.nudos.items() if k in usados}
         mod.apoyos = {k: v for k, v in mod.apoyos.items() if k in usados}
+        quedan = {b[0] for b in mod.barras} | {a[0] for a in mod.areas}
+        for dic in (mod.roles, mod.giro, mod.liberaciones, mod.normal_area):
+            for k in [k for k in dic if k not in quedan]:
+                dic.pop(k)
         mod.avisos.append("Sin apoyo o inestables (no se modelan): " + ", ".join(mod.sin_apoyo))
     if not mod.barras and not mod.areas:
         mod.avisos.append("El modelo no tiene elementos para analizar")
