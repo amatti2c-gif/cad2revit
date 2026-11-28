@@ -85,7 +85,9 @@ def test_uniones_con_excentricidad():
     mod = mallar3d(_portico())
     assert not mod.sin_apoyo
     assert mod.secciones["PILAR_CIRCULAR_D240mm"]["forma"] == "Pipe"
-    assert mod.secciones["300x100x3"] == {"forma": "Box", "material": "ACERO", "d": 0.3, "bf": 0.1, "t": 0.003}
+    # en la familia d 50 < b 150 (escala ½): el nombre va como ancho × alto → alto 100, ancho 300; con giro 90°, los 300
+    # mm quedan verticales (como la viga de la pérgola, de 15 cm de alto en Revit)
+    assert mod.secciones["300x100x3"] == {"forma": "Box", "material": "ACERO", "d": 0.1, "bf": 0.3, "t": 0.003}
     r = analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas())
     assert r["acero"]
 
