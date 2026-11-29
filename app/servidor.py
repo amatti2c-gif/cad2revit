@@ -3079,7 +3079,7 @@ def memoria_observaciones(pid: str, pedido: PedidoMemoria):
     for k, v in ((pedido.opciones or {}).get("capitulos") or {}).items():
         if k in caps:
             caps[k].update(v if isinstance(v, dict) else {"incluir": bool(v)})
-    graves = ("No cumplen", "que no cumplen", "Deslizamiento", "Área en compresión", "Presión de contacto",
+    graves = ("No cumplen", "que no cumplen", "Deslizamiento", "Volcamiento", "Área en compresión", "Presión de contacto",
               "Estabilidad", "Hormigón de la fundación")
     return [{"titulo": t, "texto": x, "no_cumple": any(g in t for g in graves)} for t, x in observaciones(ejes, techos, caps, modelos)]
 

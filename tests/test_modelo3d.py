@@ -610,3 +610,20 @@ def test_emparrillado_equilibrio_sin_cortes_espurios():
     v_max = max(v["Vu_tonf"] for l_ in e["lineas"] for v in l_["viga"] if v["verificacion"].startswith("Corte"))
     m_max = max(v["Mu_tonfm"] for l_ in e["lineas"] for v in l_["viga"] if v["verificacion"].startswith("Flexión"))
     assert v_max < 1.6 * carga and m_max < 1.6 * carga * 12, (v_max, m_max, carga)
+
+
+def test_volcamiento_del_sistema():
+    """FS al volcamiento: solo en combinaciones con cargas horizontales; M estabilizante / M volcante coherentes."""
+    import json
+    from sap.fundacion import ParametrosFundacion
+    from sap.fundacion3d import analizar_emparrillado
+    from sap.modelo3d import lineas_fundacion
+    mod = mallar3d(_portico(), apoyo_pilares="empotrado")
+    r = json.loads(json.dumps(analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas()),
+                              default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+    e = analizar_emparrillado(lineas_fundacion(r["apoyos"]), r["combos_lrfd"], r["patrones"], ParametrosFundacion())
+    srv = [c for f in e["fundaciones"] for c in f["servicio"] if c.get("estable")]
+    assert all(c.get("FS_volcamiento") is None for c in srv if c["combo"] in ("D", "D+Lr"))
+    lat = [c for c in srv if c.get("lateral") and c.get("FS_volcamiento")]
+    assert lat and all(c["FS_volcamiento"] > 0 and abs(c["FS_volcamiento"] - c["M_estabilizante"] / c["M_volcante"]) < 1e-9 for c in lat)
+    assert all(f["resumen_suelo"].get("FS_volc_min") for f in e["fundaciones"])

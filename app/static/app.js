@@ -3181,6 +3181,8 @@ function funMostrar(d) {
     h("span", { class: okP ? "cumple" : "nocumple" }, `presión: FU máx. ${f2(s.FU_presion_max)} (${s.combo_presion})`), " · ",
     h("span", { class: s.FS_desliz_min != null && s.FS_desliz_min < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "cumple" },
       `deslizamiento: FS mín. ${f2(s.FS_desliz_min)} (exigido ≥ ${f2(s.fs_desliz_exigido ?? 1)})`),
+    ...(s.FS_volc_min != null ? [" · ", h("span", { class: s.FS_volc_min < (s.fs_volc_exigido ?? 1.5) ? "nocumple" : "cumple" },
+      `volcamiento: FS mín. ${f2(s.FS_volc_min)} (${s.combo_volc}; exigido ≥ ${f2(s.fs_volc_exigido ?? 1.5)})`)] : []),
     s.inestables.length ? ` · ${s.inestables.length} combinación(es) sin equilibrio (vuelco)` : "",
     h("div", { class: "tenue" }, s.nota_deslizamiento || ""));
   const sel = $("#fun-combo"), antes = sel.value;
@@ -3197,13 +3199,16 @@ function funMostrar(d) {
   funDibujar();
   $("#fun-servicio").replaceChildren(
     h("thead", {}, h("tr", {}, ...["Combinación", "q máx. (tonf/m²)", "q adm.", "FU presión", "% área en compresión", "Asentamiento máx. (mm)",
-      "N (tonf)", "H (tonf)", "FS deslizamiento"].map(t => h("th", {}, t)))),
+      "N (tonf)", "H (tonf)", "FS deslizamiento", "FS volcamiento"].map(t => h("th", {}, t)))),
     h("tbody", {}, d.servicio.map(c => c.estable ? h("tr", {}, h("td", {}, c.combo), h("td", {}, f2(c.q_max)), h("td", {}, f2(c.q_adm)), celda(c.FU_presion),
       h("td", { class: c.pct_compresion >= 0.8 ? "cumple" : "nocumple" }, pc(c.pct_compresion)), h("td", {}, f2(c.asentamiento_max_mm)),
       h("td", {}, f2(c.N)), h("td", {}, c.lateral === false ? "—" : f2(c.H)),
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay fuerza que deslice" }, "no aplica")
-        : h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "" }, f2(c.FS_deslizamiento)))
-      : h("tr", {}, h("td", {}, c.combo), h("td", { class: "nocumple", colspan: 8 }, "sin equilibrio: la fundación vuelca o se levanta entera")))));
+        : h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "" }, f2(c.FS_deslizamiento)),
+      c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay momento volcante" }, "no aplica")
+        : h("td", { class: c.FS_volcamiento != null && c.FS_volcamiento < (s.fs_volc_exigido ?? 1.5) ? "nocumple" : "",
+          title: c.M_volcante != null ? `M estabilizante ${f2(c.M_estabilizante)} / M volcante ${f2(c.M_volcante)} tonf·m` : "" }, f2(c.FS_volcamiento)))
+      : h("tr", {}, h("td", {}, c.combo), h("td", { class: "nocumple", colspan: 9 }, "sin equilibrio: la fundación vuelca o se levanta entera")))));
   const filas = lista => lista.map(v => h("tr", {}, h("td", {}, v.verificacion),
     h("td", {}, v.Mu_tonfm != null ? `Mu ${f2(v.Mu_tonfm)} tonf·m` : v.Vu_tonf != null ? `Vu ${f2(v.Vu_tonf)} tonf` : v.Pu_tonf != null ? `Pu ${f2(v.Pu_tonf)} tonf` : `ρ = ${v.valor != null ? v.valor.toFixed(4) : "—"}`),
     h("td", {}, v.phiMn_tonfm != null ? `φMn ${f2(v.phiMn_tonfm)}` : v.phiVn_tonf != null ? `φVn ${f2(v.phiVn_tonf)}` : v.phiPn_tonf != null ? `φPn ${f2(v.phiPn_tonf)}` : `mín. ${v.minimo}`),

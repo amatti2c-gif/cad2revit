@@ -268,6 +268,55 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             T.append(abs(tt))
         return np.array(M or [0.0]), np.array(V), np.array(T)
 
+    # ---- volcamiento: por sistema de fundación (elementos unidos), alrededor del borde de su huella en planta ----
+    padre_v = list(range(len(L_)))
+
+    def raiz_v(k):
+        while padre_v[k] != k:
+            padre_v[k] = padre_v[padre_v[k]]
+            k = padre_v[k]
+        return k
+    for i_, _, j_, _ in uniones:
+        padre_v[raiz_v(j_)] = raiz_v(i_)
+    sistemas_v: dict = {}
+    for i_ in range(len(L_)):
+        sistemas_v.setdefault(raiz_v(i_), []).append(i_)
+    pos_n = np.zeros((nn, 2))
+    for e in L_:
+        for t_, nid in zip(e["t"], e["ids"]):
+            pos_n[nid] = e["A"] + e["u"] * t_
+
+    def volcamiento(fac, F, miembros):
+        """FS = M estabilizante / M volcante del sistema, alrededor del borde de su huella hacia donde empuja la fuerza
+        horizontal (aplicada en la cara superior de la fundación). Vuelcan: la fuerza horizontal, los momentos de base
+        y los levantamientos; estabilizan: las cargas verticales hacia abajo (estructura y peso propio)."""
+        H = np.zeros(2)
+        for i_ in miembros:
+            for a in L_[i_]["l"]["apoyos"]:
+                for c, f in fac.items():
+                    v = a["casos"].get(c)
+                    if v is not None:
+                        H += -f * np.array(v[:2])
+        Hm = float(np.linalg.norm(H))
+        if Hm < 1e-6:
+            return None
+        h = H / Hm
+        borde = max(float((e_["A"] + e_["u"] * x_ + e_["n"] * sg * e_["pf"].b_zapata / 2) @ h)
+                    for e_ in (L_[i_] for i_ in miembros) for x_ in (e_["x0"], e_["x1"]) for sg in (1, -1))
+        nodos = sorted({nid for i_ in miembros for nid in L_[i_]["ids"]})
+        est = volc = 0.0
+        for nid in nodos:
+            s_ = float(pos_n[nid] @ h) - borde                   # ≤ 0: detrás del borde de vuelco
+            fz = F[3 * nid]                                     # < 0: hacia abajo
+            c_v = s_ * fz                                       # > 0 estabiliza (peso detrás del borde)
+            c_m = float(F[3 * nid + 1] * h[1] - F[3 * nid + 2] * h[0])   # momentos (incluye H a la altura Ht)
+            for c_ in (c_v, c_m):
+                if c_ >= 0:
+                    est += c_
+                else:
+                    volc -= c_
+        return (est / volc if volc > 1e-9 else None), est, volc
+
     # ---- servicio ----
     q_ev = pf_base.q_adm_eventual or 1.33 * pf_base.q_adm
     lista_srv = _expandir(ASD, vientos)
@@ -290,6 +339,12 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         lateral = any(k.startswith("W") or k in ("EX", "EY") for k in fac)
         fs = pf_base.roce * N_tot / H_tot if lateral and H_tot > 1e-6 else None
         glob_srv.append({"combo": nombre, "estable": True, "N": N_tot, "H": H_tot, "FS_deslizamiento": fs, "lateral": lateral})
+        fs_v = {}
+        if lateral:
+            for raiz_s, miembros in sistemas_v.items():
+                rv = volcamiento(fac, F, miembros)
+                for i_ in miembros:
+                    fs_v[i_] = rv
         for i, e in enumerate(L_):
             B = e["pf"].b_zapata
             ids = e["ids"]
@@ -303,6 +358,8 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                            "q_adm": q_ev if ev else pf_base.q_adm, "FU_presion": qmax / (q_ev if ev else pf_base.q_adm),
                            "pct_compresion": largo_c / Ln, "N": float(np.sum(q_med * B * e["trib"])), "H": H_tot,
                            "FS_deslizamiento": fs, "lateral": lateral, "q": [float(v) for v in q_med],
+                           "FS_volcamiento": (fs_v.get(i) or (None,))[0],
+                           "M_estabilizante": (fs_v.get(i) or (None, None))[1], "M_volcante": (fs_v.get(i) or (None, None, None))[2],
                            "asentamiento_max_mm": float(-np.min(d[[3 * n for n in ids]]) * 1000)})
     # ---- estados de carga puros (sin mayorar): suelo lineal (sin despegue) para ver el aporte de cada estado; un
     # valor negativo es levantamiento (succión) de ese estado solo ----
@@ -384,6 +441,9 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                 "FU_presion_max": max((s["FU_presion"] for s in ok), default=0.0),
                 "combo_presion": max(ok, key=lambda s: s["FU_presion"])["combo"] if ok else "",
                 "FS_desliz_min": fs_glob, "inestables": [s["combo"] for s in srv[i] if not s["estable"]],
+                "FS_volc_min": min((s["FS_volcamiento"] for s in ok if s.get("FS_volcamiento")), default=None),
+                "combo_volc": min((s for s in ok if s.get("FS_volcamiento")), key=lambda s: s["FS_volcamiento"], default={}).get("combo", ""),
+                "fs_volc_exigido": pf_base.fs_volcamiento,
                 "q_adm": pf_base.q_adm, "q_adm_eventual": q_ev, "fs_desliz_exigido": pf_base.fs_deslizamiento,
                 "nota_deslizamiento": "Emparrillado 3D: el deslizamiento se verifica para el conjunto de las fundaciones (fuerza "
                                       "horizontal total contra el roce de todas), sin el empuje pasivo del suelo",
@@ -454,7 +514,8 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
             servicio.append({"combo": nombre, "estable": True, "eventual": ev, "q_max": qmax, "q_adm": q_adm, "FU_presion": qmax / q_adm,
                              "pct_compresion": sum(c["pct_compresion"] * r["L"] for c, r in zip(cs, rs)) / L,
                              "N": sum(c["N"] for c in cs), "H": cs[0]["H"], "FS_deslizamiento": cs[0]["FS_deslizamiento"],
-                             "lateral": cs[0].get("lateral", True),
+                             "lateral": cs[0].get("lateral", True), "FS_volcamiento": cs[0].get("FS_volcamiento"),
+                             "M_estabilizante": cs[0].get("M_estabilizante"), "M_volcante": cs[0].get("M_volcante"),
                              "q": [v for c in cs for v in c["q"]],
                              "asentamiento_max_mm": max(c["asentamiento_max_mm"] for c in cs)})
 
@@ -499,6 +560,9 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
                 "FU_presion_max": max((s["FU_presion"] for s in ok), default=0.0),
                 "combo_presion": max(ok, key=lambda s: s["FU_presion"])["combo"] if ok else "",
                 "FS_desliz_min": fs_glob, "inestables": [s["combo"] for s in servicio if not s["estable"]],
+                "FS_volc_min": min((s["FS_volcamiento"] for s in ok if s.get("FS_volcamiento")), default=None),
+                "combo_volc": min((s for s in ok if s.get("FS_volcamiento")), key=lambda s: s["FS_volcamiento"], default={}).get("combo", ""),
+                "fs_volc_exigido": pf_base.fs_volcamiento,
                 "q_adm": r0["resumen_suelo"]["q_adm"], "q_adm_eventual": r0["resumen_suelo"]["q_adm_eventual"],
                 "fs_desliz_exigido": pf_base.fs_deslizamiento,
                 "nota_deslizamiento": r0["resumen_suelo"]["nota_deslizamiento"] + (

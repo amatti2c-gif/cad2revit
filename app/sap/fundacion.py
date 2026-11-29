@@ -59,6 +59,7 @@ class ParametrosFundacion:
     # FS mínimo al deslizamiento: 1,0 porque son zapatas corridas conectadas entre sí (el cálculo por eje, sin la
     # continuidad con las fundaciones transversales ni el empuje pasivo, es conservador)
     fs_deslizamiento: float = 1.0
+    fs_volcamiento: float = 1.5             # FS mínimo al volcamiento (momento estabilizante / volcante)
     # materiales
     fc: float = 25.0                    # MPa
     fy: float = 420.0                   # MPa

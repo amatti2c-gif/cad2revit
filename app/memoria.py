@@ -455,6 +455,11 @@ def _obs_fundacion(obs: list, nombre: str, fun: dict):
                         f"o agrega una llave de corte."))
         if (s.get("pct_compresion_min") or 1) < 0.8:
             obs.append(("Área en compresión", f"{nombre}: {f(s['pct_compresion_min'] * 100, 1)} % < 80 % (NCh433:2026 7.2.1)."))
+        fv_ex = s.get("fs_volc_exigido") or 1.5
+        if s.get("FS_volc_min") is not None and s["FS_volc_min"] < fv_ex:
+            obs.append(("Volcamiento de la fundación",
+                        f"{nombre}: FS = {f(s['FS_volc_min'])} < {f(fv_ex, 1)} ({s.get('combo_volc', '')}). Aumenta el peso o la "
+                        f"huella de la fundación en esa dirección, o ancla la estructura para tomar el levantamiento."))
         if (s.get("FU_presion_max") or 0) > 1:
             obs.append(("Presión de contacto", f"{nombre}: supera la admisible (FU {f(s['FU_presion_max'])})."))
         if s.get("inestables"):
@@ -957,6 +962,8 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
             ["Área en compresión", f"{f((s.get('pct_compresion_min') or 0) * 100, 1)} %", s.get("combo_pct", "—"), "≥ 80 % (7.2.1)", ok((s.get("pct_compresion_min") or 0) >= 0.8)],
             ["Deslizamiento", f"FS = {f(s.get('FS_desliz_min'))}", "—", f"FS ≥ {f(s.get('fs_desliz_exigido') or 1.0, 1)}",
              ok((s.get("FS_desliz_min") or 99) >= (s.get("fs_desliz_exigido") or 1.0))],
+            *([["Volcamiento", f"FS = {f(s.get('FS_volc_min'))}", s.get("combo_volc") or "—", f"FS ≥ {f(s.get('fs_volc_exigido') or 1.5, 1)}",
+                ok((s.get("FS_volc_min") or 99) >= (s.get("fs_volc_exigido") or 1.5))]] if s.get("FS_volc_min") is not None else []),
             ["Asentamiento máximo", f"{f(asent)} mm", "—", "—", "—"],
         ], [22, 22, 18, 26, 12])
 
