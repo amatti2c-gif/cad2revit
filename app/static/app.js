@@ -3200,7 +3200,9 @@ function funMostrar(d) {
       "N (tonf)", "H (tonf)", "FS deslizamiento"].map(t => h("th", {}, t)))),
     h("tbody", {}, d.servicio.map(c => c.estable ? h("tr", {}, h("td", {}, c.combo), h("td", {}, f2(c.q_max)), h("td", {}, f2(c.q_adm)), celda(c.FU_presion),
       h("td", { class: c.pct_compresion >= 0.8 ? "cumple" : "nocumple" }, pc(c.pct_compresion)), h("td", {}, f2(c.asentamiento_max_mm)),
-      h("td", {}, f2(c.N)), h("td", {}, f2(c.H)), h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "" }, f2(c.FS_deslizamiento)))
+      h("td", {}, f2(c.N)), h("td", {}, c.lateral === false ? "—" : f2(c.H)),
+      c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay fuerza que deslice" }, "no aplica")
+        : h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "" }, f2(c.FS_deslizamiento)))
       : h("tr", {}, h("td", {}, c.combo), h("td", { class: "nocumple", colspan: 8 }, "sin equilibrio: la fundación vuelca o se levanta entera")))));
   const filas = lista => lista.map(v => h("tr", {}, h("td", {}, v.verificacion),
     h("td", {}, v.Mu_tonfm != null ? `Mu ${f2(v.Mu_tonfm)} tonf·m` : v.Vu_tonf != null ? `Vu ${f2(v.Vu_tonf)} tonf` : v.Pu_tonf != null ? `Pu ${f2(v.Pu_tonf)} tonf` : `ρ = ${v.valor != null ? v.valor.toFixed(4) : "—"}`),

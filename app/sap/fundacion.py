@@ -291,13 +291,16 @@ def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf
         if not r["estable"]:
             servicio.append({"combo": nombre, "estable": False, "eventual": ev})
             continue
+        ev_lat = any(k.startswith("W") or k in ("EX", "EY") for k in fac)
         largo_comp = float(np.sum(r["trib"][r["activos"]]))
         N = float(np.sum(r["q"] * r["trib"]))
         qmax = float(np.max(r["q"]) / B)
         servicio.append({"combo": nombre, "estable": True, "eventual": ev, "q_max": qmax,
                          "q_adm": q_ev if ev else pf.q_adm, "FU_presion": qmax / (q_ev if ev else pf.q_adm),
                          "pct_compresion": largo_comp / L, "N": N, "H": H,
-                         "FS_deslizamiento": (pf.roce * N / abs(H)) if abs(H) > 1e-9 else None,
+                         # solo con cargas horizontales (viento o sismo horizontal): con cargas verticales no aplica
+                         "FS_deslizamiento": (pf.roce * N / abs(H)) if ev_lat and abs(H) > 1e-6 else None,
+                         "lateral": ev_lat,
                          "q": [float(v) / B for v in r["q"]], "asentamiento_max_mm": float(-np.min(r["v"]) * 1000)})
 
     # ---- hormigón: combinaciones de resistencia ----

@@ -285,8 +285,11 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         d, act, qv = r["d"], r["activo"], r["qv"]
         N_tot = float(qv.sum())
         H_tot = float(np.linalg.norm(H))
-        fs = pf_base.roce * N_tot / H_tot if H_tot > 1e-9 else None
-        glob_srv.append({"combo": nombre, "estable": True, "N": N_tot, "H": H_tot, "FS_deslizamiento": fs})
+        # deslizamiento: solo en combinaciones con cargas horizontales (viento o sismo horizontal); con solo cargas
+        # verticales no aplica (no hay fuerza que deslice)
+        lateral = any(k.startswith("W") or k in ("EX", "EY") for k in fac)
+        fs = pf_base.roce * N_tot / H_tot if lateral and H_tot > 1e-6 else None
+        glob_srv.append({"combo": nombre, "estable": True, "N": N_tot, "H": H_tot, "FS_deslizamiento": fs, "lateral": lateral})
         for i, e in enumerate(L_):
             B = e["pf"].b_zapata
             ids = e["ids"]
@@ -299,7 +302,7 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             srv[i].append({"combo": nombre, "estable": True, "eventual": ev, "q_max": qmax,
                            "q_adm": q_ev if ev else pf_base.q_adm, "FU_presion": qmax / (q_ev if ev else pf_base.q_adm),
                            "pct_compresion": largo_c / Ln, "N": float(np.sum(q_med * B * e["trib"])), "H": H_tot,
-                           "FS_deslizamiento": fs, "q": [float(v) for v in q_med],
+                           "FS_deslizamiento": fs, "lateral": lateral, "q": [float(v) for v in q_med],
                            "asentamiento_max_mm": float(-np.min(d[[3 * n for n in ids]]) * 1000)})
     # ---- estados de carga puros (sin mayorar): suelo lineal (sin despegue) para ver el aporte de cada estado; un
     # valor negativo es levantamiento (succión) de ese estado solo ----
@@ -451,6 +454,7 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
             servicio.append({"combo": nombre, "estable": True, "eventual": ev, "q_max": qmax, "q_adm": q_adm, "FU_presion": qmax / q_adm,
                              "pct_compresion": sum(c["pct_compresion"] * r["L"] for c, r in zip(cs, rs)) / L,
                              "N": sum(c["N"] for c in cs), "H": cs[0]["H"], "FS_deslizamiento": cs[0]["FS_deslizamiento"],
+                             "lateral": cs[0].get("lateral", True),
                              "q": [v for c in cs for v in c["q"]],
                              "asentamiento_max_mm": max(c["asentamiento_max_mm"] for c in cs)})
 
