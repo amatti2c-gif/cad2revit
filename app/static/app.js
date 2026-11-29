@@ -2832,7 +2832,8 @@ async function funCambioRevit(el, valor) {
   const v = valor === null ? null : Number(el.value) * f;
   fun3.cambios ||= {};
   const c = fun3.cambios[clave] ||= {};
-  if (v == null || !(v > 0) || (orig != null && Math.abs(v - orig) < 1e-6)) delete c[k]; else c[k] = v;
+  const valido = v != null && (v > 0 || (k === "h_pedestal" && v === 0));      // alto de pedestal 0 = sin pedestal
+  if (!valido || (orig != null && Math.abs(v - orig) < 1e-6)) delete c[k]; else c[k] = v;
   if (!Object.keys(c).length) delete fun3.cambios[clave];
   const l = fun3.d?.fund?.find(x => String(x.grupo) === clave) || fun3.d?.lineas?.find(x => String(x.ids?.[0]) === clave);
   funGeoInputs(l ? (l.geometria_revit || l.geometria) : null, true, l ? (l.geometria_revit || l.geometria) : (orig != null ? { [k]: orig } : null), clave);
@@ -3239,8 +3240,9 @@ function funEsquema() {
   // cm (los campos de geometría vienen en m)
   const bp = v(f.b_pedestal, 0.20) * 100, hp = v(f.h_pedestal, 0.60) * 100, B = v(f.b_zapata, 0.60) * 100, hz = v(f.h_zapata, 0.25) * 100;
   const Df = v(f.profundidad, 0.80) * 100, rec = v(f.recubrimiento, 0.05) * 100;
-  const nCara = Math.max(0, Math.round(v(a.ped_barras_por_cara, 3))), dP = v(a.ped_diametro_mm, 10) / 10;
-  const eP = v(a.ped_estribo_diametro_mm, 8) / 10, sP = v(a.ped_estribo_separacion_cm, 20);
+  const sinPed = hp < 2;                                                    // alto 0: sin pedestal ni sus armaduras
+  const nCara = sinPed ? 0 : Math.max(0, Math.round(v(a.ped_barras_por_cara, 3))), dP = v(a.ped_diametro_mm, 10) / 10;
+  const eP = sinPed ? 0 : v(a.ped_estribo_diametro_mm, 8) / 10, sP = v(a.ped_estribo_separacion_cm, 20);
   const hastaFondo = a.ped_estribo_hasta_fondo !== false;
   const nSup = Math.max(0, Math.round(v(a.fun_barras_superiores, 4))), nInf = Math.max(0, Math.round(v(a.fun_barras_inferiores, 4)));
   const dF = v(a.fun_diametro_mm, 10) / 10, eF = v(a.fun_estribo_diametro_mm, 8) / 10, sF = v(a.fun_estribo_separacion_cm, 20);
@@ -3301,16 +3303,19 @@ function funEsquema() {
   const defs = s("defs"); const mk = s("marker", { id: "fun-fl", viewBox: "0 0 10 10", refX: 5, refY: 5, markerWidth: 4, markerHeight: 4, orient: "auto-start-reverse" });
   mk.append(s("path", { d: "M0 0 L10 5 L0 10z", fill: "#555" })); defs.append(mk); hijos.unshift(defs);
   hijos.push(...cota(xZ0, yF + 6 * k, xZ1, yF + 6 * k, `${B.toFixed(0)} cm`, -1.8));
-  hijos.push(...cota(xP0, -5 * k, xP1, -5 * k, `${bp.toFixed(0)} cm`));
-  hijos.push(...cota(xZ0 - 6 * k, 0, xZ0 - 6 * k, yZ, `${hp.toFixed(0)} cm`));
+  if (!sinPed) {
+    hijos.push(...cota(xP0, -5 * k, xP1, -5 * k, `${bp.toFixed(0)} cm`));
+    hijos.push(...cota(xZ0 - 6 * k, 0, xZ0 - 6 * k, yZ, `${hp.toFixed(0)} cm`));
+  } else hijos.push(T(0, -3 * k, "sin pedestal", { "text-anchor": "middle", fill: "#555" }));
   hijos.push(...cota(xZ0 - 6 * k, yZ, xZ0 - 6 * k, yF, `${hz.toFixed(0)} cm`));
   hijos.push(...cota(xZ0 - 24 * k, yTerreno, xZ0 - 24 * k, yF, `Df ${Df.toFixed(0)} cm`));
   // leyendas de armadura
   // leyendas a la derecha, con una línea guía hasta la barra o el estribo
   const xl = xZ1 + 22 * k, xUlt = fx1;
   const ley = [
-    [ypA + 2 * k, xpD, ypA, `${nCara} φ${(dP * 10).toFixed(0)} por cara (${2 * nCara} φ${(dP * 10).toFixed(0)})`, "#1f4e9c"],
-    [ypA + 14 * k, ePx1, ypA + 14 * k, `E φ${(eP * 10).toFixed(0)}@${sP} pedestal${hastaFondo ? ", hasta el fondo" : ""}`, "#d35400"],
+    ...(sinPed ? [] : [
+      [ypA + 2 * k, xpD, ypA, `${nCara} φ${(dP * 10).toFixed(0)} por cara (${2 * nCara} φ${(dP * 10).toFixed(0)})`, "#1f4e9c"],
+      [ypA + 14 * k, ePx1, ypA + 14 * k, `E φ${(eP * 10).toFixed(0)}@${sP} pedestal${hastaFondo ? ", hasta el fondo" : ""}`, "#d35400"]]),
     [yZ - 3 * k, xUlt, yFs, `${nSup} φ${(dF * 10).toFixed(0)} sup. zapata`, "#1f4e9c"],
     [yZ + hz / 2 + 1 * k, eFx1, yZ + hz / 2, `E φ${(eF * 10).toFixed(0)}@${sF} zapata`, "#c0392b"],
     [yF + 4 * k, xUlt, yFi, `${nInf} φ${(dF * 10).toFixed(0)} inf. zapata`, "#1f4e9c"],

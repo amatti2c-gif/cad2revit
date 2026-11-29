@@ -558,3 +558,20 @@ def test_corte_en_los_dos_ejes():
     r_ancho = _razon_biaxial(0.0, 0.0, 0.0, 7.5, cap, Vy=7.5, Vz=0.0)["corte"]
     r_cuad = _razon_biaxial(0.0, 0.0, 0.0, 7.5, c2, Vy=7.5, Vz=0.0)["corte"]
     assert r_ancho < r_cuad / 2
+
+
+def test_sin_pedestal():
+    """Alto de pedestal 0: no hay pedestal; ni su verificación como muro ni sus armaduras; el corte, con los estribos
+    de la zapata; la memoria no habla de pedestal."""
+    import dataclasses
+    from sap.fundacion import ParametrosFundacion, disenar_seccion
+    pf = dataclasses.replace(ParametrosFundacion(), h_pedestal=0.0, b_zapata=0.36, h_zapata=0.25)
+    peor = {"Mpos": (0.5, "C1"), "Mneg": (0.4, "C1"), "V": (1.0, "C1"), "qu": (5.0, "C1"), "H": (0.3, "C1"), "P_apoyo": {}}
+    viga, zapata, muro = disenar_seccion(pf, 3.0, peor, [])
+    assert muro == []
+    assert not any("pedestal" in v["verificacion"].lower() for v in viga + zapata)
+    assert not any(v["verificacion"].startswith("Ala") for v in zapata)
+    assert any("estribos de la zapata" in v["verificacion"] for v in viga)
+    # con pedestal, sí está
+    viga2, zapata2, muro2 = disenar_seccion(dataclasses.replace(pf, h_pedestal=0.6, b_pedestal=0.2), 3.0, peor, [])
+    assert muro2 and any("pedestal" in v["verificacion"] for v in viga2)

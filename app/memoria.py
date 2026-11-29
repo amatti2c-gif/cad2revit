@@ -983,14 +983,17 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
             sec = fu.get("seccion") or {}
             D.h2(f"Fundación corrida — {eje_titulo(e)}")
             if inc("fundacion", "armaduras"):
-                D.p(f"Viga continua de sección T invertida (pedestal {f(sec.get('b_pedestal', 0) * 100, 0)}×{f(sec.get('h_pedestal', 0) * 100, 0)} cm "
-                    f"sobre zapata {f(sec.get('b_zapata', 0) * 100, 0)}×{f(sec.get('h_zapata', 0) * 100, 0)} cm"
+                sin_ped = (sec.get("h_pedestal") or 0) < 0.02
+                D.p((f"Viga continua de sección rectangular, sin pedestal (zapata {f(sec.get('b_zapata', 0) * 100, 0)}×"
+                     f"{f(sec.get('h_zapata', 0) * 100, 0)} cm" if sin_ped else
+                     f"Viga continua de sección T invertida (pedestal {f(sec.get('b_pedestal', 0) * 100, 0)}×{f(sec.get('h_pedestal', 0) * 100, 0)} cm "
+                     f"sobre zapata {f(sec.get('b_zapata', 0) * 100, 0)}×{f(sec.get('h_zapata', 0) * 100, 0)} cm")
                     + (f", sello a {f(fp['profundidad'])} m" if fp.get("profundidad") else "") +
                     f") sobre resortes de Winkler que trabajan solo en compresión; largo {f(fu.get('L'))} m; peso propio más suelo "
                     f"{f(fu.get('peso_propio_tonf_m'), 3)} tonf/m. Cargas: las reacciones de los apoyos del eje por estado de carga.")
                 if arm:
-                    D.p(f"Armaduras: pedestal {arm.get('ped_barras_por_cara')} φ{arm.get('ped_diametro_mm')} por cara con estribos "
-                        f"φ{arm.get('ped_estribo_diametro_mm')}@{arm.get('ped_estribo_separacion_cm')} cm; zapata {arm.get('fun_barras_superiores')} "
+                    D.p("Armaduras: " + ("" if sin_ped else f"pedestal {arm.get('ped_barras_por_cara')} φ{arm.get('ped_diametro_mm')} por cara con estribos "
+                        f"φ{arm.get('ped_estribo_diametro_mm')}@{arm.get('ped_estribo_separacion_cm')} cm; ") + f"zapata {arm.get('fun_barras_superiores')} "
                         f"φ{arm.get('fun_diametro_mm')} superiores y {arm.get('fun_barras_inferiores')} φ{arm.get('fun_diametro_mm')} inferiores, "
                         f"estribos φ{arm.get('fun_estribo_diametro_mm')}@{arm.get('fun_estribo_separacion_cm')} cm.")
             if inc("fundacion", "suelo"):

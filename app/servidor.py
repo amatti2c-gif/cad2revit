@@ -2462,7 +2462,8 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
                 continue
             l_["geometria_revit"] = dict(l_["geometria"])
             cam = {k: float(v) for k, v in (cambios_revit.get(str(l_.get("grupo") or l_["ids"][0])) or cambios_revit.get(str(l_["ids"][0])) or {}).items()
-                   if k in ("b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad") and v not in (None, "") and float(v) > 0}
+                   if k in ("b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad") and v not in (None, "")
+                   and (float(v) > 0 or (k == "h_pedestal" and float(v) == 0))}
             if cam:
                 l_["geometria"] = {**l_["geometria"], **cam}
                 l_["cambios"] = cam

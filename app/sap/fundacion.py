@@ -356,13 +356,18 @@ def disenar_seccion(pf: ParametrosFundacion, L: float, peor: dict, apoyos: list[
     H y P_apoyo por nudo): zapata como viga de fundación y ala transversal, pedestal como muro. Lo usan el análisis
     por eje y el emparrillado 3D."""
     bp, hp, B, hz = pf.b_pedestal, pf.h_pedestal, pf.b_zapata, pf.h_zapata
+    # alto de pedestal 0 (o de pocos mm): NO hay pedestal; la sección es solo la zapata (o la viga de fundación) y no
+    # entran el pedestal ni sus armaduras (barras por cara, estribos) ni su verificación como muro
+    sin_ped = hp < 0.02
+    if sin_ped:
+        hp = 0.0
     Ht = hp + hz
     arm = pf.armaduras
     rec = pf.recubrimiento * 1000
     bp_mm, hp_mm, B_mm, hz_mm, Ht_mm = bp * 1000, hp * 1000, B * 1000, hz * 1000, Ht * 1000
-    rects = [(bp_mm, 0.0, hp_mm), (B_mm, hp_mm, Ht_mm)]
+    rects = [(B_mm, 0.0, hz_mm)] if sin_ped else [(bp_mm, 0.0, hp_mm), (B_mm, hp_mm, Ht_mm)]
     capas = []
-    n_cara = max(int(arm.ped_barras_por_cara), 0)
+    n_cara = 0 if sin_ped else max(int(arm.ped_barras_por_cara), 0)
     if n_cara:
         # como en el croquis: n barras por cara desde la esquina superior, repartidas hasta la capa superior de la zapata
         y_sup_zap = hp_mm + rec
@@ -373,11 +378,15 @@ def disenar_seccion(pf: ParametrosFundacion, L: float, peor: dict, apoyos: list[
     capas = [(a, y) for a, y in capas if a > 0]
     mn_pos = _mn_seccion(rects, capas, pf.fc, pf.fy, comp_arriba=True)    # tracción abajo
     mn_neg = _mn_seccion(rects, capas, pf.fc, pf.fy, comp_arriba=False)   # tracción arriba
-    # corte de la viga con los estribos del pedestal (2 ramas)
+    # corte de la viga con los estribos del pedestal (2 ramas); sin pedestal, con los estribos de la zapata
     from .diseno_hormigon import corte, flexion
-    d_v = Ht_mm - rec if arm.ped_estribo_hasta_fondo else hp_mm - rec
-    Av = 2 * _area_barra(arm.ped_estribo_diametro_mm)
-    cv = corte(bp_mm, d_v, pf.fc, pf.fy, Av, arm.ped_estribo_separacion_cm * 10)
+    if sin_ped:
+        d_v = hz_mm - rec
+        cv = corte(B_mm, d_v, pf.fc, pf.fy, 2 * _area_barra(arm.fun_estribo_diametro_mm), arm.fun_estribo_separacion_cm * 10)
+    else:
+        d_v = Ht_mm - rec if arm.ped_estribo_hasta_fondo else hp_mm - rec
+        Av = 2 * _area_barra(arm.ped_estribo_diametro_mm)
+        cv = corte(bp_mm, d_v, pf.fc, pf.fy, Av, arm.ped_estribo_separacion_cm * 10)
     # ala de la zapata, por metro: voladizo desde la cara del pedestal, armadura = rama inferior del estribo
     c_ala = max((B - bp) / 2, 0.0)
     d_ala = hz_mm - rec - arm.fun_estribo_diametro_mm
@@ -407,7 +416,7 @@ def disenar_seccion(pf: ParametrosFundacion, L: float, peor: dict, apoyos: list[
          "phiMn_tonfm": mn_pos["phiMn_kNm"] / kN, "razon": peor["Mpos"][0] * kN / mn_pos["phiMn_kNm"] if mn_pos["phiMn_kNm"] else None},
         {"verificacion": "Flexión, tracción arriba (Mu−)", "Mu_tonfm": peor["Mneg"][0], "combo": peor["Mneg"][1],
          "phiMn_tonfm": mn_neg["phiMn_kNm"] / kN, "razon": peor["Mneg"][0] * kN / mn_neg["phiMn_kNm"] if mn_neg["phiMn_kNm"] else None},
-        {"verificacion": "Corte (estribos del pedestal)", "Vu_tonf": peor["V"][0], "combo": peor["V"][1],
+        {"verificacion": "Corte (estribos de la zapata)" if sin_ped else "Corte (estribos del pedestal)", "Vu_tonf": peor["V"][0], "combo": peor["V"][1],
          "phiVn_tonf": cv["phiVn_kN"] / kN, "razon": peor["V"][0] * kN / cv["phiVn_kN"], "notas": cv["notas"]},
     ]
     qu = peor["qu"][0]
@@ -416,12 +425,15 @@ def disenar_seccion(pf: ParametrosFundacion, L: float, peor: dict, apoyos: list[
     zapata = [
         minimo_zapata(As_zi, "inferior", arm.fun_barras_inferiores),
         minimo_zapata(As_zs, "superior", arm.fun_barras_superiores),
+    ] + ([] if sin_ped else [                                           # sin pedestal no hay ala (voladizo desde su cara)
         {"verificacion": "Ala de la zapata: flexión transversal (por m)", "Mu_tonfm": Mu_ala, "combo": peor["qu"][1],
          "phiMn_tonfm": fl_ala["phiMn_kNm"] / kN, "razon": Mu_ala * kN / fl_ala["phiMn_kNm"] if fl_ala["phiMn_kNm"] else None,
          "notas": fl_ala.get("notas", [])},
         {"verificacion": "Ala de la zapata: corte a d de la cara (por m)", "Vu_tonf": Vu_ala, "combo": peor["qu"][1],
          "phiVn_tonf": cv_ala["phiVn_kN"] / kN, "razon": Vu_ala * kN / cv_ala["phiVn_kN"]},
-    ]
+    ])
+    if sin_ped:
+        return viga, zapata, []
     # ---- pedestal como muro (ACI 318-19 cap. 11) ----
     rho_l = 2 * _area_barra(arm.ped_estribo_diametro_mm) / (bp_mm * arm.ped_estribo_separacion_cm * 10)   # vertical
     rho_t = 2 * n_cara * _area_barra(arm.ped_diametro_mm) / (bp_mm * hp_mm) if hp_mm else 0.0          # horizontal

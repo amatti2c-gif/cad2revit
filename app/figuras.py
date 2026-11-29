@@ -140,7 +140,10 @@ def corte_fundacion(fp: dict, titulo: str = "") -> bytes:
     bp, hp = fp.get("b_pedestal", 0.2) * 100, fp.get("h_pedestal", 0.6) * 100
     B, hz = fp.get("b_zapata", 0.6) * 100, fp.get("h_zapata", 0.25) * 100
     Df, rec = fp.get("profundidad", 0.8) * 100, fp.get("recubrimiento", 0.05) * 100
-    n_c = int(a.get("ped_barras_por_cara", 3))
+    sin_ped = hp < 2                                   # alto 0: sin pedestal ni sus armaduras
+    if sin_ped:
+        hp, bp = 0.0, B
+    n_c = 0 if sin_ped else int(a.get("ped_barras_por_cara", 3))
     dP, eP, sP = a.get("ped_diametro_mm", 10) / 10, a.get("ped_estribo_diametro_mm", 8) / 10, a.get("ped_estribo_separacion_cm", 20)
     nS, nI = int(a.get("fun_barras_superiores", 4)), int(a.get("fun_barras_inferiores", 4))
     dF, eF, sF = a.get("fun_diametro_mm", 10) / 10, a.get("fun_estribo_diametro_mm", 8) / 10, a.get("fun_estribo_separacion_cm", 20)
@@ -154,8 +157,9 @@ def corte_fundacion(fp: dict, titulo: str = "") -> bytes:
     ax.text(-B / 2 - 2, Df + 1, "N.T.", color="#7a5c2e", ha="right")
     # estribos
     ax.add_patch(Rectangle((-B / 2 + rec, rec), B - 2 * rec, hz - 2 * rec, fc="none", ec="#c0392b", lw=1.4))
-    ax.add_patch(Rectangle((-bp / 2 + rec, (rec if fondo else hz - rec)), bp - 2 * rec, Ht - rec - (rec if fondo else hz - rec),
-                           fc="none", ec="#d35400", lw=1.4))
+    if not sin_ped:
+        ax.add_patch(Rectangle((-bp / 2 + rec, (rec if fondo else hz - rec)), bp - 2 * rec, Ht - rec - (rec if fondo else hz - rec),
+                               fc="none", ec="#d35400", lw=1.4))
     # barras
     for i in range(n_c):
         y = Ht - rec - eP - dP / 2 - (Ht - hz - 2 * rec) * (i / max(n_c - 1, 1) if n_c > 1 else 0)
@@ -168,14 +172,19 @@ def corte_fundacion(fp: dict, titulo: str = "") -> bytes:
     # cotas y leyendas
     ax.annotate("", (-B / 2, -6), (B / 2, -6), arrowprops={"arrowstyle": "<->", "lw": 0.7})
     ax.text(0, -9, f"{B:.0f} cm", ha="center", va="top")
-    ax.annotate("", (-bp / 2, Ht + 5), (bp / 2, Ht + 5), arrowprops={"arrowstyle": "<->", "lw": 0.7})
-    ax.text(0, Ht + 7, f"{bp:.0f} cm", ha="center")
-    ax.annotate("", (B / 2 + 6, hz), (B / 2 + 6, Ht), arrowprops={"arrowstyle": "<->", "lw": 0.7})
-    ax.text(B / 2 + 8, (hz + Ht) / 2, f"{hp:.0f} cm", va="center")
+    if not sin_ped:
+        ax.annotate("", (-bp / 2, Ht + 5), (bp / 2, Ht + 5), arrowprops={"arrowstyle": "<->", "lw": 0.7})
+        ax.text(0, Ht + 7, f"{bp:.0f} cm", ha="center")
+        ax.annotate("", (B / 2 + 6, hz), (B / 2 + 6, Ht), arrowprops={"arrowstyle": "<->", "lw": 0.7})
+        ax.text(B / 2 + 8, (hz + Ht) / 2, f"{hp:.0f} cm", va="center")
+    else:
+        ax.text(0, Ht + 5, "sin pedestal", ha="center", color="#555")
     ax.annotate("", (B / 2 + 6, 0), (B / 2 + 6, hz), arrowprops={"arrowstyle": "<->", "lw": 0.7})
     ax.text(B / 2 + 8, hz / 2, f"{hz:.0f} cm", va="center")
     xl = B / 2 + 22
-    for y, t, c in ((Ht - 6, f"{n_c} φ{dP * 10:.0f} por cara", "#1f4e9c"), (Ht - 14, f"E φ{eP * 10:.0f}@{sP:g} pedestal", "#d35400"),
+    leyendas_ped = [] if sin_ped else [(Ht - 6, f"{n_c} φ{dP * 10:.0f} por cara", "#1f4e9c"),
+                                       (Ht - 14, f"E φ{eP * 10:.0f}@{sP:g} pedestal", "#d35400")]
+    for y, t, c in (*leyendas_ped,
                     (hz - 3, f"{nS} φ{dF * 10:.0f} sup. zapata", "#1f4e9c"), (3, f"{nI} φ{dF * 10:.0f} inf. zapata", "#1f4e9c"),
                     (hz / 2, f"E φ{eF * 10:.0f}@{sF:g} zapata", "#c0392b")):
         ax.text(xl, y, t, color=c, va="center")

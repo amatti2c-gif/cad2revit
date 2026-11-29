@@ -1860,13 +1860,13 @@ def lineas_desde_revit(apoyos: list[dict], fund: dict, origen_xy, tol_apoyo: flo
             geo["b_pedestal"] = float(np.median([m["ancho"] for m in ped]))
             geo["h_pedestal"] = max(float(np.median([m["z_sup"] for m in ped])) - z_sup, 0.05)
         elif h["clase"] == "muro_fundacion":
-            geo["b_pedestal"], geo["h_pedestal"] = B_, 0.01
+            geo["b_pedestal"], geo["h_pedestal"] = B_, 0.0
         else:
-            geo["b_pedestal"], geo["h_pedestal"] = min(B_, 0.2), 0.01
+            geo["b_pedestal"], geo["h_pedestal"] = min(B_, 0.2), 0.0
         if terreno is not None:
             geo["profundidad"] = max(terreno - z_inf, geo["h_zapata"])
         if h["clase"] == "viga":                          # viga de fundación: rectángulo b × h, sin suelo encima
-            geo.update({"b_pedestal": B_, "h_pedestal": 0.01, "profundidad": geo["h_zapata"]})
+            geo.update({"b_pedestal": B_, "h_pedestal": 0.0, "profundidad": geo["h_zapata"]})
         eje = "X" if abs(u[0]) >= abs(u[1]) else "Y"
         # una fundación de Revit = un grupo: los tramos de un cimiento en anillo son UNA fundación
         orden = int(str(h["id"]).rsplit("-", 1)[1]) if h.get("anillo") and "-" in str(h["id"]) else 0
