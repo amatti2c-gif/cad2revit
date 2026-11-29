@@ -354,7 +354,7 @@ def test_fundacion_en_anillo_como_una_sola():
     assert 0 < f["resumen_suelo"]["pct_compresion_min"] <= 1
 
 
-def test_vigas_de_fundacion_sin_suelo():
+def test_sistema_zapatas_y_vigas_como_un_todo():
     """Zapatas aisladas unidas por vigas de fundación: las vigas no apoyan en el suelo (sin verificación de estabilidad,
     solo hormigón armado); toda la carga baja al suelo por las zapatas."""
     import json
@@ -377,15 +377,15 @@ def test_vigas_de_fundacion_sin_suelo():
     fund = {"elementos": els, "niveles": [{"nombre": "Terreno", "z": 0.0}]}
     ls, _ = lineas_desde_revit(r["apoyos"], fund, r["origen_xy"])
     e = analizar_emparrillado(ls, r["combos_lrfd"], r["patrones"], ParametrosFundacion())
-    vigas = [f for f in e["fundaciones"] if f.get("viga_fundacion")]
-    zap = [f for f in e["fundaciones"] if not f.get("viga_fundacion")]
-    assert len(vigas) == 4 and len(zap) == 6
-    for f in vigas:
-        assert f["resumen_suelo"] is None and f["servicio"] == [] and f["pedestal"] == []
-        assert f["viga"] and not any(v["verificacion"].startswith("Ala") for v in f["zapata"])
-    for f in zap:
-        assert f["resumen_suelo"] and f["resumen_suelo"]["FU_presion_max"] > 0
-    # toda la carga de servicio D baja al suelo por las zapatas
-    n_zap = sum(next(s for s in f["servicio"] if s["combo"] == "D")["N"] for f in zap)
+    # zapatas + vigas unidas = UN sistema de fundación por fila (las vigas van solo en X: 2 filas independientes)
+    assert len(e["fundaciones"]) == 2 and all(len(f["lineas"]) == 5 for f in e["fundaciones"])
+    assert all(f["resumen_suelo"]["FU_presion_max"] > 0 for f in e["fundaciones"])
+    # cada viga de fundación se diseña solo como viga de hormigón armado (sin ala ni pedestal), pero apoya en el suelo
+    for i, l_ in zip(range(len(ls)), e["lineas"]):
+        if ls[i]["clase"] == "viga":
+            assert l_["pedestal"] == [] and not any(v["verificacion"].startswith("Ala") for v in l_["zapata"])
+            assert l_["resumen_suelo"] is not None
+    # toda la carga de servicio D baja al suelo por el sistema
+    n_f = sum(next(s for s in f["servicio"] if s["combo"] == "D")["N"] for f in e["fundaciones"])
     n_tot = next(g for g in e["conjunto"]["servicio"] if g["combo"] == "D")["N"]
-    assert abs(n_zap - n_tot) < 1e-6 * max(1, n_tot)
+    assert abs(n_f - n_tot) < 1e-6 * max(1, n_tot)

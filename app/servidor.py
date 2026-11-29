@@ -2396,7 +2396,14 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
         for fg in emp["fundaciones"]:
             ls_ = [lineas[i] for i in fg["lineas"]]
             l0 = ls_[0]
-            if l0.get("revit"):
+            clases = [lineas[i].get("clase") for i in fg["lineas"]]
+            if l0.get("revit") and len({lineas[i].get("grupo") for i in fg["lineas"]}) > 1:
+                partes = [f"{clases.count('zapata')} zapata(s)" if clases.count("zapata") else "",
+                          f"{clases.count('viga')} viga(s) de fundación" if clases.count("viga") else "",
+                          f"{sum(1 for c in clases if c not in ('zapata', 'viga'))} cimiento(s) o losa(s)" if any(c not in ('zapata', 'viga') for c in clases) else ""]
+                nombre_f = (f"Sistema de fundación (Revit): {', '.join(x for x in partes if x)} unidos; "
+                            f"{len(fg['apoyos'])} apoyo(s)")
+            elif l0.get("revit"):
                 tipo = l0.get("tipo") or ""
                 clase_f = ("Zapata aislada" if l0.get("aislada") else "Viga de fundación" if l0.get("clase") == "viga"
                            else "Losa de fundación" if l0.get("losa") else "Fundación corrida")

@@ -138,9 +138,8 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         e["trib"] = trib
         e["viga"] = e["l"].get("clase") == "viga"
         for k, nid in enumerate(e["ids"]):
-            if not e["viga"]:                               # la viga de fundación no apoya en el suelo
-                kv_n[nid] += sec["kv"] * trib[k]
-                kr_n.setdefault(nid, []).append((sec["kr"] * trib[k], ux, uy))
+            kv_n[nid] += sec["kv"] * trib[k]
+            kr_n.setdefault(nid, []).append((sec["kr"] * trib[k], ux, uy))
             peso_n[nid] += sec["peso"] * trib[k]
         for k in range(len(t) - 1):
             L = t[k + 1] - t[k]
@@ -330,9 +329,6 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                          "notas": ["Tu máximo por el giro transversal y los cruces; verificar según ACI 318-19 cap. 9.5.4 si es relevante"]})
         ok = [s for s in srv[i] if s["estable"]]
         sec = e["sec"]
-        if e["viga"]:
-            srv[i] = []
-            ok = []
         salida.append({
             "x": [float(v) for v in e["t"]], "L": Ln, "x0": e["x0"], "x1": e["x1"], "EI": sec["EI"], "peso_propio_tonf_m": sec["peso"],
             "seccion": {"b_pedestal": pf.b_pedestal, "h_pedestal": pf.h_pedestal, "b_zapata": pf.b_zapata, "h_zapata": pf.h_zapata,
@@ -350,8 +346,18 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             },
             "viga": viga, "zapata": zapata, "pedestal": muro, "viga_fundacion": e["viga"],
         })
-        if e["viga"]:
-            salida[-1]["resumen_suelo"] = None
+    # sistemas de fundación: los elementos unidos entre sí (cruces, encuentros, continuidad) son UNA fundación
+    padre_l = list(range(len(L_)))
+
+    def raiz_l(k):
+        while padre_l[k] != k:
+            padre_l[k] = padre_l[padre_l[k]]
+            k = padre_l[k]
+        return k
+    for i_, _, j_, _ in uniones:
+        padre_l[raiz_l(j_)] = raiz_l(i_)
+    for i, l_ in enumerate(lineas):
+        l_["sistema"] = raiz_l(i)
     return {"lineas": salida, "fundaciones": agrupar(lineas, salida, pf_base, fs_glob),
             "conjunto": {"servicio": glob_srv, "FS_desliz_min": fs_glob, "nudos": nn, "cruces": len(uniones)}}
 
@@ -362,7 +368,9 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
     hormigón, la peor verificación de sus tramos. Mismo formato que una línea, con las x a lo largo de su recorrido."""
     grupos: dict = {}
     for i, l_ in enumerate(lineas):
-        grupos.setdefault(str(l_.get("grupo") or (l_.get("ids") or [f"L{i}"])[0]), []).append(i)
+        clave = l_.get("sistema")
+        clave = f"S{clave}" if clave is not None else str(l_.get("grupo") or (l_.get("ids") or [f"L{i}"])[0])
+        grupos.setdefault(clave, []).append(i)
     out = []
     for g, idx in grupos.items():
         idx.sort(key=lambda i: (lineas[i].get("orden", 0), i))
@@ -408,18 +416,15 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
                         mejor[(nom2, n_t)] = {**v, "verificacion": nom2}
                         continue
                     if nom not in mejor or (v.get("razon") or 0) > (mejor[nom].get("razon") or 0):
-                        mejor[nom] = {**v, "notas": list(v.get("notas") or []) + ([f"tramo {lineas[n_t].get('orden') or n_t + 1}"] if len(rs) > 1 else [])}
+                        quien = (f"viga de fundación {lineas[n_t]['ids'][0]}" if lineas[n_t].get("clase") == "viga" else
+                                 f"tramo {lineas[n_t].get('orden')}" if lineas[n_t].get("orden") else f"elemento {(lineas[n_t].get('ids') or [n_t + 1])[0]}")
+                        mejor[nom] = {**v, "notas": list(v.get("notas") or []) + ([quien] if len(rs) > 1 else [])}
             return list(mejor.values())
         ok = [s for s in servicio if s["estable"]]
         r0 = rs[0]
-        if r0.get("viga_fundacion"):
-            out.append({"grupo": g, "lineas": idx, "x": x, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"],
-                        "peso_propio_tonf_m": r0["peso_propio_tonf_m"], "seccion": r0["seccion"], "apoyos": apoyos, "servicio": [],
-                        "resumen_suelo": None, "viga_fundacion": True, "viga": peor("viga"), "zapata": peor("zapata"),
-                        "pedestal": [], "n_tramos": len(rs)})
-            continue
+        grupo_id = str(lineas[idx[0]].get("grupo") or g) if len({str(lineas[i].get("grupo")) for i in idx}) == 1 else g
         out.append({
-            "grupo": g, "lineas": idx, "x": x, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"], "peso_propio_tonf_m": r0["peso_propio_tonf_m"],
+            "grupo": grupo_id, "lineas": idx, "x": x, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"], "peso_propio_tonf_m": r0["peso_propio_tonf_m"],
             "seccion": r0["seccion"], "apoyos": apoyos, "servicio": servicio,
             "resumen_suelo": {
                 "pct_compresion_min": min((s["pct_compresion"] for s in ok), default=0.0),
@@ -430,7 +435,7 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
                 "q_adm": r0["resumen_suelo"]["q_adm"], "q_adm_eventual": r0["resumen_suelo"]["q_adm_eventual"],
                 "fs_desliz_exigido": pf_base.fs_deslizamiento,
                 "nota_deslizamiento": r0["resumen_suelo"]["nota_deslizamiento"] + (
-                    f". {'Losa de fundación' if lineas[idx[0]].get('losa') else 'Fundación'} de {len(rs)} tramos analizada como una sola pieza continua: presión máxima y área en "
+                    f". {'Losa de fundación' if lineas[idx[0]].get('losa') else 'Sistema de fundación'} de {len(rs)} elementos unidos, analizado como un todo: presión máxima y área en "
                     "compresión de toda la fundación; hormigón: la peor verificación de sus tramos" if len(rs) > 1 else ""),
             },
             "viga": peor("viga"), "zapata": peor("zapata"), "pedestal": peor("pedestal"), "n_tramos": len(rs),
