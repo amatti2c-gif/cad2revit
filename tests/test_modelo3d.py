@@ -429,3 +429,31 @@ def test_agregar_y_eliminar_elementos_de_fundacion():
     assert n == 1 and "agregado" in av[0]
     # un elemento agregado mal definido se ignora
     assert len(_editar_fund(fund0, {"agregados": [{**nuevo, "ancho": -1}]})[0]["elementos"]) == len(els)
+
+
+def test_cimiento_en_grilla_losa_con_huecos():
+    """Cimientos en grilla dibujados en Revit como UNA losa con un hueco por paño: se modelan todas las bandas por su
+    línea media (no solo el hueco mayor), unidas en una sola fundación; un paño sin hueco es losa llena y se avisa."""
+    from sap.modelo3d import preparar_fundaciones_revit
+    w, ax, ay, nx, ny = 0.5, 3.0, 2.5, 4, 3
+    X, Y = nx * ax + (nx + 1) * w, ny * ay + (ny + 1) * w
+    ext = [[0, 0, 0], [X, 0, 0], [X, Y, 0], [0, Y, 0]]
+    huecos = [[[w + i * (ax + w), w + j * (ay + w), 0], [w + i * (ax + w), w + j * (ay + w) + ay, 0],
+               [w + i * (ax + w) + ax, w + j * (ay + w) + ay, 0], [w + i * (ax + w) + ax, w + j * (ay + w), 0]]
+              for i in range(nx) for j in range(ny)]
+
+    def losa(hs):
+        return {"elementos": [{"id": "L1", "clase": "losa", "tipo": "CIMIENTO", "a": [0, Y / 2], "b": [X, Y / 2], "largo": X,
+                               "ancho": Y, "z_inf": -0.5, "z_sup": 0.0, "contornos": [ext] + hs}]}
+    els, av, ex = preparar_fundaciones_revit(losa(huecos))
+    assert len(els) == 9 and all(abs(e["ancho"] - 0.5) < 1e-6 and e["anillo"] == "L1" for e in els)
+    horiz = sorted(round(e["a"][1], 3) for e in els if abs(e["a"][1] - e["b"][1]) < 1e-6)
+    assert horiz == [0.25, 3.25, 6.25, 9.25]
+    assert all(abs(abs(e["b"][0] - e["a"][0]) - (X - w)) < 1e-6 for e in els if abs(e["a"][1] - e["b"][1]) < 1e-6)
+    assert len(ex["anillos"][0]["huecos"]) == 12 and "grilla" in av[0]
+    # un paño lleno (sin hueco): sigue siendo grilla, avisando la zona de losa llena
+    els2, av2, _ = preparar_fundaciones_revit(losa(huecos[1:]))
+    assert els2 and "losa llena" in av2[0]
+    # losa con una sola abertura chica: radier, no anillo
+    _, av3, ex3 = preparar_fundaciones_revit(losa([[[5, 4, 0], [5, 5, 0], [6, 5, 0], [6, 4, 0]]]))
+    assert not ex3["anillos"] and ex3["radieres"]

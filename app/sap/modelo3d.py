@@ -1321,6 +1321,120 @@ def _simplificar(P, ang: float = 4.0):
     return np.array(P)
 
 
+ANCHO_MAX_BANDA = 1.5      # m: más ancho que esto entre dos bordes enfrentados, la losa es llena (radier)
+
+
+def _bandas_losa(ext, huecos, w_max: float = ANCHO_MAX_BANDA) -> tuple[list[tuple], float]:
+    """Red de bandas de una losa de fundación con huecos (cimientos en grilla dibujados como una losa con un hueco
+    por paño): el eje de cada banda es la línea media entre dos bordes rectos enfrentados (borde exterior–hueco o
+    hueco–hueco) a no más de w_max. Los ejes colineales se unen y sus extremos se prolongan hasta el eje que cruzan,
+    para que la red quede conectada. Devuelve ([(a, b, ancho)], fracción del borde sin banda enfrente)."""
+    polys = [_simplificar(np.asarray(ext, float)[:, :2], 2.0)] + [_simplificar(np.asarray(h, float)[:, :2], 2.0) for h in huecos]
+
+    def solido(q):
+        return _dentro(q, polys[0]) and not any(_dentro(q, h) for h in polys[1:])
+    bordes = []                                         # (a, u, n hacia el sólido, largo)
+    for P in polys:
+        for a, b in zip(P, np.roll(P, -1, axis=0)):
+            L = float(np.linalg.norm(b - a))
+            if L < 0.03:
+                continue
+            u = (b - a) / L
+            n = np.array([-u[1], u[0]])
+            m = (a + b) / 2
+            if not solido(m + 0.01 * n):
+                n = -n
+            bordes.append((a, u, n, L))
+    piezas = []
+    sin_banda = 0.0
+    total = 0.0
+    for i, (a1, u1, n1, L1) in enumerate(bordes):
+        total += L1
+        cand = []
+        for j, (a2, u2, n2, L2) in enumerate(bordes):
+            if j == i or abs(float(u1[0] * u2[1] - u1[1] * u2[0])) > 0.03 or float(n1 @ n2) > -0.97:
+                continue
+            d = float((a2 - a1) @ n1)
+            if not (0.02 < d <= w_max):
+                continue
+            t = sorted([float((a2 - a1) @ u1), float((a2 + L2 * u2 - a1) @ u1)])
+            s0, s1 = max(0.0, t[0]), min(L1, t[1])
+            if s1 - s0 > 0.02:
+                cand.append((d, s0, s1))
+        libres = [(0.0, L1)]                            # tramos del borde aún sin banda (la banda más cercana manda)
+        for d, s0, s1 in sorted(cand):
+            nuevos = []
+            for x0, x1 in libres:
+                y0, y1 = max(x0, s0), min(x1, s1)
+                if y1 - y0 > 0.02:
+                    p0, p1 = a1 + y0 * u1 + d / 2 * n1, a1 + y1 * u1 + d / 2 * n1
+                    piezas.append((p0, p1, d))
+                    if y0 - x0 > 0.02:
+                        nuevos.append((x0, y0))
+                    if x1 - y1 > 0.02:
+                        nuevos.append((y1, x1))
+                else:
+                    nuevos.append((x0, x1))
+            libres = nuevos
+        sin_banda += sum(x1 - x0 for x0, x1 in libres)
+    # cada banda aparece dos veces (desde cada borde): quitar duplicados
+    unicas = []
+    for p0, p1, d in piezas:
+        if not any(abs(d - w) < 0.01 and ((np.linalg.norm(p0 - q0) < 0.02 and np.linalg.norm(p1 - q1) < 0.02) or
+                                          (np.linalg.norm(p0 - q1) < 0.02 and np.linalg.norm(p1 - q0) < 0.02)) for q0, q1, w in unicas):
+            unicas.append((p0, p1, d))
+    segs = [[np.array(p0), np.array(p1), d] for p0, p1, d in unicas]
+    # unir colineales separados por un cruce (hueco de a lo más el ancho de la banda que cruza)
+    cambio = True
+    while cambio:
+        cambio = False
+        for i in range(len(segs)):
+            for j in range(i + 1, len(segs)):
+                a0, a1_, w1 = segs[i]
+                b0, b1, w2 = segs[j]
+                u = (a1_ - a0) / np.linalg.norm(a1_ - a0)
+                v = (b1 - b0) / np.linalg.norm(b1 - b0)
+                if abs(float(u[0] * v[1] - u[1] * v[0])) > 0.03:
+                    continue
+                n = np.array([-u[1], u[0]])
+                if abs(float((b0 - a0) @ n)) > 0.03 or abs(w1 - w2) > 0.01:
+                    continue
+                ts = sorted([(float((q - a0) @ u), q) for q in (a0, a1_, b0, b1)], key=lambda x: x[0])
+                ta = sorted([0.0, float((a1_ - a0) @ u)])
+                tb = sorted([float((b0 - a0) @ u), float((b1 - a0) @ u)])
+                hueco = max(tb[0] - ta[1], ta[0] - tb[1])
+                if hueco <= w_max + 0.05:
+                    segs[i] = [a0 + ts[0][0] * u, a0 + ts[-1][0] * u, w1]
+                    segs.pop(j)
+                    cambio = True
+                    break
+            if cambio:
+                break
+    # prolongar extremos hasta el eje que cruzan (encuentros en T y en L)
+    for _ in range(2):
+        for k, (p0, p1, w) in enumerate(segs):
+            u = (p1 - p0) / np.linalg.norm(p1 - p0)
+            nuevos = [p0, p1]
+            for e_, (q, sg) in enumerate(((p0, -1.0), (p1, 1.0))):
+                mejor = None
+                for m_, (c0, c1, w2) in enumerate(segs):
+                    if m_ == k:
+                        continue
+                    v = (c1 - c0) / np.linalg.norm(c1 - c0)
+                    M = np.array([sg * u, -v]).T
+                    if abs(np.linalg.det(M)) < 0.2:
+                        continue
+                    t, sv = np.linalg.solve(M, c0 - q)
+                    Lc = float(np.linalg.norm(c1 - c0))
+                    lim = max(w, w2) + 0.05
+                    if -0.01 <= t <= lim and -lim <= sv <= Lc + lim and (mejor is None or t < mejor[0]):
+                        mejor = (t, q + t * sg * u)
+                if mejor is not None and mejor[0] > 1e-4:
+                    nuevos[e_] = mejor[1]
+            segs[k] = [nuevos[0], nuevos[1], w]
+    return [(a, b, w) for a, b, w in segs if np.linalg.norm(b - a) > 0.05], (sin_banda / total if total else 0.0)
+
+
 def preparar_fundaciones_revit(fund: dict) -> tuple[list[dict], list[str], dict]:
     """Elementos de «Fundaciones a análisis» listos para el emparrillado: un cimiento en anillo (losa de fundación con
     hueco) se convierte en tramos de fundación corrida por su línea media, con el ancho de la banda; los dados chicos
@@ -1334,11 +1448,32 @@ def preparar_fundaciones_revit(fund: dict) -> tuple[list[dict], list[str], dict]
         if e["clase"] != "losa":
             continue
         cont = [np.asarray(c, float) for c in e.get("contornos") or [] if len(c) >= 3]
+        cont.sort(key=lambda c: -abs(_area_poligono(c)))
+        huecos = [c for c in cont[1:] if all(_dentro(q[:2], cont[0]) for q in c[:3])] if cont else []
+        if len(huecos) >= 2:
+            # losa con varios huecos: cimientos en grilla (una banda entre cada par de bordes enfrentados)
+            bandas, libre = _bandas_losa(cont[0], huecos)
+            if bandas and libre < 0.35:
+                base = {kk: v for kk, v in e.items() if kk != "contornos"}
+                for k, (a, b, w) in enumerate(bandas):
+                    out.append({**base, "id": f"{e['id']}-{k + 1}", "clase": "zapata_corrida", "a": [float(a[0]), float(a[1])],
+                                "b": [float(b[0]), float(b[1])], "largo": float(np.linalg.norm(b - a)), "ancho": float(w),
+                                "anillo": e["id"]})
+                ws = sorted(w for _, _, w in bandas)
+                extra["anillos"].append({"id": e["id"], "tipo": e.get("tipo", ""), "ext": cont[0][:, :2].tolist(),
+                                         "int": huecos[0][:, :2].tolist(), "huecos": [h[:, :2].tolist() for h in huecos],
+                                         "eje": [], "ejes": [[list(map(float, a)), list(map(float, b))] for a, b, _ in bandas],
+                                         "ancho": ws[len(ws) // 2], "z_inf": e["z_inf"], "z_sup": e["z_sup"]})
+                avisos.append(f"Cimiento en grilla {e.get('tipo', '')} (Revit {e['id']}): losa con {len(huecos)} huecos; se modela "
+                              f"como {len(bandas)} bandas unidas por su línea media (ancho {ws[0] * 100:.0f}–{ws[-1] * 100:.0f} cm × "
+                              f"{(e['z_sup'] - e['z_inf']) * 100:.0f} cm), una sola fundación" +
+                              (f"; {libre * 100:.0f} % del borde sin banda enfrente (zonas de losa llena, no se modelan)" if libre > 0.05 else ""))
+                continue
         if len(cont) >= 2:
             cont.sort(key=lambda c: -abs(_area_poligono(c)))
             ext, inte = cont[0], cont[1]
-            if all(_dentro(q[:2], ext) for q in inte[:3]):
-                w = float(np.median([_dist_poligono(q[:2], inte) for q in _simplificar(ext)]))
+            w = float(np.median([_dist_poligono(q[:2], inte) for q in _simplificar(ext)]))
+            if all(_dentro(q[:2], ext) for q in inte[:3]) and w <= ANCHO_MAX_BANDA:
                 eje = _simplificar(_desplazar(ext, w / 2))
                 n = len(eje)
                 for k in range(n):
@@ -1350,7 +1485,7 @@ def preparar_fundaciones_revit(fund: dict) -> tuple[list[dict], list[str], dict]
                                 "clase": "zapata_corrida", "a": [float(a[0]), float(a[1])], "b": [float(b[0]), float(b[1])],
                                 "largo": L, "ancho": w, "anillo": e["id"]})
                 extra["anillos"].append({"id": e["id"], "tipo": e.get("tipo", ""), "ext": ext[:, :2].tolist(),
-                                         "int": inte[:, :2].tolist(), "eje": eje.tolist(), "ancho": w,
+                                         "int": inte[:, :2].tolist(), "huecos": [inte[:, :2].tolist()], "eje": eje.tolist(), "ancho": w,
                                          "z_inf": e["z_inf"], "z_sup": e["z_sup"]})
                 avisos.append(f"Cimiento en anillo {e.get('tipo', '')} (Revit {e['id']}): banda de {w * 100:.0f} cm × "
                               f"{(e['z_sup'] - e['z_inf']) * 100:.0f} cm; se modela por su línea media en {n} tramos unidos")

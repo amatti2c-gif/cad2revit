@@ -62,7 +62,7 @@ export function mostrar(cont, d) {
     const nx = -cy * ancho / 2, ny = cx * ancho / 2;
     prisma([[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]], [], z0, z1, material);
   };
-  for (const r of d.anillos || []) prisma(r.ext, [r.int], r.z_inf, r.z_sup, mat(0xb9b9b9));
+  for (const r of d.anillos || []) prisma(r.ext, r.huecos || [r.int], r.z_inf, r.z_sup, mat(0xb9b9b9));
   for (const e of d.cajas || []) caja(e.a, e.b, e.ancho, e.z_inf, e.z_sup, mat(e.clase === "muro" ? 0xa9a9a9 : 0xc4c4c4));
   for (const e of d.dados || []) caja(e.a, e.b, e.ancho, e.z_inf, e.z_sup, mat(0x8d8d8d));
   for (const e of d.radieres || []) {
