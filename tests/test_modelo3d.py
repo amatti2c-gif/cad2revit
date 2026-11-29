@@ -517,3 +517,27 @@ def test_techo_por_ancho_tributario():
     assert abs(s - ParametrosCargas().peso_techo * 18) < 1e-6 * max(s, 1)
     for v, esperado in (("V0", 0.5 / 3), ("V1", 1.5 / 3), ("V2", 1.0 / 3)):
         assert abs(tot[v] / s - esperado) < 0.03, (v, tot[v] / s)
+
+
+def test_simetrizar_diferencias_de_modelacion():
+    """Estructura simétrica con diferencias de 1 a 2 cm entre elementos simétricos (Revit): se igualan; con un pilar sin
+    simétrico, se avisa cuál."""
+    from sap.modelo3d import _simetrizar
+    els = []
+    for x, dx in ((0.0, 0.0), (6.0, 0.015)):
+        els.append({"id": f"P{x}", "_pilar": True, "p0": (x + dx, 0.0, 0.0), "p1": (x + dx, 0.0, 3.0)})
+        els.append({"id": f"Q{x}", "_pilar": True, "p0": (x, 4.0, 0.0), "p1": (x, 4.0 + dx, 3.0)})
+    els.append({"id": "V1", "tipo": "viga", "p0": (0.0, 0.0, 3.0), "p1": (6.02, 0.0, 3.0)})
+    els.append({"id": "V2", "tipo": "viga", "p0": (0.0, 4.0, 3.0), "p1": (6.0, 4.01, 3.0)})
+    av = _simetrizar(els)
+    assert av and "simétrica" in av[0]
+    P = {e["id"]: e for e in els}
+    assert abs((P["P0.0"]["p0"][0] + P["P6.0"]["p0"][0]) - 2 * 3.0075) < 1e-9 or abs(P["P0.0"]["p0"][0] + P["P6.0"]["p0"][0] - 6.015) < 0.02
+    # simetría exacta respecto del eje hallado
+    c = (P["P0.0"]["p0"][0] + P["P6.0"]["p0"][0]) / 2
+    assert abs((P["V1"]["p0"][0] + P["V1"]["p1"][0]) / 2 - c) < 1e-9
+    # un pilar más, sin simétrico: aviso con su id
+    els2 = [dict(e) for e in els] + [{"id": "P99", "_pilar": True, "p0": (1.0, 2.0, 0.0), "p1": (1.0, 2.0, 3.0)}]
+    els2 += [{"id": f"X{i}", "_pilar": True, "p0": (i, 8.0, 0.0), "p1": (i, 8.0, 3.0)} for i in (0.0, 6.0)]
+    av2 = _simetrizar(els2)
+    assert any("P99" in a for a in av2)

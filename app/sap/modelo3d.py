@@ -143,6 +143,84 @@ def _clave(p):
     return (round(p[0] / TOL), round(p[1] / TOL), round(p[2] / TOL))
 
 
+TOL_SIMETRIA = 0.06            # m: un elemento tiene su simétrico si sus extremos calzan con el espejo a menos de esto
+MIN_SIMETRICOS = 0.90          # fracción de elementos con simétrico para tratar la estructura como simétrica
+
+
+def _simetrizar(elementos: list[dict]) -> list[str]:
+    """Estructura simétrica en Revit con diferencias de modelación de 1 a 3 cm entre elementos simétricos: cada par
+    simétrico (respecto de un eje X o Y en planta) se lleva a su posición promedio exacta. Así las uniones, que se
+    deciden con tolerancias de pocos cm, salen iguales a ambos lados y una estructura simétrica da resultados
+    simétricos. Modifica p0 y p1 de los elementos; devuelve avisos."""
+    avisos = []
+    if len(elementos) < 4:
+        return avisos
+    for ax in (0, 1):
+        P0 = np.array([e["p0"] for e in elementos], float)
+        P1 = np.array([e["p1"] for e in elementos], float)
+        todos = np.vstack([P0, P1])
+        c = (todos[:, ax].min() + todos[:, ax].max()) / 2
+        for _ in range(2):                                   # el eje de simetría: centro y luego ajuste fino
+            def espejo(P):
+                Q = P.copy()
+                Q[:, ax] = 2 * c - Q[:, ax]
+                return Q
+            M0, M1 = espejo(P0), espejo(P1)
+            pareja = [None] * len(elementos)
+            for i in range(len(elementos)):
+                d_dir = np.maximum(np.linalg.norm(P0 - M0[i], axis=1), np.linalg.norm(P1 - M1[i], axis=1))
+                d_inv = np.maximum(np.linalg.norm(P0 - M1[i], axis=1), np.linalg.norm(P1 - M0[i], axis=1))
+                j1, j2 = int(np.argmin(d_dir)), int(np.argmin(d_inv))
+                if d_dir[j1] <= TOL_SIMETRIA and d_dir[j1] <= d_inv[j2]:
+                    pareja[i] = (j1, False)
+                elif d_inv[j2] <= TOL_SIMETRIA:
+                    pareja[i] = (j2, True)
+            ok = [i for i in range(len(elementos)) if pareja[i] is not None]
+            if len(ok) < MIN_SIMETRICOS * len(elementos):
+                # casi simétrica: se avisa qué elementos no tienen su simétrico (los resultados no lo serán)
+                pil = [i for i in range(len(elementos)) if elementos[i].get("_pilar")]
+                pil_ok = [i for i in pil if pareja[i] is not None]
+                vig = [i for i in range(len(elementos)) if not elementos[i].get("_pilar") and elementos[i].get("tipo") != "diagonal"]
+                vig_ok = [i for i in vig if pareja[i] is not None]
+                if pil and len(pil_ok) >= 0.7 * len(pil) and (len(pil_ok) < len(pil) or len(vig_ok) < len(vig)) and \
+                        len(vig_ok) >= 0.7 * max(len(vig), 1):
+                    malos_p = [str(elementos[i].get("id")) for i in pil if pareja[i] is None]
+                    malos_v = [str(elementos[i].get("id")) for i in vig if pareja[i] is None]
+                    diag = [i for i in range(len(elementos)) if elementos[i].get("tipo") == "diagonal"]
+                    malos_d = sum(1 for i in diag if pareja[i] is None)
+                    avisos.append(
+                        f"La estructura es casi simétrica respecto de un eje {'Y' if ax == 0 else 'X'} pero no del todo: "
+                        + (f"{len(malos_p)} pilar(es) sin su simétrico ({', '.join(malos_p[:10])})" if malos_p else "todos los pilares tienen su simétrico")
+                        + (f"; {len(malos_v)} viga(s) sin su simétrica ({', '.join(malos_v[:10])}{'…' if len(malos_v) > 10 else ''})" if malos_v else "")
+                        + (f"; {malos_d} de {len(diag)} diagonales (enrejado de cerchas) sin su simétrica" if malos_d else "")
+                        + ". Por eso los esfuerzos y el diseño no salen simétricos: revisa en Revit si falta o sobra algún elemento")
+                break
+            medios = [(P0[i, ax] + (P1 if pareja[i][1] else P0)[pareja[i][0], ax]) / 2 for i in ok] + \
+                     [(P1[i, ax] + (P0 if pareja[i][1] else P1)[pareja[i][0], ax]) / 2 for i in ok]
+            c = float(np.median(medios))
+        else:
+            ajuste = 0.0
+            N0, N1 = P0.copy(), P1.copy()
+            for i in ok:
+                j, inv = pareja[i]
+                q0, q1 = (M1[j], M0[j]) if inv else (M0[j], M1[j])     # el espejo del par, en el orden de i
+                # espejo de los extremos de j respecto del eje: M0/M1 son espejos de los de i; usar los de j
+                Pj0, Pj1 = P0[j].copy(), P1[j].copy()
+                Pj0[ax], Pj1[ax] = 2 * c - Pj0[ax], 2 * c - Pj1[ax]
+                q0, q1 = (Pj1, Pj0) if inv else (Pj0, Pj1)
+                N0[i], N1[i] = (P0[i] + q0) / 2, (P1[i] + q1) / 2
+                ajuste = max(ajuste, float(np.linalg.norm(N0[i] - P0[i])), float(np.linalg.norm(N1[i] - P1[i])))
+            for i in ok:
+                elementos[i]["p0"] = tuple(float(x) for x in N0[i])
+                elementos[i]["p1"] = tuple(float(x) for x in N1[i])
+            if ajuste > 0.001:
+                avisos.append(f"Estructura simétrica respecto de un eje {'Y' if ax == 0 else 'X'} (x = {c:.3f} m)".replace(
+                    "x = ", "x = " if ax == 0 else "y = ") +
+                    f": {len(ok)} de {len(elementos)} elementos tienen su simétrico; las diferencias de modelación en Revit "
+                    f"(hasta {ajuste * 100:.1f} cm) se igualaron para que ambos lados se unan igual y den los mismos resultados")
+    return avisos
+
+
 def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: float = 0.5, apoyo_pilares: str = "rotula",
              opciones: dict | None = None) -> Modelo3D:
     pm = pm or ParametrosMuroMadera()
@@ -195,6 +273,10 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
     if hormigon_fuera:
         mod.avisos.append(f"{len(hormigon_fuera)} elemento(s) de hormigón no se modelan (la app diseña acero y madera): "
                           + ", ".join(hormigon_fuera[:12]))
+    if op.get("simetrizar", True):
+        for c in pilares:
+            c["_pilar"] = True
+        mod.avisos += _simetrizar(pilares + vigas)
     original = {str(e.get("grupo") or e.get("id")): [] for e in pilares + vigas}
     for e in pilares + vigas:
         original[str(e.get("grupo") or e.get("id"))].append((np.array(e["p0"], float), np.array(e["p1"], float)))
@@ -308,6 +390,14 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
         if disp <= TOL_NUDO:
             continue                                      # ya es un solo nudo
         pil = [c[k] for c, k in cab if np.linalg.norm(np.array(c[k], float) - cen) <= R_CONVERGENCIA]
+        if not pil:
+            # el nudo queda junto al FUSTE de un pilar (vigas y diagonales que llegan a media altura): va sobre el eje
+            # del pilar a esa altura, para que el pilar se parta ahí siempre (si no, según unos mm de diferencia en
+            # Revit, a un lado se une al pilar y al otro no, y una estructura simétrica da resultados asimétricos)
+            for c in pilares:
+                (cx, cy, za), zb_ = c["p0"], c["p1"][2]
+                if math.hypot(cen[0] - cx, cen[1] - cy) <= R_CONVERGENCIA and min(za, zb_) < cen[2] < max(za, zb_):
+                    pil.append((cx, cy, float(cen[2])))
         q = tuple(float(x) for x in (min(pil, key=lambda p_: np.linalg.norm(np.array(p_) - cen)) if pil else cen))
         for j in cerca:
             v, k = ext[j]
@@ -521,7 +611,7 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
             nudo(q)
     coords = {n: np.array(p) for n, p in mod.nudos.items()}
 
-    def barra(p0, p1, sec, rol, origen, giro, cortes=()):
+    def barra(p0, p1, sec, rol, origen, giro, cortes=(), tol_sobre=2 * TOL):
         p0, p1 = np.array(p0, float), np.array(p1, float)
         d = p1 - p0
         L = float(np.linalg.norm(d))
@@ -532,7 +622,7 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
         for n, q in coords.items():
             w_ = q - p0
             t = float(w_ @ u)
-            if 1e-3 < t < L - 1e-3 and np.linalg.norm(w_ - t * u) < 2 * TOL:
+            if 1e-3 < t < L - 1e-3 and np.linalg.norm(w_ - t * u) < tol_sobre:
                 sobre.append((t, n))
         for q in cortes:                                  # uniones que quedan levemente fuera del eje de la barra
             t = float((np.array(q) - p0) @ u)
@@ -551,7 +641,9 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
             mod.giro[nombre] = giro
     for c in pilares:
         sec = _seccion3d(c, mod.secciones, mod.avisos, op.get("secciones"))
-        barra(c["p0"], c["p1"], sec, "pilar", str(c["id"]), float(c.get("giro") or 0))
+        # un pilar se parte en todo nudo a ≤ 2 cm de su eje (la cabeza pudo ajustarse unos mm hacia la viga que llega:
+        # con 6 mm, un nudo a media altura quedaba fuera a un lado y dentro al otro de una estructura simétrica)
+        barra(c["p0"], c["p1"], sec, "pilar", str(c["id"]), float(c.get("giro") or 0), tol_sobre=TOL_NUDO)
         base = c["p0"] if c["p0"][2] <= c["p1"][2] else c["p1"]
         mod.apoyos[nudo(base)] = (op.get("apoyos") or {}).get(str(c["id"]), apoyo_pilares)
     # techo: vigas inclinadas o sin otra viga encima (reciben el peso del techo, la sobrecarga y el viento)
