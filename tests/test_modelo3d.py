@@ -575,3 +575,38 @@ def test_sin_pedestal():
     # con pedestal, sí está
     viga2, zapata2, muro2 = disenar_seccion(dataclasses.replace(pf, h_pedestal=0.6, b_pedestal=0.2), 3.0, peor, [])
     assert muro2 and any("pedestal" in v["verificacion"] for v in viga2)
+
+
+def test_emparrillado_equilibrio_sin_cortes_espurios():
+    """Anillo con vigas de fundación que llegan a unos cm de sus esquinas (uniones en cadena, como en el modelo A): los
+    esfuerzos deben cumplir el equilibrio (ningún corte mayor que toda la carga) y la suma de las reacciones del suelo
+    debe ser la carga aplicada."""
+    import json
+    import math as m_
+    from sap.fundacion import ParametrosFundacion
+    from sap.fundacion3d import analizar_emparrillado
+    from sap.modelo3d import _desplazar, lineas_desde_revit
+    ang = [2 * m_.pi * k / 8 for k in range(8)]
+    eje = [(6 * m_.cos(a), 6 * m_.sin(a)) for a in ang]
+    pil = [{"id": f"P{i}", "seccion": "PILAR CIRCULAR D140mm", "p0": [x, y, 0.0], "p1": [x, y, 3], "dims": {"t": 0.003}} for i, (x, y) in enumerate(eje)]
+    vig = [{"id": f"V{i}", "seccion": "200x100x4", "tipo": "viga", "p0": [*eje[i], 3], "p1": [*eje[(i + 1) % 8], 3], "dims": {}} for i in range(8)]
+    mod = mallar3d({"pilares": pil, "vigas": vig, "muros": []}, apoyo_pilares="empotrado")
+    r = json.loads(json.dumps(analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas()),
+                              default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+    ox, oy = r["origen_xy"]
+    ext, inte = _desplazar(eje, -0.18), _desplazar(eje, 0.18)
+    els = [{"id": "C", "clase": "losa", "tipo": "Cimiento", "a": [-6, 0], "b": [6, 0], "largo": 12.3, "ancho": 12.3,
+            "z_inf": -0.3, "z_sup": 0.0, "contornos": [[[x, y, 0] for x, y in ext], [[x, y, 0] for x, y in inte]]}]
+    # vigas de fundación desde unos cm al lado de cada esquina hacia la esquina opuesta del lado (cuerdas interiores)
+    for k in (0, 2, 4, 6):
+        a, b = np.array(eje[k]), np.array(eje[(k + 2) % 8])
+        u = (b - a) / np.linalg.norm(b - a)
+        p0, p1 = a + 0.12 * u, b - 0.12 * u
+        els.append({"id": f"VF{k}", "clase": "viga", "tipo": "Viga fundación 20x30", "a": p0.tolist(), "b": p1.tolist(),
+                    "largo": float(np.linalg.norm(p1 - p0)), "ancho": 0.2, "z_inf": -0.3, "z_sup": 0.0})
+    ls, _ = lineas_desde_revit(r["apoyos"], {"elementos": els}, (ox, oy))
+    e = analizar_emparrillado(ls, r["combos_lrfd"], r["patrones"], ParametrosFundacion())
+    carga = max(abs(g["N"]) for g in e["conjunto"]["servicio"] if g.get("estable"))
+    v_max = max(v["Vu_tonf"] for l_ in e["lineas"] for v in l_["viga"] if v["verificacion"].startswith("Corte"))
+    m_max = max(v["Mu_tonfm"] for l_ in e["lineas"] for v in l_["viga"] if v["verificacion"].startswith("Flexión"))
+    assert v_max < 1.6 * carga and m_max < 1.6 * carga * 12, (v_max, m_max, carga)

@@ -96,7 +96,12 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         n_el = max(int(math.ceil((e["x1"] - e["x0"]) / e["pf"].dx)), 2)
         malla = np.linspace(e["x0"], e["x1"], n_el + 1)
         paso_m = (e["x1"] - e["x0"]) / n_el
-        esp = sorted(e["puntos"])
+        # puntos especiales (apoyos, uniones) a menos de 3 cm entre sí son el mismo nudo: un elemento de largo casi nulo
+        # tiene rigidez EI/L³ enorme y su corte numérico no tiene sentido (llegaba a miles de tonf)
+        esp = []
+        for p_ in sorted(e["puntos"]):
+            if not esp or p_ - esp[-1] > 0.03:
+                esp.append(p_)
         malla = [x for x in malla if all(abs(x - p) > 0.25 * paso_m for p in esp)]
         e["t"] = np.array(sorted(set(np.round(np.concatenate([malla, esp]), 6))))
         e["ids"] = []
@@ -113,10 +118,24 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             padre[k] = padre[padre[k]]
             k = padre[k]
         return k
+    # cada nudo: de qué elemento y en qué t está (para no fundir dos puntos distintos de un mismo elemento)
+    donde = {}
+    for i_e, e in enumerate(L_):
+        for t_, k in zip(e["t"], e["ids"]):
+            donde[k] = {i_e: [float(t_)]}
     for i, s, j, r in uniones:
-        ka = L_[i]["ids"][int(np.argmin(np.abs(L_[i]["t"] - s)))]
-        kb = L_[j]["ids"][int(np.argmin(np.abs(L_[j]["t"] - r)))]
-        padre[raiz(kb)] = raiz(ka)
+        ka = raiz(L_[i]["ids"][int(np.argmin(np.abs(L_[i]["t"] - s)))])
+        kb = raiz(L_[j]["ids"][int(np.argmin(np.abs(L_[j]["t"] - r)))])
+        if ka == kb:
+            continue
+        # uniones en cadena (el extremo de un tramo y una viga que llegan cerca de otro tramo) podían fundir dos puntos
+        # del MISMO elemento separados unos cm: quedaba un bucle de largo casi nulo con cortes de miles de tonf. Esa
+        # unión no se hace (la conexión ya existe por la otra)
+        if any(abs(ta - tb) > 0.03 for e_ in set(donde[ka]) & set(donde[kb]) for ta in donde[ka][e_] for tb in donde[kb][e_]):
+            continue
+        padre[kb] = ka
+        for e_, ts_ in donde.pop(kb).items():
+            donde[ka].setdefault(e_, []).extend(ts_)
     unicos = sorted({raiz(k) for k in range(len(coords))})
     num = {k: n for n, k in enumerate(unicos)}
     for e in L_:
@@ -232,9 +251,11 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         EI, GJ = e["sec"]["EI"], e["sec"]["GJ"]
         for k in range(len(t) - 1):
             L = t[k + 1] - t[k]
-            if L < 1e-6:
+            if L < 0.02:                                       # tramo de nudo: no es corte de la viga
                 continue
             i1, i2 = e["ids"][k], e["ids"][k + 1]
+            if i1 == i2:
+                continue
             w1, w2 = d[3 * i1], d[3 * i2]
             f1 = uy * d[3 * i1 + 1] - ux * d[3 * i1 + 2]
             f2 = uy * d[3 * i2 + 1] - ux * d[3 * i2 + 2]
