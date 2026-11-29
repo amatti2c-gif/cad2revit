@@ -1873,7 +1873,7 @@ def lineas_desde_revit(apoyos: list[dict], fund: dict, origen_xy, tol_apoyo: flo
         lineas.append({"u": u, "n": n, "A": A, "L": t1 - t0, "geometria": geo, "eje": eje,
                        "ids": [x["id"] for x in g] + [m["id"] for m in ped], "clase": h["clase"], "tipo": h.get("tipo", ""),
                        "aislada": h["clase"] == "zapata", "apoyos": [], "grupo": str(h.get("anillo") or h["id"]), "orden": orden,
-                       "losa": bool(h.get("anillo"))})
+                       "losa": bool(h.get("anillo")), "z_sello": float(z_inf), "z_sup": float(z_sup)})
     # apoyos sobre cada fundación (la más cercana)
     libres = []
     for a in apoyos:
@@ -1901,6 +1901,7 @@ def lineas_desde_revit(apoyos: list[dict], fund: dict, origen_xy, tol_apoyo: flo
                     "x0": 0.0, "x1": l_["L"], "geometria": l_["geometria"], "ids": l_["ids"],
                     "A": [float(l_["A"][0]), float(l_["A"][1])], "apoyos": l_["apoyos"], "grupo": l_["grupo"], "clase": l_["clase"],
                     "orden": l_["orden"], "tipo": l_["tipo"], "losa": l_.get("losa", False),
+                    "z_sello": l_.get("z_sello"), "z_sup": l_.get("z_sup"),
                     "nombre_base": f"{'zapata aislada' if l_['aislada'] else ('viga de fundación' if l_['clase'] == 'viga' else ('losa de fundación' if l_.get('losa') else 'fundación corrida'))} {l_['tipo']} (Revit {l_['ids'][0]})"})
     out.sort(key=lambda l_: (-len(l_["apoyos"]), -l_["x1"]))
     if libres:

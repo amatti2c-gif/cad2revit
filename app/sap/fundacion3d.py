@@ -188,12 +188,17 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             Kr[3 * nid + 2, 3 * nid + 1] += kr * ux * uy
             Kr[3 * nid + 2, 3 * nid + 2] += kr * uy * uy
     Kr = Kr.tocsr()
-    # apoyos → nudos
+    # apoyos → nudos. Las cargas del modelo de la estructura se llevan al SELLO de fundación: la fuerza horizontal
+    # del apoyo actúa a la cota de la base del pilar (z del apoyo) y su brazo hasta el sello es z_apoyo − z_sello (si
+    # el pilar llega sobre un dado o pedestal, el brazo es mayor que el alto de la fundación); sin cotas de Revit,
+    # el alto de la fundación (pedestal + zapata)
     for i, e in enumerate(L_):
         Ht = e["sec"]["Ht"]
+        z_sello = e["l"].get("z_sello")
         for a in e["l"]["apoyos"]:
             a["_nid"] = e["ids"][int(np.argmin(np.abs(e["t"] - a["t"])))]
-            a["_Ht"] = Ht
+            z_ap = (a.get("xyz") or [None, None, None])[2]
+            a["_Ht"] = max(float(z_ap) - float(z_sello), Ht) if (z_sello is not None and z_ap is not None) else Ht
     vientos = sorted({c for e in L_ for a in e["l"]["apoyos"] for c in a["casos"] if patrones.get(c) == "WIND"})
 
     def cargas(fac):
