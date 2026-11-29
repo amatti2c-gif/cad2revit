@@ -2981,8 +2981,15 @@ function funPlanta3d() {
   const hijos = [];
   // presiones de contacto de la combinación elegida en «Presiones de» (la de la fundación mostrada)
   const combo = $("#fun-combo")?.selectedOptions?.[0]?.textContent || null;
-  const servDe = l => combo && l.resultado.resumen_suelo ? l.resultado.servicio.find(c => c.combo === combo && c.estable) : null;
-  const qsPos = d.lineas.flatMap(l => { const sv = servDe(l); return sv ? sv.q.filter(q => q > 1e-9) : []; });
+  const valSel = String($("#fun-combo")?.value || "s:0"), esExtra = valSel[0] === "x", iExtra = Number(valSel.slice(2)) || 0;
+  const grupoSel = $("#fun-combo")?.selectedOptions?.[0]?.parentElement?.label || "";
+  const firmado = grupoSel.startsWith("Estados");                      // estados puros: con signo (negativo = levanta)
+  const servDe = l => {
+    if (!combo) return null;
+    if (esExtra) { const p_ = l.resultado.presiones_extra?.[iExtra]; return p_ ? { q: p_.q, q_adm: l.resultado.resumen_suelo?.q_adm ?? 0 } : null; }
+    return l.resultado.resumen_suelo ? l.resultado.servicio.find(c => c.combo === combo && c.estable) : null;
+  };
+  const qsPos = d.lineas.flatMap(l => { const sv = servDe(l); return sv ? sv.q.filter(q => firmado || q > 1e-9) : []; });
   const qLo = qsPos.length ? Math.min(...qsPos) : 0, qHi = qsPos.length ? Math.max(...qsPos) : 1;
   const NB = 12;                                       // bandas, como el contour de SAP2000
   const SAP = [[96, 96, 255], [64, 160, 255], [0, 210, 255], [0, 230, 200], [80, 220, 80], [170, 230, 40], [240, 240, 0],
@@ -3007,7 +3014,7 @@ function funPlanta3d() {
         const largo = r.x[n + 1] - r.x[n];
         area += largo; if (qa > 1e-9 && qb > 1e-9) areaComp += largo;
         hijos.push(s("polygon", { points: [[a[0] + nx, a[1] + ny], [c[0] + nx, c[1] + ny], [c[0] - nx, c[1] - ny], [a[0] - nx, a[1] - ny]]
-          .map(q => `${q[0]},${-q[1]}`).join(" "), fill: qa > 1e-9 || qb > 1e-9 ? colorQ(qm) : "url(#fun-levanta)",
+          .map(q => `${q[0]},${-q[1]}`).join(" "), fill: firmado || qa > 1e-9 || qb > 1e-9 ? colorQ(qm) : "url(#fun-levanta)",
           stroke: "#222", "stroke-width": 0.06 * k, "stroke-opacity": 0.55 }));
         for (const [qq, xx] of [[qa, r.x[n]], [qb, r.x[n + 1]]])
           if (qMax == null || qq > qMax.q) qMax = { q: qq, p: g.P(xx), q_adm: sv.q_adm };
@@ -3052,7 +3059,8 @@ function funPlanta3d() {
   svg.querySelectorAll("polygon[data-i]").forEach(el => el.addEventListener("click", () => funElegirLinea(Math.max(deFund(Number(el.dataset.i)), 0))));
   const ley = $("#fun-planta-leyenda");
   if (ley) ley.replaceChildren(...(qMax ? [
-    h("strong", {}, `Presión de contacto en planta · ${combo}`), " ",
+    h("strong", {}, `Presión de contacto en planta · ${combo}${grupoSel ? ` (${grupoSel.split(":")[0].split(" (")[0].toLowerCase()})` : ""}`), " ",
+    ...(firmado ? [h("span", { class: "tenue" }, "estado puro con suelo lineal: los valores negativos indican que ese estado levanta la fundación (se suma a los demás en las combinaciones) · ")] : []),
     h("span", { class: "fun-escala" }), ` ${qLo.toFixed(2)} → ${qHi.toFixed(2)} tonf/m² en ${NB} bandas (q adm. ${qMax.q_adm.toFixed(2)}) · `,
     h("span", { class: "fun-levanta" }), " sin compresión (se levanta) · ",
     `zona en compresión ${(100 * areaComp / Math.max(area, 1e-9)).toFixed(0)} % del largo de las fundaciones · q máx. ${qMax.q.toFixed(2)} tonf/m²`]
@@ -3160,9 +3168,16 @@ function funMostrar(d) {
     s.inestables.length ? ` · ${s.inestables.length} combinación(es) sin equilibrio (vuelco)` : "",
     h("div", { class: "tenue" }, s.nota_deslizamiento || ""));
   const sel = $("#fun-combo"), antes = sel.value;
-  sel.replaceChildren(...d.servicio.filter(c => c.estable).map((c, i) => h("option", { value: i }, c.combo)));
+  const grupos = [h("optgroup", { label: "Servicio (ASD): suelo" }, ...d.servicio.filter(c => c.estable).map((c, i) => h("option", { value: `s:${i}` }, c.combo)))];
+  const extra = d.presiones_extra || [];
+  for (const g of ["Resistencia (LRFD, mayorada)", "Estado de carga puro"]) {
+    const ops = extra.map((p_, i) => [p_, i]).filter(([p_]) => p_.grupo === g)
+      .map(([p_, i]) => h("option", { value: `x:${i}` }, g.startsWith("Estado") ? `${p_.nombre} (sin mayorar)` : p_.nombre));
+    if (ops.length) grupos.push(h("optgroup", { label: g.startsWith("Estado") ? "Estados de carga puros (suelo lineal; negativo = levanta)" : g }, ...ops));
+  }
+  sel.replaceChildren(...grupos);
   const peor = d.servicio.filter(c => c.estable).findIndex(c => c.combo === s.combo_pct);
-  sel.value = antes && antes < sel.options.length ? antes : String(Math.max(peor, 0));
+  sel.value = antes && [...sel.options].some(o => o.value === antes) ? antes : `s:${Math.max(peor, 0)}`;
   funDibujar();
   $("#fun-servicio").replaceChildren(
     h("thead", {}, h("tr", {}, ...["Combinación", "q máx. (tonf/m²)", "q adm.", "FU presión", "% área en compresión", "Asentamiento máx. (mm)",
@@ -3180,6 +3195,17 @@ function funMostrar(d) {
   $("#fun-pedestal").replaceChildren(cab.cloneNode(true), h("tbody", {}, filas(d.pedestal)));
 }
 
+// presiones elegidas en «Presiones de»: de servicio (con q máx. y % en compresión) o extra (mayorada o estado puro)
+function funPresionElegida(d) {
+  const v = String($("#fun-combo").value || "s:0"), [tipo, n] = [v[0], Number(v.slice(2)) || 0];
+  if (tipo === "x" && d.presiones_extra?.[n]) {
+    const p_ = d.presiones_extra[n], q = p_.q, L = q.length;
+    return { tipo, idx: n, nombre: p_.nombre, grupo: p_.grupo, q, q_max: Math.max(...q), q_min: Math.min(...q),
+      pct_compresion: q.filter(x => x > 1e-9).length / Math.max(L, 1), firmado: p_.grupo.startsWith("Estado") };
+  }
+  const lista = d.servicio.filter(c => c.estable), c = lista[n] || lista[0];
+  return c ? { tipo: "s", idx: n, nombre: c.combo, grupo: "Servicio", ...c } : null;
+}
 function funDibujar() {
   const d = fun.res; if (!d) return;
   // sistema de varios recorridos (anillo + vigas de fundación, grilla…): el diagrama lineal no aporta frente a la planta
@@ -3188,17 +3214,17 @@ function funDibujar() {
   const svgL = $("#fun-lienzo");
   if (fun3.activo && recorridos > 1) {
     svgL.classList.add("oculto");
-    const c0 = d.servicio.filter(c => c.estable)[Number($("#fun-combo").value) || 0];
+    const c0 = funPresionElegida(d);
     $("#fun-combo-info").textContent = c0 ? `q máx. ${c0.q_max.toFixed(2)} tonf/m² · área en compresión ${(100 * c0.pct_compresion).toFixed(0)} % ` +
       "· sistema de varios elementos: las presiones se ven en la planta de fundaciones (más arriba)" : "";
     return;
   }
   svgL.classList.remove("oculto");
-  const lista = d.servicio.filter(c => c.estable), c = lista[Number($("#fun-combo").value) || 0];
+  const lista = d.servicio.filter(c => c.estable), c = funPresionElegida(d);
   const svg = $("#fun-lienzo"), L = d.x1 - d.x0, sx = 100 / L, x = v => (v - d.x0) * sx;
   const sec = d.seccion, esc = 6 / Math.max(sec.h_pedestal + sec.h_zapata, 0.1);
   const hp = sec.h_pedestal * esc, hz = sec.h_zapata * esc;
-  const qmax = Math.max(...lista.map(o => o.q_max), 1e-9), qh = 12 / qmax;
+  const qmax = Math.max(...lista.map(o => o.q_max), c ? Math.abs(c.q_max) : 0, c?.q_min != null ? Math.abs(c.q_min) : 0, 1e-9), qh = 12 / qmax;
   const hijos = [];
   hijos.push(s("rect", { x: 0, y: 4, width: 100, height: hp, fill: "#d7d7d7", stroke: "#888", "stroke-width": 0.1 }));
   hijos.push(s("rect", { x: 0, y: 4 + hp, width: 100, height: hz, fill: "#c4c4c4", stroke: "#888", "stroke-width": 0.1 }));

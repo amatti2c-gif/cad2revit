@@ -301,6 +301,24 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                            "pct_compresion": largo_c / Ln, "N": float(np.sum(q_med * B * e["trib"])), "H": H_tot,
                            "FS_deslizamiento": fs, "q": [float(v) for v in q_med],
                            "asentamiento_max_mm": float(-np.min(d[[3 * n for n in ids]]) * 1000)})
+    # ---- estados de carga puros (sin mayorar): suelo lineal (sin despegue) para ver el aporte de cada estado; un
+    # valor negativo es levantamiento (succión) de ese estado solo ----
+    extra = {i: [] for i in range(len(L_))}
+    casos_puros = ["DEAD"] + sorted({c for e in L_ for a in e["l"]["apoyos"] for c in a["casos"] if c != "DEAD"},
+                                    key=lambda c: (["LR", "WIND", "QUAKE"].index(patrones.get(c)) if patrones.get(c) in ("LR", "WIND", "QUAKE") else 0, c))
+    for c_p in casos_puros:
+        F, _ = cargas({c_p: 1.0})
+        try:
+            K = K_vigas + sps.diags(np.repeat(kv_n, 3) * np.tile([1.0, 0, 0], nn)) + Kr
+            d_p = sla.spsolve(K.tocsc(), F)
+        except Exception:                                         # noqa: BLE001
+            continue
+        if not np.all(np.isfinite(d_p)):
+            continue
+        nombre_p = "D (peso propio y permanentes)" if c_p == "DEAD" else c_p
+        for i, e in enumerate(L_):
+            extra[i].append({"grupo": "Estado de carga puro", "nombre": nombre_p,
+                             "q": [float(-d_p[3 * n] * pf_base.ks * 1000) for n in e["ids"]]})
     # ---- resistencia ----
     lista_lrfd = _expandir(combos_lrfd, vientos)
     peor = {i: {"Mpos": (0.0, ""), "Mneg": (0.0, ""), "V": (0.0, ""), "qu": (0.0, ""), "H": (0.0, ""), "P_apoyo": {}, "T": (0.0, "")}
@@ -313,6 +331,8 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             continue
         d, act, qv = r["d"], r["activo"], r["qv"]
         for i, e in enumerate(L_):
+            extra[i].append({"grupo": "Resistencia (LRFD, mayorada)", "nombre": nombre,
+                             "q": [float(max(-d[3 * n], 0.0) * pf_base.ks * 1000) if act[n] else 0.0 for n in e["ids"]]})
             pz = peor[i]
             M, V, T = esfuerzos(e, d)
             B = e["pf"].b_zapata
@@ -365,7 +385,7 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                 "nota_deslizamiento": "Emparrillado 3D: el deslizamiento se verifica para el conjunto de las fundaciones (fuerza "
                                       "horizontal total contra el roce de todas), sin el empuje pasivo del suelo",
             },
-            "viga": viga, "zapata": zapata, "pedestal": muro, "viga_fundacion": e["viga"],
+            "viga": viga, "zapata": zapata, "pedestal": muro, "viga_fundacion": e["viga"], "presiones_extra": extra[i],
         })
     # sistemas de fundación: los elementos unidos entre sí (cruces, encuentros, continuidad) son UNA fundación
     padre_l = list(range(len(L_)))
@@ -434,6 +454,12 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
                              "q": [v for c in cs for v in c["q"]],
                              "asentamiento_max_mm": max(c["asentamiento_max_mm"] for c in cs)})
 
+        presiones_extra = []
+        if all(r_.get("presiones_extra") for r_ in rs):
+            for k in range(min(len(r_["presiones_extra"]) for r_ in rs)):
+                p0 = rs[0]["presiones_extra"][k]
+                presiones_extra.append({"grupo": p0["grupo"], "nombre": p0["nombre"],
+                                        "q": [v for r_ in rs for v in r_["presiones_extra"][k]["q"]]})
         offs = {}
         acum = 0.0
         for n_t, r in zip(idx, rs):
@@ -461,7 +487,7 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
         r0 = rs[0]
         grupo_id = str(lineas[idx[0]].get("grupo") or g) if len({str(lineas[i].get("grupo")) for i in idx}) == 1 else g
         out.append({
-            "grupo": grupo_id, "lineas": idx, "x": x, "tramos": tramos, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"], "peso_propio_tonf_m": r0["peso_propio_tonf_m"],
+            "grupo": grupo_id, "lineas": idx, "x": x, "tramos": tramos, "presiones_extra": presiones_extra, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"], "peso_propio_tonf_m": r0["peso_propio_tonf_m"],
             "seccion": r0["seccion"], "apoyos": apoyos, "servicio": servicio,
             "resumen_suelo": {
                 "pct_compresion_min": min((s["pct_compresion"] for s in ok), default=0.0),
