@@ -3182,6 +3182,18 @@ function funMostrar(d) {
 
 function funDibujar() {
   const d = fun.res; if (!d) return;
+  // sistema de varios recorridos (anillo + vigas de fundación, grilla…): el diagrama lineal no aporta frente a la planta
+  // (modo 3D); se muestra solo para una fundación de un recorrido continuo (zapata corrida, anillo solo, eje 2D)
+  const recorridos = (d.tramos || []).filter(t_ => !t_.continuo).length;
+  const svgL = $("#fun-lienzo");
+  if (fun3.activo && recorridos > 1) {
+    svgL.classList.add("oculto");
+    const c0 = d.servicio.filter(c => c.estable)[Number($("#fun-combo").value) || 0];
+    $("#fun-combo-info").textContent = c0 ? `q máx. ${c0.q_max.toFixed(2)} tonf/m² · área en compresión ${(100 * c0.pct_compresion).toFixed(0)} % ` +
+      "· sistema de varios elementos: las presiones se ven en la planta de fundaciones (más arriba)" : "";
+    return;
+  }
+  svgL.classList.remove("oculto");
   const lista = d.servicio.filter(c => c.estable), c = lista[Number($("#fun-combo").value) || 0];
   const svg = $("#fun-lienzo"), L = d.x1 - d.x0, sx = 100 / L, x = v => (v - d.x0) * sx;
   const sec = d.seccion, esc = 6 / Math.max(sec.h_pedestal + sec.h_zapata, 0.1);

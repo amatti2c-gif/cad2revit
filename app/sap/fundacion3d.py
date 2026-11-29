@@ -472,7 +472,7 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
                 "q_adm": r0["resumen_suelo"]["q_adm"], "q_adm_eventual": r0["resumen_suelo"]["q_adm_eventual"],
                 "fs_desliz_exigido": pf_base.fs_deslizamiento,
                 "nota_deslizamiento": r0["resumen_suelo"]["nota_deslizamiento"] + (
-                    f". {'Losa de fundación' if lineas[idx[0]].get('losa') else 'Sistema de fundación'} de {len(rs)} elementos unidos, analizado como un todo: presión máxima y área en "
+                    f". {'Losa de fundación' if all(lineas[i].get('losa') for i in idx) else 'Sistema de fundación'} de {len(rs)} elementos unidos, analizado como un todo: presión máxima y área en "
                     "compresión de toda la fundación; hormigón: la peor verificación de sus tramos" if len(rs) > 1 else ""),
             },
             "viga": peor("viga"), "zapata": peor("zapata"), "pedestal": peor("pedestal"), "n_tramos": len(rs),
