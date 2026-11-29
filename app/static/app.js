@@ -2916,6 +2916,13 @@ async function funAnalizar3d() {
 }
 function funMostrar3d(d) {
   fun3.d = d;
+  // resultado guardado con una versión anterior de la app: se avisa (si no, se muestran valores ya corregidos)
+  if (d.vigente === false) {
+    $("#fun-estado").replaceChildren(h("strong", { class: "nocumple" },
+      `Resultado del ${String(d.fecha || "").slice(0, 16).replace("T", " ")}, calculado con una versión anterior de la app: `),
+      "vuelve a analizar las fundaciones (botón Analizar) para ver los valores actuales.");
+    toast("Las fundaciones mostradas son de una versión anterior: vuelve a analizarlas", true);
+  }
   // una fila por fundación (un cimiento en anillo con todos sus tramos es UNA fundación)
   d.fund = d.fundaciones?.length ? d.fundaciones : d.lineas.map((l, i) => ({ nombre: l.nombre, grupo: l.grupo || String(i), lineas: [i],
     revit: l.revit, geometria: l.geometria, geometria_revit: l.geometria_revit, cambios: l.cambios, resultado: l.resultado }));

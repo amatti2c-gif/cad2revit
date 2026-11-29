@@ -2419,6 +2419,11 @@ def borrar_fundaciones_revit(pid: str, nombre: str):
             pass
 
 
+# sube cuando cambia cómo se interpretan o analizan las fundaciones: un resultado guardado con una versión anterior se
+# marca en la pestaña para volver a analizarlo
+VERSION_FUNDACION_3D = 2
+
+
 @app.post("/api/proyectos/{pid}/modelos3d/{nombre}/fundacion")
 def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
     """Fundaciones corridas del modelo 3D: los apoyos se agrupan en líneas (alineados en X o en Y) y cada línea se
@@ -2522,7 +2527,8 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
         raise HTTPException(400, str(e))
     finally:
         _AVANCE_ANALISIS.pop(clave, None)
-    d = {"lineas": out, "fecha": datetime.now(timezone.utc).isoformat(timespec="seconds"), "analisis_3d": res.get("fecha"),
+    d = {"version": VERSION_FUNDACION_3D, "lineas": out, "fecha": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+         "analisis_3d": res.get("fecha"),
          "geometria": pedido.geometria, "avisos": avisos, "conjunto": conjunto, "fundaciones": fundaciones,
          "nota": "Emparrillado 3D: todas las fundaciones juntas, unidas en sus cruces, sobre suelo que solo trabaja en "
                  "compresión (resorte vertical ks·B y al giro transversal ks·B³/12 por metro); cargas: las 6 componentes de "
@@ -2539,7 +2545,9 @@ def fundacion_modelo3d_guardada(pid: str, nombre: str):
     r = _hermano3d(_modelo3d_f(_proyecto(pid), nombre), ".fundacion.json")
     if not r.is_file():
         raise HTTPException(404, "Las fundaciones de este modelo 3D aún no se han analizado")
-    return json.loads(r.read_text(encoding="utf-8"))
+    d = json.loads(r.read_text(encoding="utf-8"))
+    d["vigente"] = (d.get("version") or 1) >= VERSION_FUNDACION_3D
+    return d
 
 
 @app.get("/api/proyectos/{pid}/modelos3d/{nombre}/fundacion/avance")
