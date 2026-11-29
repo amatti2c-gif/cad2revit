@@ -4706,3 +4706,28 @@ function ejes2d(id, hor, ver) {
   caja.append(b);
 }
 for (const [id, [hor, ver]] of Object.entries(EJES_2D)) ejes2d(id, hor, ver);
+
+
+// ------------------------------------------------------------------ parámetros por comuna (sismo y viento)
+// zona: NCh433 Tabla 4.1 (zonificación por comunas); v: velocidad básica NCh432 (null = no confirmada: no se cambia)
+const COMUNAS = {
+  "Calera de Tango (RM)": { zona: 2, v: null,
+    nota: "Zona sísmica 2 (A0 = 0,30 g), NCh433 Tabla 4.1. Viento: la velocidad básica para Calera de Tango (33°38' S) " +
+      "no está confirmada en la app; ingrésala según NCh432 (no se cambió V). Suelo: según el informe de mecánica de suelos." },
+  "Castro (Los Lagos)": { zona: 3, v: 40, nota: "Zona sísmica 3 (A0 = 0,40 g); V = 40 m/s (NCh432, 35°–42° S)." },
+  "Ancud (Los Lagos)": { zona: 3, v: 40, nota: "Zona sísmica 3 (A0 = 0,40 g); V = 40 m/s (NCh432, 35°–42° S)." },
+};
+(() => {
+  const sel = document.getElementById("sel-comuna");
+  if (!sel) return;
+  sel.append(...Object.keys(COMUNAS).map(n => h("option", { value: n }, n)));
+  sel.addEventListener("change", () => {
+    const c = COMUNAS[sel.value];
+    $("#comuna-nota").textContent = c ? " " + c.nota : "";
+    if (!c) return;
+    const poner = (k, v) => { $$(`[data-sap="cargas.${k}"]`).forEach(el => { el.value = String(v); el.dispatchEvent(new Event("change", { bubbles: true })); }); };
+    poner("zona", c.zona);
+    if (c.v != null) poner("v_viento", c.v);
+    toast(`${sel.value}: zona sísmica ${c.zona}` + (c.v != null ? `, V = ${c.v} m/s` : "; el viento queda como estaba (confírmalo)"));
+  });
+})();
