@@ -4711,9 +4711,9 @@ for (const [id, [hor, ver]] of Object.entries(EJES_2D)) ejes2d(id, hor, ver);
 // ------------------------------------------------------------------ parámetros por comuna (sismo y viento)
 // zona: NCh433 Tabla 4.1 (zonificación por comunas); v: velocidad básica NCh432 (null = no confirmada: no se cambia)
 const COMUNAS = {
-  "Calera de Tango (RM)": { zona: 2, v: null,
-    nota: "Zona sísmica 2 (A0 = 0,30 g), NCh433 Tabla 4.1. Viento: la velocidad básica para Calera de Tango (33°38' S) " +
-      "no está confirmada en la app; ingrésala según NCh432 (no se cambió V). Suelo: según el informe de mecánica de suelos." },
+  "Calera de Tango (RM)": { zona: 2, v: 35,
+    nota: "Zona sísmica 2 (A0 = 0,30 g), NCh433 Tabla 4.1. Viento: V = 35 m/s (NCh432, velocidad básica de la zona; " +
+      "dato del calculista). Exposición y suelo: según el terreno y el informe de mecánica de suelos." },
   "Castro (Los Lagos)": { zona: 3, v: 40, nota: "Zona sísmica 3 (A0 = 0,40 g); V = 40 m/s (NCh432, 35°–42° S)." },
   "Ancud (Los Lagos)": { zona: 3, v: 40, nota: "Zona sísmica 3 (A0 = 0,40 g); V = 40 m/s (NCh432, 35°–42° S)." },
 };
