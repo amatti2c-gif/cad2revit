@@ -1,6 +1,8 @@
 """Modelo 3D (pestaña 6, modo 3D): malla, cargas, análisis y diseño de un galpón chico con pilares, vigas y muros."""
 
 import sys
+
+import numpy as np
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
@@ -305,8 +307,20 @@ def test_nudo_de_convergencia():
         vig.append({"id": f"R{i}", "seccion": "200x100x4", "tipo": "viga", "p0": [6 * m_.cos(a), 6 * m_.sin(a), 3],
                     "p1": [off, -off, 4], "dims": {}})
     mod = mallar3d({"pilares": pil, "vigas": vig, "muros": []})
-    centro = [n for n, p in mod.nudos.items() if p[2] > 3.9]
-    assert len(centro) == 1 and len(mod.nudos_convergencia) == 1 and mod.nudos_convergencia[0]["n"] == 6
+    assert len(mod.nudos_convergencia) == 1 and mod.nudos_convergencia[0]["n"] == 6
+    # cada viga conserva su eje de Revit; su extremo se une al nudo central con un enlace rígido corto (≤ 5 cm)
+    c = np.array(mod.nudos_convergencia[0]["p"])
+    hub = min(mod.nudos, key=lambda n: np.linalg.norm(np.array(mod.nudos[n]) - c))
+    assert np.linalg.norm(np.array(mod.nudos[hub]) - c) < 0.02
+    # las 6 vigas llegan al nudo central: directo (desfase ≤ 3 cm) o por un enlace rígido corto
+    def llega(i):
+        ns = {n for b in mod.barras if mod.origen[b[0]] == f"R{i}" for n in b[1:3]}
+        if hub in ns:
+            return True
+        return any(mod.roles[b[0]] == "enlace" and hub in b[1:3] and (set(b[1:3]) & ns) for b in mod.barras)
+    assert all(llega(i) for i in range(6))
+    enl = [b for b in mod.barras if mod.roles[b[0]] == "enlace" and hub in b[1:3]]
+    assert all(m_.dist(mod.nudos[b[1]], mod.nudos[b[2]]) <= 0.06 for b in enl)
     assert any("no terminan en el mismo punto" in a for a in mod.avisos)
     analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas())
 

@@ -30,6 +30,7 @@ TOL = 0.003                     # m: puntos que caen sobre una barra (para parti
 TOL_NUDO = 0.02                 # m: puntos a menos de esta distancia son el mismo nudo (evita tramos de pocos mm que
                                 # dejan la rigidez mal condicionada: uniones de Revit con 1 a 2 cm de desfase)
 TOL_UNION = 0.10                # m: barras que pasan a menos de esto se unen (excentricidades de modelación en Revit)
+TOL_ENLACE = 0.03               # m: desfases mayores se unen con un enlace rígido; menores, directo (≤ 3 cm de ajuste)
 R_CONVERGENCIA = 0.12           # m: 3 o más extremos de barras a menos de esto convergen a un mismo nudo (menos que
                                 # la separación de barandas o costaneras paralelas, ~20 cm)
 
@@ -57,7 +58,8 @@ class Modelo3D:
     excluidos_auto: list = field(default_factory=list)
     dir_costaneras: list = field(default_factory=list)  # direcciones en planta (ux, uy) de las costaneras excluidas
     superficies: list = field(default_factory=list)
-    nudos_convergencia: list = field(default_factory=list)  # nudos donde se juntaron extremos que en Revit no coincidían    # envolvente sin rigidez: {id, tipo techo|muro, tris, vanos?}
+    nudos_convergencia: list = field(default_factory=list)
+    desviaciones: list = field(default_factory=list)   # elementos que se apartan de su eje de Revit (cm)  # nudos donde se juntaron extremos que en Revit no coincidían    # envolvente sin rigidez: {id, tipo techo|muro, tris, vanos?}
     origen_xy: tuple = (0.0, 0.0)
 
 
@@ -130,6 +132,13 @@ def _mas_cercanos(a0, da, b0, db):
     return float(ta), float(tb)
 
 
+def _dist_segmento(q, a, b) -> float:
+    """Distancia de q a la RECTA a–b (fuera de su eje): alargar o acortar una barra por su propio eje no cuenta."""
+    ab = b - a
+    t = float((q - a) @ ab) / max(float(ab @ ab), 1e-12)
+    return float(np.linalg.norm(q - (a + t * ab)))
+
+
 def _clave(p):
     return (round(p[0] / TOL), round(p[1] / TOL), round(p[2] / TOL))
 
@@ -186,16 +195,56 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
     if hormigon_fuera:
         mod.avisos.append(f"{len(hormigon_fuera)} elemento(s) de hormigón no se modelan (la app diseña acero y madera): "
                           + ", ".join(hormigon_fuera[:12]))
+    original = {str(e.get("grupo") or e.get("id")): [] for e in pilares + vigas}
+    for e in pilares + vigas:
+        original[str(e.get("grupo") or e.get("id"))].append((np.array(e["p0"], float), np.array(e["p1"], float)))
     if mod.excluidos_auto:
         mod.avisos.append(f"{len(mod.excluidos_auto)} costanera(s) de sistemas de vigas no se modelan (se verifican en la pestaña 8)")
-    # extremos de vigas junto a un pilar (≤ 0,40 m en planta, dentro de su altura): al eje del pilar
+    # Regla general (como los «offsets» rígidos de SAP2000): cada barra CONSERVA su eje de Revit. Para llegar a otro elemento
+    # su extremo solo se alarga o acorta por su propio eje; si aún queda a un lado, se une con un enlace rígido corto.
+    enlaces = []
+
+    def mover(v, k, q):
+        q = np.array(q, float)
+        p0_, p1_ = np.array(v["p0"], float), np.array(v["p1"], float)
+        u_ = p1_ - p0_
+        L_ = float(np.linalg.norm(u_))
+        if L_ < 1e-9:
+            v[k] = tuple(float(x) for x in q)
+            return
+        u_ /= L_
+        base_ = p0_ if k == "p0" else p1_
+        proy = base_ + float((q - base_) @ u_) * u_                       # punto de su eje frente a q
+        if float(np.linalg.norm(q - proy)) <= TOL_ENLACE:
+            v[k] = tuple(float(x) for x in q)
+        else:
+            v[k] = tuple(float(x) for x in proy)
+            enlaces.append((tuple(float(x) for x in proy), tuple(float(x) for x in q)))
+
+    def cortar(v, q):
+        """Parte la barra v donde se une a q: en el punto de SU eje frente a q (+ enlace rígido si q queda a un lado)."""
+        q = np.array(q, float)
+        p0_, p1_ = np.array(v["p0"], float), np.array(v["p1"], float)
+        u_ = p1_ - p0_
+        L2 = float(u_ @ u_)
+        proy = p0_ + (float((q - p0_) @ u_) / L2 if L2 > 1e-12 else 0.0) * u_
+        if float(np.linalg.norm(q - proy)) <= TOL_ENLACE:
+            v.setdefault("cortes", []).append(tuple(float(x) for x in q))
+        else:
+            v.setdefault("cortes", []).append(tuple(float(x) for x in proy))
+            enlaces.append((tuple(float(x) for x in proy), tuple(float(x) for x in q)))
+
+    # extremos de vigas junto a un pilar (≤ 0,40 m en planta, dentro de su altura): hasta el eje del pilar
     for v in vigas:
+        _d = np.subtract(v["p1"], v["p0"])
+        if abs(float(_d[2])) > 0.9 * float(np.linalg.norm(_d)):
+            continue                                       # barra vertical (montante junto al pilar): conserva su eje
         for k in ("p0", "p1"):
             x, y, z = v[k]
             for c in pilares:
                 cx, cy = c["p0"][0], c["p0"][1]
                 if math.hypot(x - cx, y - cy) <= 0.40 and min(c["p0"][2], c["p1"][2]) - 0.4 <= z <= max(c["p0"][2], c["p1"][2]) + 0.4:
-                    v[k] = (cx, cy, z)
+                    mover(v, k, (cx, cy, z))
                     break
     # pilar que no llega por poco a una viga que pasa sobre él (≤ 0,30 m en altura, ≤ 0,10 m en planta, p. ej. por la
     # justificación de la viga en Revit): su cabeza se lleva al punto de la viga sobre su eje y la viga se parte ahí
@@ -223,7 +272,12 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
             q, v = mejor[1], mejor[2]
             if math.dist(q, c["p1"]) > 0.005:
                 unidos.append((str(c.get("id")), abs(q[2] - ztop), math.hypot(q[0] - cx, q[1] - cy)))
-            c["p1"] = q
+            # el pilar sigue vertical por su eje hasta la altura de la viga; si la viga pasa a un lado, enlace rígido
+            if math.hypot(q[0] - cx, q[1] - cy) > TOL_ENLACE:
+                c["p1"] = (cx, cy, q[2])
+                enlaces.append(((cx, cy, q[2]), q))
+            else:
+                c["p1"] = q
             v.setdefault("cortes", []).append(q)
     if unidos:
         mod.avisos.append(f"{len(unidos)} pilar(es) cuya cabeza no tocaba la viga en Revit se unieron a ella (separación hasta "
@@ -236,6 +290,7 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
     ext = [(v, k) for v in vigas for k in ("p0", "p1")]
     cab = [(c, "p1") for c in pilares] + [(c, "p0") for c in pilares if c.get("colgante")]
     usados_c = set()
+    fijos_conv = []                                        # nudos de convergencia ya resueltos: no se vuelven a mover
     nudos_conv = []
     pts = [np.array(v[k], float) for v, k in ext]
     for i in range(len(ext)):
@@ -256,7 +311,9 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
         q = tuple(float(x) for x in (min(pil, key=lambda p_: np.linalg.norm(np.array(p_) - cen)) if pil else cen))
         for j in cerca:
             v, k = ext[j]
-            v[k] = q
+            mover(v, k, q)
+            fijos_conv.append(tuple(v[k]))
+        fijos_conv.append(tuple(float(x) for x in q))
         nudos_conv.append((q, len({id(ext[j][0]) for j in cerca}), disp,
                            sorted({str(ext[j][0].get("grupo") or ext[j][0].get("id")) for j in cerca})))
     if nudos_conv:
@@ -269,7 +326,7 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
         mod.nudos_convergencia = [{"p": list(q), "n": n, "dispersion": disp, "ids": ids} for q, n, disp, ids in nudos_conv]
     # vigas que se cruzan o se tocan a menos de 0,10 m (extremos que no llegan justo, uniones excéntricas en Revit):
     # se unen en un nudo común; las cabezas de pilar no se mueven
-    cabezas = [c["p1"] for c in pilares]
+    cabezas = [c["p1"] for c in pilares] + fijos_conv
     fijo = lambda p_: any(math.dist(p_, q) < TOL_NUDO for q in cabezas)                      # noqa: E731
     n_uniones = 0
     alto_v = {}
@@ -300,7 +357,13 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
             if sep > tol_ab:
                 continue
             if sep > TOL_UNION:
+                # apoyo de una barra sobre otra (cercha sobre viga, costanera sobre cuerda): NO se mueve ninguna; cada
+                # una se parte en su punto del cruce y se unen con un enlace rígido entre sus ejes
                 n_encima += 1
+                A.setdefault("cortes", []).append(tuple(float(x) for x in pa))
+                B.setdefault("cortes", []).append(tuple(float(x) for x in pb))
+                enlaces.append((tuple(float(x) for x in pa), tuple(float(x) for x in pb)))
+                continue
             ext_a = "p0" if ta * La <= TOL_UNION else ("p1" if (1 - ta) * La <= TOL_UNION else None)
             ext_b = "p0" if tb * Lb <= TOL_UNION else ("p1" if (1 - tb) * Lb <= TOL_UNION else None)
             if ext_a and ext_b:
@@ -310,17 +373,25 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
             elif ext_a:
                 q = A[ext_a] if fijo(A[ext_a]) else tuple(pb)
             else:
+                if sep > TOL_ENLACE:
+                    # se cruzan por su interior a unos cm (costanera sobre una cuerda, viga radial sobre la viga de borde):
+                    # ninguna se dobla; se parten en su punto y se unen con un enlace rígido
+                    A.setdefault("cortes", []).append(tuple(float(x) for x in pa))
+                    B.setdefault("cortes", []).append(tuple(float(x) for x in pb))
+                    enlaces.append((tuple(float(x) for x in pa), tuple(float(x) for x in pb)))
+                    n_uniones += 1
+                    continue
                 q = tuple(pa)
             q = tuple(float(x) for x in q)
             for V_, ext in ((A, ext_a), (B, ext_b)):
                 if ext and not fijo(V_[ext]):
-                    V_[ext] = q
+                    mover(V_, ext, q)
                 else:
-                    V_.setdefault("cortes", []).append(q)
+                    cortar(V_, q)
             n_uniones += 1
     if n_encima:
-        mod.avisos.append(f"{n_encima} cruce(s) de barras una encima de otra (p. ej. cerchas apoyadas sobre vigas): unidas en el "
-                          "cruce, porque la distancia entre sus ejes no pasa de la suma de sus medios altos")
+        mod.avisos.append(f"{n_encima} apoyo(s) de una barra sobre otra (p. ej. cerchas sobre vigas, costaneras sobre cuerdas): cada "
+                          "barra conserva su eje de Revit y se unen con un enlace rígido vertical entre ambos ejes (no se diseña)")
     if n_uniones:
         mod.avisos.append(f"{n_uniones} unión(es) entre vigas que en Revit no se tocan exactamente (≤ {TOL_UNION * 100:.0f} cm): "
                           "se unieron en un nudo común")
@@ -444,6 +515,8 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
         nudo(c["p0"]); nudo(c["p1"])
     for v in vigas:
         nudo(v["p0"]); nudo(v["p1"])
+    for pa_, pb_ in enlaces:                               # extremos de los enlaces rígidos (parten las barras ahí)
+        nudo(pa_); nudo(pb_)
         for q in v.get("cortes") or ():
             nudo(q)
     coords = {n: np.array(p) for n, p in mod.nudos.items()}
@@ -525,6 +598,46 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
                           ". Si en Revit la viga es más corta o llega a un pilar, vuelve a exportar con el complemento al día "
                           "(recorta la viga a su geometría) o incluye ese pilar")
 
+    # ---- fidelidad con Revit: cada elemento contra su eje de Revit. «Quiebre»: un nudo intermedio fuera del eje (la barra
+    # se dobló, error de modelación); «extremo»: un extremo llevado a otro eje (unión al eje del pilar, idealización) ----
+    por_el: dict = {}
+    for f, a, b, _ in mod.barras:
+        o = mod.origen.get(f)
+        if o in original:
+            por_el.setdefault(o, []).append((a, b))
+    mod.desviaciones = []
+    for o, segs in por_el.items():
+        cuenta: dict = {}
+        for a, b in segs:
+            cuenta[a] = cuenta.get(a, 0) + 1
+            cuenta[b] = cuenta.get(b, 0) + 1
+        dq = {"quiebre": 0.0, "extremo": 0.0}
+        for n_, c_ in cuenta.items():
+            q = np.array(mod.nudos[n_], float)
+            dmin = min(_dist_segmento(q, p0, p1) for p0, p1 in original[o])
+            k_ = "extremo" if c_ == 1 else "quiebre"
+            dq[k_] = max(dq[k_], dmin)
+        if max(dq.values()) > 0.01:
+            mod.desviaciones.append({"origen": o, "quiebre_cm": round(100 * dq["quiebre"], 1), "extremo_cm": round(100 * dq["extremo"], 1)})
+    mod.desviaciones.sort(key=lambda x: (-x["quiebre_cm"], -x["extremo_cm"]))
+    quiebres = [x for x in mod.desviaciones if x["quiebre_cm"] > 3.0]
+    extremos = [x for x in mod.desviaciones if x["extremo_cm"] > 3.0 and x["quiebre_cm"] <= 3.0]
+    if quiebres:
+        mod.avisos.insert(0, f"REVISAR: {len(quiebres)} elemento(s) quedan quebrados respecto de Revit (un nudo intermedio a más de "
+                             f"3 cm de su eje, hasta {quiebres[0]['quiebre_cm']:.0f} cm): " +
+                             ", ".join(f"{x['origen']} ({x['quiebre_cm']:.0f} cm)" for x in quiebres[:10]))
+    if extremos:
+        mod.avisos.append(f"{len(extremos)} elemento(s) con un extremo llevado al eje del pilar o de la barra a la que llegan (más de 3 cm, "
+                          f"hasta {max(x['extremo_cm'] for x in extremos):.0f} cm): idealización usual del modelo de análisis; revísalos "
+                          "si en Revit no llegan a ese elemento: " + ", ".join(x["origen"] for x in extremos[:10]) +
+                          ("…" if len(extremos) > 10 else ""))
+
+    # ---- enlaces rígidos de los apoyos de una barra sobre otra ----
+    if enlaces:
+        mod.secciones["ENLACE_RIGIDO"] = {"forma": "Box", "material": "ACERO", "d": 0.20, "bf": 0.20, "t": 0.01}
+        for pa_, pb_ in enlaces:
+            barra(pa_, pb_, "ENLACE_RIGIDO", "enlace", "enlace", 0.0)
+
     # ---- apoyos y uniones cambiados a mano ----
     mod.apoyos_defecto = dict(mod.apoyos)
     for clave, tipo in (op.get("apoyos_nudo") or {}).items():
@@ -585,8 +698,12 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
             alcanzados.discard(base)
     sueltas = [b for b in mod.barras if b[1] not in alcanzados or b[2] not in alcanzados]
     sueltas_a = [a for a in mod.areas if a[1][0] not in alcanzados]
-    mod.sin_apoyo = sorted({mod.origen.get(x[0]) for x in sueltas + sueltas_a if mod.origen.get(x[0])})
-    if mod.sin_apoyo:
+    # nudos que no quedaron en ninguna barra ni lámina (p. ej. extremos de enlaces que coincidieron): fuera
+    usados0 = {n_ for b in mod.barras for n_ in b[1:3]} | {n_ for a in mod.areas for n_ in a[1]}
+    mod.nudos = {k: v for k, v in mod.nudos.items() if k in usados0}
+    mod.apoyos = {k: v for k, v in mod.apoyos.items() if k in usados0}
+    mod.sin_apoyo = sorted({mod.origen.get(x[0]) for x in sueltas + sueltas_a if mod.origen.get(x[0])} - {"enlace"})
+    if sueltas or sueltas_a:                               # (los enlaces sueltos se quitan sin aviso)
         mod.barras = [b for b in mod.barras if b[1] in alcanzados and b[2] in alcanzados]
         mod.areas = [a for a in mod.areas if a[1][0] in alcanzados]
         usados = {n_ for b in mod.barras for n_ in b[1:3]} | {n_ for a in mod.areas for n_ in a[1]}
@@ -596,7 +713,8 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
         for dic in (mod.roles, mod.giro, mod.liberaciones, mod.normal_area):
             for k in [k for k in dic if k not in quedan]:
                 dic.pop(k)
-        mod.avisos.append("Sin apoyo o inestables (no se modelan): " + ", ".join(mod.sin_apoyo))
+        if mod.sin_apoyo:
+            mod.avisos.append("Sin apoyo o inestables (no se modelan): " + ", ".join(mod.sin_apoyo))
     if not mod.barras and not mod.areas:
         mod.avisos.append("El modelo no tiene elementos para analizar")
     return mod
@@ -855,6 +973,8 @@ def _viento_barras(mod: Modelo3D, p: ParametrosCargas, c: "Cargas3D", casos, z_b
     n_exp = 0
     pats = {n: [x for x in c.patrones if x == n or (x.startswith(n) and len(x) == len(n) + 1)] for n, _ in casos}
     for f, a, b, sec in mod.barras:
+        if mod.roles.get(f) == "enlace":
+            continue
         if a in en_area and b in en_area:
             continue                                              # dentro de un muro estructural (el muro recibe el viento)
         A_, B_ = np.array(mod.nudos[a], float), np.array(mod.nudos[b], float)
@@ -1736,6 +1856,8 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
     paso(90, "Diseño de acero AISC 360-16", 94)
     por_elemento = {}
     for f, a, b, sec in mod.barras:
+        if mod.roles.get(f) == "enlace":
+            continue
         por_elemento.setdefault((mod.origen.get(f), sec), []).append(f)
     acero = []
     for (orig, sec), fs in por_elemento.items():

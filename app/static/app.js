@@ -3276,7 +3276,7 @@ const M3D_INFO = {
   apoyos: "Clic en un nudo (punto) para elegir su apoyo · color: verde empotrado, azul fijo, naranjo deslizante, morado solo horizontal, gris libre",
   uniones: "Clic en el extremo de una viga (punto) para cambiar entre unión rígida (gris) y rotulada (rojo)",
 };
-const M3D_ROL = { pilar: "#1f4e9c", techo: "#c06000", viga: "#555555", diagonal: "#7a3fb0" };
+const M3D_ROL = { pilar: "#1f4e9c", techo: "#c06000", viga: "#555555", diagonal: "#7a3fb0", enlace: "#e0218a" };
 const m3dColorRazon = r => r == null ? "#888888" : r <= 0.7 ? "#1b6e20" : r <= 1 ? "#e0a000" : "#b00020";
 const M3 = (resto = "") => P(`/modelos3d/${encodeURIComponent(m3d.nombre)}${resto}`);
 const m3dAjustes = () => ({ parametros: sapParametros(), opciones: m3d.opciones });
