@@ -793,16 +793,75 @@ def _ancho_tributario(mod: Modelo3D, techo: list, defecto: float) -> dict:
     return out
 
 
+PASO_TECHO = 0.20       # m: grilla en planta de la cubierta (simétrica, independiente de la triangulación de Revit)
+
+
+def _muestras_techo(sup: dict, paso: float = PASO_TECHO) -> tuple[list, list]:
+    """Puntos de una cubierta en una grilla regular en planta centrada en ella: una estructura simétrica recibe una carga
+    simétrica aunque Revit triangule la cubierta de forma asimétrica. Cada punto lleva el área de cubierta que
+    representa (paso² / |nz|). Devuelve (puntos, triángulos casi verticales que se muestrean aparte)."""
+    out, verticales = [], []
+    tris = []
+    for tri in sup["tris"]:
+        a, b, c_ = (np.array(q, float) for q in tri)
+        n = np.cross(b - a, c_ - a)
+        A2 = float(np.linalg.norm(n))
+        if A2 < 1e-9:
+            continue
+        n /= A2
+        if n[2] < 0:
+            n = -n
+        (tris if n[2] >= 0.2 else verticales).append((a, b, c_, n))
+    if not tris:
+        return out, verticales
+    P = np.array([q[:2] for a, b, c_, _ in tris for q in (a, b, c_)])
+    lo, hi = P.min(axis=0), P.max(axis=0)
+    cen = (lo + hi) / 2
+    # celdas que llenan la planta de la cubierta, centradas en ella (simétricas respecto de su centro)
+    nx, ny = max(1, int(math.ceil((hi[0] - lo[0]) / paso - 1e-9))), max(1, int(math.ceil((hi[1] - lo[1]) / paso - 1e-9)))
+    gx = cen[0] + (np.arange(nx) - (nx - 1) / 2) * paso
+    gy = cen[1] + (np.arange(ny) - (ny - 1) / 2) * paso
+    G = np.array(np.meshgrid(gx, gy, indexing="ij")).reshape(2, -1).T
+    libre = np.ones(len(G), bool)
+    for a, b, c_, n in tris:
+        x0, y0 = min(a[0], b[0], c_[0]), min(a[1], b[1], c_[1])
+        x1, y1 = max(a[0], b[0], c_[0]), max(a[1], b[1], c_[1])
+        idx = np.nonzero(libre & (G[:, 0] >= x0 - 1e-9) & (G[:, 0] <= x1 + 1e-9) & (G[:, 1] >= y0 - 1e-9) & (G[:, 1] <= y1 + 1e-9))[0]
+        if not len(idx):
+            continue
+        M = np.array([[b[0] - a[0], c_[0] - a[0]], [b[1] - a[1], c_[1] - a[1]]])
+        if abs(np.linalg.det(M)) < 1e-12:
+            continue
+        uv = np.linalg.solve(M, (G[idx] - a[:2]).T).T
+        dentro = (uv[:, 0] >= -1e-9) & (uv[:, 1] >= -1e-9) & (uv.sum(axis=1) <= 1 + 1e-9)
+        for k, (u_, v_) in zip(idx[dentro], uv[dentro]):
+            q = a + u_ * (b - a) + v_ * (c_ - a)
+            out.append((q, paso * paso / n[2], n, "techo", sup["id"]))
+        libre[idx[dentro]] = False
+    # el área de los puntos suma exactamente la de la cubierta (corrige el borde de la grilla)
+    area = sum(float(np.linalg.norm(np.cross(b - a, c_ - a))) / 2 for a, b, c_, _ in tris)
+    suma = sum(q[1] for q in out)
+    if suma > 0:
+        out = [(q, A * area / suma, n, t_, i_) for q, A, n, t_, i_ in out]
+    return out, verticales
+
+
 def _muestras(mod: Modelo3D, paso: float = 0.5):
     """Puntos de las superficies de la envolvente con su área, normal hacia afuera, tipo e id: [(p, A, n, tipo, id)].
-    Los vanos de los cerramientos no reciben viento ni peso."""
+    Las cubiertas se muestrean en una grilla regular en planta (simétrica); los cerramientos, por triángulo. Los vanos de
+    los cerramientos no reciben viento ni peso."""
     out = []
     if not mod.superficies:
         return out
     pts_all = np.array([q for s_ in mod.superficies for tri in s_["tris"] for q in tri] + list(mod.nudos.values()))
     centro = pts_all.mean(axis=0)
     for sup in mod.superficies:
-        for tri in sup["tris"]:
+        tris_sup = sup["tris"]
+        if sup["tipo"] == "techo":
+            pts, verticales = _muestras_techo(sup)
+            out += pts
+            tris_sup = [(a, b, c_) for a, b, c_, _ in verticales]
+        for tri in tris_sup:
             a, b, c_ = (np.array(q, float) for q in tri)
             n = np.cross(b - a, c_ - a)
             A2 = float(np.linalg.norm(n))
@@ -863,6 +922,74 @@ def _repartir(mod: Modelo3D, muestras, fuerzas, patron: str, c: "Cargas3D", role
     return out
 
 
+def _repartir_techo(mod: Modelo3D, muestras, fuerzas, patron: str, c: "Cargas3D") -> dict:
+    """Carga de la cubierta a las VIGAS DE TECHO por área tributaria: cada punto de la cubierta (grilla regular en
+    planta) va a la viga de techo más cercana en planta bajo la cubierta, es decir, el área de cada viga la limitan
+    las bisectrices con sus vecinas (vigas paralelas: la mitad del espaciamiento a cada lado; vigas radiales: el sector
+    entre bisectrices). Los empates se reparten por igual, de modo que una estructuración simétrica recibe una carga
+    simétrica. Las cerchas y los pilares reciben la carga a través de las vigas (análisis). Un punto sin viga de techo
+    debajo va a la barra de techo más cercana. Devuelve {barra: (fuerza total, distancia máx)}."""
+    cand = [b for b in mod.barras if mod.roles.get(b[0]) == "techo"]
+    if not cand:
+        return _repartir(mod, muestras, fuerzas, patron, c, ("techo", "viga"))
+    if not muestras:
+        return {}
+    P0 = np.array([mod.nudos[b[1]] for b in cand], float)
+    D = np.array([mod.nudos[b[2]] for b in cand], float) - P0
+    Dxy = D[:, :2]
+    L2 = np.maximum(np.einsum("bk,bk->b", Dxy, Dxy), 1e-12)
+    L3 = np.linalg.norm(D, axis=1)
+    tol = 0.05 / np.sqrt(L2)
+    Qtodo = np.array([m_[0] for m_ in muestras], float)
+    acum: dict = {}
+    sin_viga = []
+    INF = 1e9
+
+    def cargar(kb, tt, f, d):
+        b = cand[kb]
+        nb = max(1, int(math.ceil(L3[kb] / 0.75)))
+        tramo = min(int(tt * nb), nb - 1)
+        e = acum.setdefault(b[0], {"L": float(L3[kb]), "nb": nb, "f": np.zeros((nb, 3)), "d": 0.0})
+        e["f"][tramo] += f
+        e["d"] = max(e["d"], float(d))
+
+    for i0 in range(0, len(Qtodo), 1500):                             # por bloques (memoria)
+        Q = Qtodo[i0:i0 + 1500]
+        W = Q[:, None, :2] - P0[None, :, :2]
+        t_raw = np.einsum("mbk,bk->mb", W, Dxy) / L2
+        t = np.clip(t_raw, 0.0, 1.0)
+        V = P0[None, :, :2] + t[:, :, None] * Dxy[None, :, :] - Q[:, None, :2]   # al punto más cercano de cada viga
+        dist = np.linalg.norm(V, axis=2)
+        zb = P0[None, :, 2] + t * D[None, :, 2]
+        valida = (t_raw >= -tol) & (t_raw <= 1 + tol) & (zb <= Q[:, None, 2] + 0.15) & (zb >= Q[:, None, 2] - 1.5)
+        di = np.where(valida, dist, INF)
+        dmin = di.min(axis=1)
+        for i in range(len(Q)):
+            f = np.asarray(fuerzas[i0 + i], float)
+            if not f.any():
+                continue
+            if dmin[i] >= INF:
+                sin_viga.append(i0 + i)
+                continue
+            # área tributaria: a la viga más cercana en planta; si hay empate (punto sobre la bisectriz entre vigas),
+            # se reparte por igual (simetría)
+            ks = np.nonzero(di[i] <= dmin[i] + 1e-3)[0]
+            for kb in ks:
+                cargar(int(kb), t[i, kb], f / len(ks), dmin[i])
+    out = {}
+    for f_, e in acum.items():
+        for tramo in range(e["nb"]):
+            if np.abs(e["f"][tramo]).sum() > 1e-9:
+                c.barras_pt.append((f_, patron, (tramo + 0.5) * e["L"] / e["nb"], tuple(float(x) for x in e["f"][tramo])))
+        out[f_] = (e["f"].sum(axis=0), e["d"])
+    if sin_viga:
+        for f_, (F_, d_) in _repartir(mod, [muestras[i] for i in sin_viga], [fuerzas[i] for i in sin_viga], patron, c,
+                                       ("techo", "viga")).items():
+            F0, d0 = out.get(f_, (np.zeros(3), 0.0))
+            out[f_] = (F0 + F_, max(d0, d_))
+    return out
+
+
 # viento con techo: dos casos por dirección según el techo (NCh432): «_Z+» succión máxima del techo (Cp menor y +GCpi:
 # el techo tira hacia +Z) y «_Z-» presión máxima del techo (Cp mayor y −GCpi: hacia −Z)
 SUF_ZSUC, SUF_ZPRES = "_Z+", "_Z-"
@@ -879,7 +1006,6 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
     hay_muros = any(s_["tipo"] == "muro" for s_ in mod.superficies) or bool(mod.areas)
     hay_techo = any(s_["tipo"] == "techo" for s_ in mod.superficies)
     gcpi = p.gcpi if hay_muros else 0.0
-    vigas_techo = ("techo", "viga")
     i_t = [i for i, m_ in enumerate(mu) if m_[3] == "techo"]
     i_m = [i for i, m_ in enumerate(mu) if m_[3] == "muro"]
     area_t = sum(mu[i][1] for i in i_t)
@@ -888,14 +1014,32 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
     # gravitacionales
     if i_t:
         sub = [mu[i] for i in i_t]
-        _repartir(mod, sub, [(0.0, 0.0, -p.peso_techo * m_[1]) for m_ in sub], "DEAD", c, vigas_techo)
+        rep = _repartir_techo(mod, sub, [(0.0, 0.0, -p.peso_techo * m_[1]) for m_ in sub], "DEAD", c)
         pend = max((math.degrees(math.acos(min(1.0, abs(m_[2][2])))) for m_ in sub), default=0.0)
-        n_vt = sum(1 for f_ in mod.roles.values() if f_ in vigas_techo) or 1
+        # reparto por elemento de Revit: un elemento que se lleva gran parte del techo es sospechoso (techo apoyado en
+        # algo que no corresponde, o las barras que lo reciben no se modelaron)
+        por_el: dict = {}
+        for f_, (F_, dmax) in rep.items():
+            o = mod.origen.get(f_, f_)
+            e = por_el.setdefault(o, [0.0, 0.0, f_])
+            e[0] += -float(F_[2])
+            e[1] = max(e[1], dmax)
+        tot_d = sum(v[0] for v in por_el.values())
+        n_vt = len(por_el) or 1
+        if tot_d > 0 and len(por_el) >= 3:
+            sec_de = {b[0]: b[3] for b in mod.barras}
+            for o, (F_, dmax, f_) in sorted(por_el.items(), key=lambda kv: -kv[1][0])[:3]:
+                if F_ / tot_d > 0.30:
+                    mod.avisos.append(f"El elemento {o} ({sec_de.get(f_, '')}, {mod.roles.get(f_)}) recibe el {100 * F_ / tot_d:.0f} % del "
+                                      f"peso del techo (puntos del techo hasta a {dmax:.2f} m de él): revisa en Revit que el techo apoye "
+                                      "sobre él y que las barras que realmente lo reciben (cuerdas, vigas, costaneras) estén en el modelo")
+        env["reparto_techo"] = {o: v[0] / tot_d for o, v in por_el.items()} if tot_d > 0 else {}
         lr = lr_techo(p, max(area_t / n_vt, 1.0), math.tan(math.radians(pend)) * 100)
         # Lr por m² de proyección horizontal; la reducción por área usa el área que llega a cada viga (aprox. la media)
-        _repartir(mod, sub, [(0.0, 0.0, -lr * m_[1] * abs(m_[2][2])) for m_ in sub], "LR", c, vigas_techo)
+        _repartir_techo(mod, sub, [(0.0, 0.0, -lr * m_[1] * abs(m_[2][2])) for m_ in sub], "LR", c)
         c.resumen.append(f"Techo de Revit: {area_t:.1f} m²; D {p.peso_techo * 1000:.0f} kgf/m² y Lr {lr * 1000:.0f} kgf/m² "
-                         "(proyección horizontal) llevados a la viga más cercana de cada punto del techo")
+                         f"(proyección horizontal) repartidos a {n_vt} vigas de techo por área tributaria (bisectrices entre vigas "
+                         "vecinas, en planta); de ahí bajan por la estructura a las cerchas y los pilares")
     if i_m:
         sub = [mu[i] for i in i_m]
         _repartir(mod, sub, [(0.0, 0.0, -p.peso_cerramiento * m_[1]) for m_ in sub], "DEAD", c)
@@ -940,7 +1084,7 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
                         cp = cp_techo_sotavento(theta, h_l)
                     pn = qh * (p.g_rafaga * cp - (gcpi if sfx != SUF_ZPRES else -gcpi))
                 fz.append(tuple(-pn * A * n))                    # p > 0 empuja contra la superficie (opuesto a la normal)
-            res = _repartir(mod, [mu[i] for i in i_t], [fz[i] for i in i_t], pat, c, vigas_techo) if i_t else {}
+            res = _repartir_techo(mod, [mu[i] for i in i_t], [fz[i] for i in i_t], pat, c) if i_t else {}
             res.update(_repartir(mod, [mu[i] for i in i_m], [fz[i] for i in i_m], pat, c) if i_m else {})
             tot = np.sum([np.array(f_) for f_ in fz], axis=0) if fz else np.zeros(3)
             env["por_barra"][pat] = {"Fx": float(tot[0]), "Fy": float(tot[1]), "Fz": float(tot[2])}
@@ -950,7 +1094,7 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
                      "«_Z+» techo con succión máxima (hacia +Z) y «_Z-» techo con presión máxima (hacia −Z)"
                      + (f"; edificio cerrado: GCpi ±{p.gcpi:.2f} en el techo (_Z+: +, más succión; _Z-: −)" if hay_muros else
                         "; sin muros ni cerramientos: techo abierto, sin presión interior")
-                     + "; cada punto de la envolvente se lleva a la barra más cercana")
+                     + "; el techo, a las vigas de techo por ancho tributario; los cerramientos, a la barra más cercana")
 
 
 CF_BARRA = {"Pipe": 1.2, "Box": 2.0, "I": 2.0}     # NCh432 / ASCE 7 (Fig. 29.4-1 y 29.5): coef. de fuerza de barras sueltas

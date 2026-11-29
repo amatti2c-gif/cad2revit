@@ -494,3 +494,26 @@ def test_memoria_con_modelo_3d():
                                   default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
     for png in (F.modelo_3d(r), F.diseno_3d(r), F.modo_3d(r, "X"), F.modo_3d(r, "Y"), F.planta_fundaciones_3d(fun_l)):
         assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 5000
+
+
+def test_techo_por_ancho_tributario():
+    """La cubierta carga las vigas de techo según su espaciamiento: vigas en y = 0, 1 y 3 m bajo un techo de 3 m de
+    ancho → anchos tributarios 0,5, 1,5 y 1,0 m (17 %, 50 % y 33 % del peso)."""
+    pil, vig = [], []
+    for k, y in enumerate((0.0, 1.0, 3.0)):
+        for i, x in enumerate((0.0, 6.0)):
+            pil.append({"id": f"P{k}{i}", "seccion": "PILAR CIRCULAR D140mm", "p0": [x, y, 0.0], "p1": [x, y, 3.0], "dims": {}})
+        vig.append({"id": f"V{k}", "seccion": "100x100x3", "tipo": "viga", "p0": [0.0, y, 3.0], "p1": [6.0, y, 3.0], "dims": {}})
+    z = 3.08
+    d = {"pilares": pil, "vigas": vig, "muros": [], "superficies": [{"id": "R1", "categoria": "Roofs", "tipo": "Zinc", "triangulos": [
+        [[0, 0, z], [6, 0, z], [6, 3, z]], [[0, 0, z], [6, 3, z], [0, 3, z]]]}]}
+    mod = mallar3d(d)
+    c = cargas3d(mod, ParametrosCargas())
+    tot = {}
+    for f_, pat, _, F in c.barras_pt:
+        if pat == "DEAD":
+            tot[mod.origen[f_]] = tot.get(mod.origen[f_], 0.0) - F[2]
+    s = sum(tot.values())
+    assert abs(s - ParametrosCargas().peso_techo * 18) < 1e-6 * max(s, 1)
+    for v, esperado in (("V0", 0.5 / 3), ("V1", 1.5 / 3), ("V2", 1.0 / 3)):
+        assert abs(tot[v] / s - esperado) < 0.03, (v, tot[v] / s)
