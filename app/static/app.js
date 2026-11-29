@@ -3760,11 +3760,14 @@ function m3dMostrarRes(r, guardado) {
   tabla("#m3d-casos", ["Caso", "Tipo", "Rx (tonf)", "Ry (tonf)", "Rz (tonf)", "Corte basal (tonf)", "Factor Qmín/Qmáx", "T* (s)"],
     r.casos.map(c => h("tr", {}, h("td", {}, c.caso), h("td", {}, c.tipo), h("td", {}, f2(c.Rx)), h("td", {}, f2(c.Ry)), h("td", {}, f2(c.Rz)),
       h("td", {}, f2(c.corte_basal)), h("td", {}, c.factor == null ? "—" : f3(c.factor)), h("td", {}, c.T == null ? "—" : f3(c.T)))));
-  tabla("#m3d-acero", ["Elemento", "Rol", "Sección", "L (m)", "Combo", "Pu (tonf)", "Mux (tonf·m)", "Muy (tonf·m)", "Vu (tonf)",
-    "φPn", "φMnx", "φMny", "KL/r", "Ec.", "Interacción", "Corte", "Notas"],
+  // corte en las dos direcciones: Vz (plano del alto d, almas) contra φVn y Vy (plano del ancho b, alas o paredes) contra φVny
+  const vu = a => a.Vz != null ? `${f2(a.Vz)} / ${f2(a.Vy)}` : f2(a.Vu);
+  const vn = a => a.phiVny != null ? `${f2(a.phiVn)} / ${f2(a.phiVny)}` : f2(a.phiVn);
+  tabla("#m3d-acero", ["Elemento", "Rol", "Sección", "L (m)", "Combo", "Pu (tonf)", "Mux (tonf·m)", "Muy (tonf·m)", "Vu alto / ancho (tonf)",
+    "φPn", "φMnx", "φMny", "φVn alto / ancho", "KL/r", "Ec.", "Interacción", "Corte", "Notas"],
     r.acero.map(a => h("tr", {}, h("td", {}, a.origen), h("td", {}, a.rol), h("td", {}, a.seccion), h("td", {}, f2(a.L)), h("td", {}, a.combo || "—"),
-      h("td", {}, f2(a.Pu)), h("td", {}, f2(a.Mux)), h("td", {}, f2(a.Muy)), h("td", {}, f2(a.Vu)), h("td", {}, f2(a.phiPn)),
-      h("td", {}, f2(a.phiMnx)), h("td", {}, f2(a.phiMny)), h("td", {}, a.KL_r == null ? "—" : Number(a.KL_r).toFixed(0)), h("td", {}, a.ecuacion || ""),
+      h("td", {}, f2(a.Pu)), h("td", {}, f2(a.Mux)), h("td", {}, f2(a.Muy)), h("td", {}, vu(a)), h("td", {}, f2(a.phiPn)),
+      h("td", {}, f2(a.phiMnx)), h("td", {}, f2(a.phiMny)), h("td", {}, vn(a)), h("td", {}, a.KL_r == null ? "—" : Number(a.KL_r).toFixed(0)), h("td", {}, a.ecuacion || ""),
       celda(a.interaccion), celda(a.corte), h("td", { class: "tenue" }, (a.notas || []).join("; ")))));
   tabla("#m3d-madera", ["Muro", "x0–x1 (m)", "L (m)", "H (m)", "Combo", "v (tonf/m)", "vadm (tonf/m)", "FU corte", "T anclaje (tonf)", "Combo anclaje"],
     r.madera.map(m => h("tr", {}, h("td", {}, m.muro), h("td", {}, `${f2(m.x0)}–${f2(m.x1)}`), h("td", {}, f2(m.L)), h("td", {}, f2(m.H)),

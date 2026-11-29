@@ -541,3 +541,20 @@ def test_simetrizar_diferencias_de_modelacion():
     els2 += [{"id": f"X{i}", "_pilar": True, "p0": (i, 8.0, 0.0), "p1": (i, 8.0, 3.0)} for i in (0.0, 6.0)]
     av2 = _simetrizar(els2)
     assert any("P99" in a for a in av2)
+
+
+def test_corte_en_los_dos_ejes():
+    """Un cajón ancho y bajo (100 alto × 350 ancho × 3): el corte en el plano del ancho lo resisten las paredes de
+    350 mm (φVny mucho mayor que φVn de las almas de 100 mm); un 100x100x3 tiene la misma capacidad en ambos."""
+    from sap.diseno_acero import Perfil
+    from sap.modelo3d import _capacidades3d, _razon_biaxial
+    ancho = Perfil("Box", 0.10, 0.35, 0.0, 0.0, 0.003)
+    cap = _capacidades3d(ancho, ancho.props(), 5.0, 5.0, 5.0, 27000.0)
+    assert cap["phiVny"] > 2 * cap["phiVn"]          # paredes de 350 × 3 esbeltas al corte: Cv ≈ 0,59 (G4)
+    cuad = Perfil("Box", 0.10, 0.10, 0.0, 0.0, 0.003)
+    c2 = _capacidades3d(cuad, cuad.props(), 1.0, 1.0, 1.0, 27000.0)
+    assert abs(c2["phiVny"] - c2["phiVn"]) < 1e-6 * c2["phiVn"]
+    # el mismo corte lateral: el perfil ancho tiene una razón mucho menor que el 100x100x3
+    r_ancho = _razon_biaxial(0.0, 0.0, 0.0, 7.5, cap, Vy=7.5, Vz=0.0)["corte"]
+    r_cuad = _razon_biaxial(0.0, 0.0, 0.0, 7.5, c2, Vy=7.5, Vz=0.0)["corte"]
+    assert r_ancho < r_cuad / 2

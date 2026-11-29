@@ -1389,6 +1389,20 @@ def _capacidades3d(p: Perfil, g: dict, L_y: float, L_z: float, Lb: float, Fy: fl
     """Capacidades con flexión en los dos ejes (AISC 360-16): eje fuerte con capacidades() del 2D; eje débil F6/F7."""
     from .diseno_acero import capacidades
     cap = capacidades(p, L_y, L_z, Lb, Fy=Fy)
+    E = 2.0e8 / 9.80665                                    # tonf/m²
+    # corte en el plano del ancho (Vy): AISC 360-16 G4 (cajón: las 2 paredes de ancho b) y G6 (I: las 2 alas)
+    if p.forma == "Pipe":
+        cap["phiVny"] = cap["phiVn"]
+    elif p.forma == "Box":
+        h_t = max(p.bf - 3 * p.t, p.t) / p.t
+        kv = 5.0
+        Cv = 1.0 if h_t <= 1.10 * math.sqrt(kv * E / Fy) else 1.10 * math.sqrt(kv * E / Fy) / h_t
+        cap["phiVny"] = 0.9 * 0.6 * Fy * 2 * max(p.bf - 3 * p.t, p.t) * p.t * Cv
+    else:
+        b_t = (p.bf / 2) / p.tf
+        kv = 1.2
+        Cv = 1.0 if b_t <= 1.10 * math.sqrt(kv * E / Fy) else 1.10 * math.sqrt(kv * E / Fy) / b_t
+        cap["phiVny"] = 0.9 * 0.6 * Fy * 2 * p.bf * p.tf * Cv
     if p.forma == "Pipe":
         cap["phiMny"] = cap["phiMn"]
         return cap
@@ -1407,8 +1421,9 @@ def _capacidades3d(p: Perfil, g: dict, L_y: float, L_z: float, Lb: float, Fy: fl
     return cap
 
 
-def _razon_biaxial(Pu, Mux, Muy, Vu, cap) -> dict:
-    """AISC 360-16 H1-1 con flexión en los dos ejes (Pu + compresión)."""
+def _razon_biaxial(Pu, Mux, Muy, Vu, cap, Vy=None, Vz=None) -> dict:
+    """AISC 360-16 H1-1 con flexión en los dos ejes (Pu + compresión). Corte: Vz (en el plano del alto d, por las almas)
+    contra φVn y Vy (en el plano del ancho b, por las alas o paredes laterales) contra φVny."""
     Pc = cap["phiPn"] if Pu >= 0 else cap["phiTn"]
     pr = abs(Pu) / Pc if Pc > 0 else 0.0
     m_ = Mux / cap["phiMn"] + Muy / cap["phiMny"]
@@ -1416,6 +1431,10 @@ def _razon_biaxial(Pu, Mux, Muy, Vu, cap) -> dict:
         it, ec = pr + 8 / 9 * m_, "H1-1a"
     else:
         it, ec = pr / 2 + m_, "H1-1b"
+    if Vy is not None and Vz is not None:
+        cz = Vz / cap["phiVn"] if cap.get("phiVn") else 0.0
+        cy = Vy / cap["phiVny"] if cap.get("phiVny") else cz
+        return {"interaccion": it, "corte": max(cz, cy), "ecuacion": ec}
     return {"interaccion": it, "corte": Vu / cap["phiVn"] if cap["phiVn"] else 0.0, "ecuacion": ec}
 
 
@@ -2262,10 +2281,14 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
                 L_fuera = L
         cap = _capacidades3d(p, g, L_plano, L_fuera, L_fuera, fy)
         rol_e = mod.roles.get(fs[0], "viga")
+        # tramos más cortos que el alto del perfil (o 15 cm) son zona de nudo: no gobiernan el diseño de la barra (la
+        # fuerza que pasa ahí de un elemento a otro es de la conexión)
+        lim_nudo = max(0.15, float(p.d))
+        fs_dis = [f for f in fs if m.members[f].L() >= lim_nudo] or fs
         peor = None
         for cn, fac in cargas.combos.items():
             fe = fac.get("E", 0.0)
-            for f in fs:
+            for f in fs_dis:
                 est, E = res_barra[f]
                 tot = [sum(fac.get(c, 0) * est[c][k] for c in estaticos if c in fac) for k in range(5)]
                 for s in ((1,), (-1,)) if fe else ((0,),):
@@ -2275,19 +2298,22 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
                     My = np.abs(tot[3]) + abs(fe) * E[3]
                     Mz = np.abs(tot[4]) + abs(fe) * E[4]
                     for k in range(n_puntos):
-                        rz = _razon_biaxial(float(N[k]), float(My[k]), float(Mz[k]), float(max(Vy[k], Vz[k])), cap)
+                        rz = _razon_biaxial(float(N[k]), float(My[k]), float(Mz[k]), float(max(Vy[k], Vz[k])), cap,
+                                            Vy=float(Vy[k]), Vz=float(Vz[k]))
                         val = max(rz["interaccion"], rz["corte"])
                         if peor is None or val > peor["razon"]:
                             peor = {"razon": val, "interaccion": rz["interaccion"], "corte": rz["corte"], "combo": cn,
                                     "Pu": float(N[k]), "Mux": float(My[k]), "Muy": float(Mz[k]),
-                                    "Vu": float(max(Vy[k], Vz[k])), "ecuacion": rz["ecuacion"]}
+                                    "Vu": float(max(Vy[k], Vz[k])), "Vy": float(Vy[k]), "Vz": float(Vz[k]),
+                                    "ecuacion": rz["ecuacion"], "barra": f,
+                                    "x": float(k / max(n_puntos - 1, 1) * m.members[f].L()), "L_barra": float(m.members[f].L())}
         notas = list(cap["notas"])
         pu_rel = (peor or {}).get("Pu", 0.0) / cap["phiPn"] if cap["phiPn"] > 0 else 0.0
         if rol_e not in ("pilar", "diagonal") and pu_rel < 0.2:
             notas = [n for n in notas if not (n.startswith("esbeltez") or "en compresión" in n)]
         acero.append({"origen": orig, "seccion": sec, "rol": rol_e, "barras": fs, "L": L, "L_plano": L_plano, "L_fuera": L_fuera,
                       **(peor or {"razon": 0.0}), "phiPn": cap["phiPn"], "phiMnx": cap["phiMn"], "phiMny": cap["phiMny"],
-                      "phiVn": cap["phiVn"], "KL_r": cap["KL/r"], "notas": notas})
+                      "phiVn": cap["phiVn"], "phiVny": cap.get("phiVny"), "KL_r": cap["KL/r"], "notas": notas})
     acero.sort(key=lambda r_: -r_["razon"])
 
     # ---- muros de madera: corte en su plano en la fila de la base de cada segmento ----
