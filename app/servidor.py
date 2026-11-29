@@ -2398,7 +2398,9 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
             l0 = ls_[0]
             if l0.get("revit"):
                 tipo = l0.get("tipo") or ""
-                nombre_f = (f"{'Zapata aislada' if l0.get('aislada') else 'Fundación'} {tipo} (Revit {fg['grupo']})" +
+                clase_f = ("Zapata aislada" if l0.get("aislada") else "Viga de fundación" if l0.get("clase") == "viga"
+                           else "Losa de fundación" if l0.get("losa") else "Fundación corrida")
+                nombre_f = (f"{clase_f} {tipo} (Revit {fg['grupo']})" +
                             (f": {fg['n_tramos']} tramos, " if fg["n_tramos"] > 1 else ": ") + f"L = {fg['L']:.2f} m, {len(fg['apoyos'])} apoyo(s)")
             else:
                 nombre_f = l0["nombre"]
