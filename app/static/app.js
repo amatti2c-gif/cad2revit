@@ -4342,7 +4342,7 @@ $("#inp-costaneras").addEventListener("change", ev => intentar(async () => {
 $$("[data-cos]").forEach(el => { el.dataset.defecto = el.value; });
 
 // ------------------------------------------------------------------ Memoria de cálculo (pestaña 9)
-const mc = { cfg: null, opciones: null, ejes: new Set(), techos: new Set() };
+const mc = { cfg: null, opciones: null, ejes: new Set(), techos: new Set(), modelos3d: new Set(), sinFundacion: new Set() };
 
 async function cargarMemoria() {
   if (!estado.proyecto) return;
@@ -4352,8 +4352,14 @@ async function cargarMemoria() {
   mc.opciones = JSON.parse(JSON.stringify(c.defecto));
   for (const [k, v] of Object.entries((g.opciones || {}).capitulos || {})) Object.assign(mc.opciones.capitulos[k] || {}, v);
   mc.opciones.datos = { ...(g.opciones || {}).datos };
-  mc.ejes = new Set(g.ejes?.length ? g.ejes : c.ejes.filter(e => e.analizado).map(e => e.nombre));
-  mc.techos = new Set(g.techos?.length ? g.techos : c.techos.filter(t => t.verificado).map(t => t.nombre));
+  // formato nuevo (con modelos 3D): la selección guardada se respeta tal cual, también vacía
+  const nuevo = Array.isArray(g.modelos3d);
+  mc.ejes = new Set(nuevo || g.ejes?.length ? (g.ejes || []) : c.ejes.filter(e => e.analizado).map(e => e.nombre));
+  mc.techos = new Set(nuevo || g.techos?.length ? (g.techos || []) : c.techos.filter(t => t.verificado).map(t => t.nombre));
+  // memoria guardada antes de existir los modelos 3D: se agregan los analizados
+  const m3dDisp = (c.modelos3d || []).filter(m => m.analizado).map(m => m.nombre);
+  mc.modelos3d = new Set(Array.isArray(g.modelos3d) ? g.modelos3d.filter(n => m3dDisp.includes(n)) : m3dDisp);
+  mc.sinFundacion = new Set(g.sin_fundacion || []);
   $("#mc-alcance").value = (g.opciones || {}).alcance || "";
   $("#mc-final").checked = !!(g.opciones || {}).final;
   $("#mc-obs").value = (g.opciones || {}).observaciones_extra || "";
@@ -4377,22 +4383,58 @@ async function cargarMemoria() {
 
 function mcFuentes() {
   const c = mc.cfg, fecha = x => x ? x.slice(0, 16).replace("T", " ") : "";
-  const item = (set, nombre, ok, texto) => h("label", { class: "mc-item" + (ok ? "" : " tenue") },
-    h("input", { type: "checkbox", checked: set.has(nombre) && ok, disabled: !ok, onchange: ev => { ev.target.checked ? set.add(nombre) : set.delete(nombre); mcCapitulos(); mcImagenes(); } }),
-    ` ${nombre} `, h("span", { class: "tenue" }, texto));
+  const cambio = () => { mcFuentes(); mcCapitulos(); mcImagenes(); };
+  // fila de una modelación: casilla principal y, si tiene fundación, casilla «con su fundación»
+  const item = (set, nombre, ok, texto, conFun = false, titulo = nombre) => {
+    const dentro = set.has(nombre) && ok;
+    return h("div", { class: "mc-item-fila" + (dentro ? " dentro" : "") },
+      h("label", { class: "mc-item" + (ok ? "" : " tenue") },
+        h("input", { type: "checkbox", checked: dentro, disabled: !ok, onchange: ev => { ev.target.checked ? set.add(nombre) : set.delete(nombre); cambio(); } }),
+        ` ${titulo} `, h("span", { class: "tenue" }, texto)),
+      conFun ? h("label", { class: "mc-item-fun" + (dentro ? "" : " tenue") },
+        h("input", { type: "checkbox", checked: dentro && !mc.sinFundacion.has(nombre), disabled: !dentro,
+          onchange: ev => { ev.target.checked ? mc.sinFundacion.delete(nombre) : mc.sinFundacion.add(nombre); cambio(); } }),
+        " con su fundación") : null);
+  };
+  const m3 = c.modelos3d || [];
+  $("#mc-modelos3d").replaceChildren(...(m3.length ? m3.map(m => item(mc.modelos3d, m.nombre, m.analizado,
+    m.analizado ? `· analizado ${fecha(m.fecha)} · ${m.elementos} elementos de acero` +
+      (m.razon_max != null ? ` (razón máx. ${m.razon_max.toFixed(2)})` : "") +
+      (m.fundacion ? ` · ${m.n_fundaciones} fundación(es) analizada(s)` : " · sin fundación analizada (pestaña 7)")
+      : "· sin análisis (pestaña 6, modo 3D)", m.analizado && m.fundacion, m.titulo || m.nombre))
+    : [h("span", { class: "tenue" }, "No hay modelos 3D: expórtalos desde Revit con «Modelo 3D a análisis».")]));
   $("#mc-ejes").replaceChildren(...(c.ejes.length ? c.ejes.map(e => item(mc.ejes, e.nombre, e.analizado,
-    e.analizado ? `· analizado ${fecha(e.fecha)}${e.vigente ? "" : " (versión anterior: vuelve a analizar)"}${e.fundacion ? " · con fundación" : " · sin fundación"}` : "· sin análisis (pestaña 6)"))
+    e.analizado ? `· analizado ${fecha(e.fecha)}${e.vigente ? "" : " (versión anterior: vuelve a analizar)"}${e.fundacion ? " · con fundación" : " · sin fundación"}` : "· sin análisis (pestaña 6)",
+    e.analizado && e.fundacion))
     : [h("span", { class: "tenue" }, "No hay ejes: expórtalos desde Revit con «Eje a análisis».")]));
   $("#mc-techos").replaceChildren(...(c.techos.length ? c.techos.map(t => item(mc.techos, t.nombre, t.verificado,
     t.verificado ? `· ${t.n} costanera(s) verificada(s) ${fecha(t.fecha)}` : "· sin verificar (pestaña 8)"))
     : [h("span", { class: "tenue" }, "No hay techos: expórtalos desde Revit con «Costaneras a análisis».")]));
+  const nFun = [...mc.cfg.ejes.filter(e => mc.ejes.has(e.nombre) && e.fundacion), ...m3.filter(m => mc.modelos3d.has(m.nombre) && m.fundacion)]
+    .filter(x => !mc.sinFundacion.has(x.nombre)).length;
+  $("#mc-resumen-mod").textContent = `En la memoria: ${mc.modelos3d.size} modelo(s) 3D, ${mc.ejes.size} eje(s), ${mc.techos.size} techo(s); ` +
+    `${nFun} con su fundación.`;
 }
+function mcTodas(agregar) {
+  const c = mc.cfg;
+  for (const [set, lista, ok] of [[mc.modelos3d, c.modelos3d || [], x => x.analizado], [mc.ejes, c.ejes, x => x.analizado],
+    [mc.techos, c.techos, x => x.verificado]]) {
+    set.clear();
+    if (agregar) lista.filter(ok).forEach(x => set.add(x.nombre));
+  }
+  if (agregar) mc.sinFundacion.clear();
+  mcFuentes(); mcCapitulos(); mcImagenes();
+}
+$("#btn-mc-mod-todas").addEventListener("click", () => mcTodas(true));
+$("#btn-mc-mod-ninguna").addEventListener("click", () => mcTodas(false));
 
 // capítulos con su número (solo los que entran) y sus detalles
 function mcCapitulos() {
   const caps = mc.opciones.capitulos;
-  const hayFun = mc.cfg.ejes.some(e => mc.ejes.has(e.nombre) && e.fundacion), hayEjes = mc.ejes.size > 0, hayTechos = mc.techos.size > 0;
-  const aplica = k => ({ acero: hayEjes, madera: hayEjes, deformaciones: hayEjes, modelo: hayEjes, fundacion: hayFun, costaneras: hayTechos })[k] ?? true;
+  const hayFun = [...mc.cfg.ejes.filter(e => mc.ejes.has(e.nombre) && e.fundacion),
+    ...(mc.cfg.modelos3d || []).filter(m => mc.modelos3d.has(m.nombre) && m.fundacion)].some(x => !mc.sinFundacion.has(x.nombre));
+  const hayEjes = mc.ejes.size > 0, hay3d = mc.modelos3d.size > 0, hayTechos = mc.techos.size > 0, hayEst = hayEjes || hay3d;
+  const aplica = k => ({ acero: hayEst, madera: hayEjes, deformaciones: hayEst, modelo: hayEst, fundacion: hayFun, costaneras: hayTechos })[k] ?? true;
   let n = 0;
   $("#mc-capitulos").replaceChildren(...mc.cfg.capitulos.map(cap => {
     const o = caps[cap.clave], entra = o.incluir && aplica(cap.clave);
@@ -4401,14 +4443,14 @@ function mcCapitulos() {
       h("label", { class: "mc-cap-tit" }, h("input", { type: "checkbox", checked: o.incluir,
         onchange: ev => { o.incluir = ev.target.checked; mcCapitulos(); } }),
         ` ${entra && cap.clave !== "firma" ? n + ". " : ""}${cap.titulo}`,
-        aplica(cap.clave) ? "" : h("span", { class: "tenue" }, cap.clave === "fundacion" ? " — ningún eje elegido tiene fundación (pestaña 7)" :
-          cap.clave === "costaneras" ? " — no hay techos elegidos" : " — no hay ejes elegidos")),
+        aplica(cap.clave) ? "" : h("span", { class: "tenue" }, cap.clave === "fundacion" ? " — ninguna modelación elegida tiene su fundación (pestaña 7)" :
+          cap.clave === "costaneras" ? " — no hay techos elegidos" : cap.clave === "madera" ? " — no hay ejes elegidos" : " — no hay ejes ni modelos 3D elegidos")),
       cap.detalles.length ? h("div", { class: "mc-det" }, ...cap.detalles.map(d => h("label", {},
         h("input", { type: "checkbox", checked: o[d.clave] !== false, disabled: !o.incluir, onchange: ev => { o[d.clave] = ev.target.checked; } }),
         ` ${d.titulo}`))) : null);
     return fila;
   }));
-  $("#mc-estado").textContent = `${n} capítulo(s) · ${mc.ejes.size} eje(s) · ${mc.techos.size} techo(s)`;
+  $("#mc-estado").textContent = `${n} capítulo(s) · ${mc.modelos3d.size} modelo(s) 3D · ${mc.ejes.size} eje(s) · ${mc.techos.size} techo(s)`;
   mcEstadoImagenes();
   if ($("#mc-final")?.checked) intentar(mcFinalLista);
 }
@@ -4416,7 +4458,7 @@ function mcCapitulos() {
 function mcPedido() {
   const datos = {};
   $$("[data-mc]").forEach(el => { const v = el.value.trim(); if (v !== "") datos[el.dataset.mc] = v === "true" ? true : v === "false" ? false : v; });
-  return { ejes: [...mc.ejes], techos: [...mc.techos],
+  return { ejes: [...mc.ejes], techos: [...mc.techos], modelos3d: [...mc.modelos3d], sin_fundacion: [...mc.sinFundacion],
     opciones: { capitulos: mc.opciones.capitulos, datos, alcance: $("#mc-alcance").value.trim(), observaciones_extra: $("#mc-obs").value,
       final: $("#mc-final").checked,
       revisiones: (mc.revisiones || []).filter(r => Object.values(r).some(v => String(v || "").trim())),
@@ -4544,8 +4586,12 @@ $$("[data-mc-preset]").forEach(b => b.addEventListener("click", () => {
   for (const [k, o] of Object.entries(mc.opciones.capitulos)) o.incluir = pr[k] ?? true;
   if (pr.costaneras) mc.cfg.techos.filter(t => t.verificado).forEach(t => mc.techos.add(t.nombre));
   if (pr.costaneras === false) mc.techos.clear();
-  if (b.dataset.mcPreset === "costaneras") mc.ejes.clear();
-  else if (!mc.ejes.size) mc.cfg.ejes.filter(e => e.analizado).forEach(e => mc.ejes.add(e.nombre));
+  if (b.dataset.mcPreset === "costaneras") { mc.ejes.clear(); mc.modelos3d.clear(); }
+  else if (!mc.ejes.size && !mc.modelos3d.size) {
+    mc.cfg.ejes.filter(e => e.analizado).forEach(e => mc.ejes.add(e.nombre));
+    (mc.cfg.modelos3d || []).filter(m => m.analizado).forEach(m => mc.modelos3d.add(m.nombre));
+  }
+  if (pr.fundacion) mc.sinFundacion.clear();
   mcFuentes(); mcCapitulos(); mcImagenes();
   toast(`Configuración: ${b.textContent}`);
 }));

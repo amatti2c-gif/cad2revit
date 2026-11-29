@@ -457,3 +457,32 @@ def test_cimiento_en_grilla_losa_con_huecos():
     # losa con una sola abertura chica: radier, no anillo
     _, av3, ex3 = preparar_fundaciones_revit(losa([[[5, 4, 0], [5, 5, 0], [6, 5, 0], [6, 4, 0]]]))
     assert not ex3["anillos"] and ex3["radieres"]
+
+
+def test_memoria_con_modelo_3d():
+    """La memoria de cálculo admite modelos 3D (análisis, acero y fundaciones), y la fundación se puede quitar."""
+    import io
+    import json
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from docx import Document
+    from app.memoria import generar_memoria, observaciones, opciones_por_defecto
+    from sap.fundacion import ParametrosFundacion
+    from sap.fundacion3d import analizar_emparrillado
+    from sap.modelo3d import lineas_fundacion
+    mod = mallar3d(_portico(), apoyo_pilares="empotrado")
+    r = json.loads(json.dumps(analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas()),
+                              default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+    ls = lineas_fundacion(r["apoyos"])
+    emp = analizar_emparrillado(ls, r["combos_lrfd"], r["patrones"], ParametrosFundacion())
+    fun = json.loads(json.dumps({"fundaciones": [{"nombre": f"Fundación {k + 1}", "resultado": {kk: v for kk, v in fg.items() if kk != "lineas"}}
+                                                 for k, fg in enumerate(emp["fundaciones"])]},
+                                default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+    m = {"nombre": "3d-PORTICO.modelo3d_A.json", "resultado": r, "ajustes": {}, "fundacion": fun}
+
+    def titulos(modelo):
+        d = Document(io.BytesIO(generar_memoria("p", [], [], {}, {}, [], [modelo])))
+        return [p.text for p in d.paragraphs if p.style.name.startswith("Heading")]
+    t = titulos(m)
+    assert any("Diseño de elementos de acero" in x for x in t) and any("Fundaciones del Modelo 3D PORTICO A" in x for x in t)
+    assert not any("Fundaciones" in x for x in titulos({**m, "fundacion": None}))
+    assert isinstance(observaciones([], [], opciones_por_defecto()["capitulos"], [m]), list)

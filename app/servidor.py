@@ -2751,6 +2751,8 @@ def empresa_borrar_imagen(tipo: str):
 class PedidoMemoria(BaseModel):
     ejes: list[str] = []
     techos: list[str] = []
+    modelos3d: list[str] = []
+    sin_fundacion: list[str] = []        # ejes o modelos 3D elegidos cuya fundación NO entra en la memoria
     opciones: dict = {}
 
 
@@ -2774,12 +2776,27 @@ def memoria_config(pid: str):
         res = json.loads(rf.read_text(encoding="utf-8")) if rf.is_file() else None
         techos.append({"nombre": nombre, "verificado": bool(res), "fecha": (res or {}).get("fecha"),
                        "n": len((res or {}).get("costaneras") or [])})
+    from app.memoria import nombre_modelo3d
+    modelos = []
+    if (d / "modelos3d").is_dir():
+        for f in sorted((d / "modelos3d").glob("*.modelo3d.json")):
+            nombre = f.name[: -len(".modelo3d.json")]
+            rf, ff = _hermano3d(f, ".resultado.json"), _hermano3d(f, ".fundacion.json")
+            try:
+                res = json.loads(rf.read_text(encoding="utf-8")) if rf.is_file() else None
+                fun = json.loads(ff.read_text(encoding="utf-8")) if ff.is_file() else None
+            except ValueError:
+                res, fun = None, None
+            ac = (res or {}).get("acero") or []
+            modelos.append({"nombre": nombre, "titulo": nombre_modelo3d(nombre), "analizado": bool(res), "fecha": (res or {}).get("fecha"),
+                            "elementos": len(ac), "razon_max": max((a.get("razon") or 0 for a in ac), default=None),
+                            "fundacion": bool(fun and fun.get("fundaciones")), "n_fundaciones": len((fun or {}).get("fundaciones") or [])})
     g = d / "memoria.json"
     guardadas = json.loads(g.read_text(encoding="utf-8")) if g.is_file() else {}
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
     return {"capitulos": [{"clave": k, "titulo": t, "detalles": [{"clave": a, "titulo": b} for a, b in det]} for k, t, det in CAPITULOS],
             "presets": PRESETS, "defecto": opciones_por_defecto(), "guardadas": guardadas, "ejes": ejes, "techos": techos,
-            "proyecto": meta.get("nombre", pid)}
+            "modelos3d": modelos, "proyecto": meta.get("nombre", pid)}
 
 
 @app.put("/api/proyectos/{pid}/memoria")
@@ -2916,22 +2933,43 @@ def memoria_borrar_imagen(pid: str, nombre: str):
         mp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
 
-def _fuentes_memoria(d: Path, pedido: "PedidoMemoria"):
+def _fuentes_memoria(d: Path, pedido: "PedidoMemoria", estricto: bool = False):
+    """Ejes, techos y modelos 3D elegidos con sus resultados (estricto: error si alguno no está analizado)."""
     leer = lambda f: json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+    sin_fun = set(pedido.sin_fundacion or [])
     ejes = []
     for nombre in pedido.ejes:
         f = _eje_sap(d, nombre)
         res = leer(f.with_name(nombre + ".resultado.json"))
+        if not res and estricto:
+            raise HTTPException(409, f"El {nombre} no tiene análisis: analízalo en la pestaña 6")
         if res:
             ejes.append({"nombre": nombre, "eje": leer(f), "ajustes": _ajustes_eje(f), "resultado": res,
-                         "fundacion": leer(f.with_name(nombre + ".fundacion.json"))})
+                         "fundacion": None if nombre in sin_fun else leer(f.with_name(nombre + ".fundacion.json"))})
     techos = []
     for nombre in pedido.techos:
         f = _costaneras(d, nombre)
         res = leer(f.with_name(nombre + ".resultado.json"))
+        if not res and estricto:
+            raise HTTPException(409, f"Las costaneras de {nombre} no están verificadas: verifícalas en la pestaña 8")
         if res:
             techos.append({"nombre": nombre, "resultado": res})
-    return ejes, techos
+    modelos = []
+    for nombre in pedido.modelos3d:
+        try:
+            f = _modelo3d_f(d, nombre)
+        except HTTPException:
+            if estricto:
+                raise
+            continue
+        res = leer(_hermano3d(f, ".resultado.json"))
+        if not res and estricto:
+            raise HTTPException(409, f"El modelo 3D {nombre} no tiene análisis: analízalo en la pestaña 6 (modo 3D)")
+        if res:
+            aj = _hermano3d(f, ".ajustes.json")
+            modelos.append({"nombre": nombre, "resultado": res, "ajustes": leer(aj) or {},
+                            "fundacion": None if nombre in sin_fun else leer(_hermano3d(f, ".fundacion.json"))})
+    return ejes, techos, modelos
 
 
 @app.post("/api/proyectos/{pid}/memoria/observaciones")
@@ -2939,14 +2977,14 @@ def memoria_observaciones(pid: str, pedido: PedidoMemoria):
     """Observaciones automáticas (temas pendientes o no cubiertos) de la selección, para mostrarlas antes de emitir la
     versión final; «no_cumple» marca las verificaciones que no pasan."""
     from app.memoria import observaciones, opciones_por_defecto
-    ejes, techos = _fuentes_memoria(_proyecto(pid), pedido)
+    ejes, techos, modelos = _fuentes_memoria(_proyecto(pid), pedido)
     caps = opciones_por_defecto()["capitulos"]
     for k, v in ((pedido.opciones or {}).get("capitulos") or {}).items():
         if k in caps:
             caps[k].update(v if isinstance(v, dict) else {"incluir": bool(v)})
     graves = ("No cumplen", "que no cumplen", "Deslizamiento", "Área en compresión", "Presión de contacto",
               "Estabilidad", "Hormigón de la fundación")
-    return [{"titulo": t, "texto": x, "no_cumple": any(g in t for g in graves)} for t, x in observaciones(ejes, techos, caps)]
+    return [{"titulo": t, "texto": x, "no_cumple": any(g in t for g in graves)} for t, x in observaciones(ejes, techos, caps, modelos)]
 
 
 @app.post("/api/proyectos/{pid}/memoria/word")
@@ -2955,24 +2993,9 @@ def memoria_word(pid: str, pedido: PedidoMemoria):
     from app.memoria import generar_memoria
     d = _proyecto(pid)
     (d / "memoria.json").write_text(json.dumps(pedido.model_dump(), ensure_ascii=False), encoding="utf-8")
-    leer = lambda f: json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
-    ejes = []
-    for nombre in pedido.ejes:
-        f = _eje_sap(d, nombre)
-        res = leer(f.with_name(nombre + ".resultado.json"))
-        if not res:
-            raise HTTPException(409, f"El {nombre} no tiene análisis: analízalo en la pestaña 6")
-        ejes.append({"nombre": nombre, "eje": leer(f), "ajustes": _ajustes_eje(f), "resultado": res,
-                     "fundacion": leer(f.with_name(nombre + ".fundacion.json"))})
-    techos = []
-    for nombre in pedido.techos:
-        f = _costaneras(d, nombre)
-        res = leer(f.with_name(nombre + ".resultado.json"))
-        if not res:
-            raise HTTPException(409, f"Las costaneras de {nombre} no están verificadas: verifícalas en la pestaña 8")
-        techos.append({"nombre": nombre, "resultado": res})
-    if not ejes and not techos:
-        raise HTTPException(400, "Elige al menos un eje o un techo con resultados")
+    ejes, techos, modelos = _fuentes_memoria(d, pedido, estricto=True)
+    if not ejes and not techos and not modelos:
+        raise HTTPException(400, "Elige al menos una modelación con resultados (eje, modelo 3D o techo)")
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
     try:
         figuras = []
@@ -2980,7 +3003,7 @@ def memoria_word(pid: str, pedido: PedidoMemoria):
             if im.get("incluir", True) and im.get("id"):
                 figuras.append({"png": _imagen_png(d, im["id"]), "leyenda": im.get("leyenda") or "",
                                 "capitulo": im.get("capitulo") or "conclusiones"})
-        contenido = generar_memoria(meta.get("nombre", pid), ejes, techos, pedido.opciones or {}, _empresa(True), figuras)
+        contenido = generar_memoria(meta.get("nombre", pid), ejes, techos, pedido.opciones or {}, _empresa(True), figuras, modelos)
     except (ValueError, TypeError, KeyError) as e:
         raise HTTPException(400, f"No se pudo armar la memoria: {e}")
     nombre_arch = re.sub(r"[^\w.\-]", "_", f"MC_{meta.get('nombre', pid)}.docx")

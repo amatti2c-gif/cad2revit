@@ -802,9 +802,15 @@
         </div>
       </div>
       <div class="sap-cols">
-        <div class="panel"><div class="panel-tit"><span>Qué entra en la memoria</span></div>
+        <div class="panel"><div class="panel-tit"><span>Modelaciones que entran en la memoria</span>
+            <span class="acciones"><button class="sec" id="btn-mc-mod-todas">Agregar todas</button>
+              <button class="sec" id="btn-mc-mod-ninguna">Quitar todas</button></span></div>
+          <p class="tenue">Marca las modelaciones que van en la memoria; en cada una puedes quitar su fundación. Solo se pueden
+            agregar las que tienen resultados.</p>
+          <div class="mc-sub">Modelos 3D (análisis, diseño de acero y fundaciones)</div><div id="mc-modelos3d" class="mc-lista"></div>
           <div class="mc-sub">Ejes (análisis y diseño)</div><div id="mc-ejes" class="mc-lista"></div>
           <div class="mc-sub">Techos (costaneras)</div><div id="mc-techos" class="mc-lista"></div>
+          <div id="mc-resumen-mod" class="mc-resumen-mod"></div>
           <div class="mc-sub">Alcance (texto que se agrega en los antecedentes)</div>
           <textarea id="mc-alcance" rows="3" placeholder="Ej.: Se resume el eje 2, representativo del edificio; los demás ejes se diseñan con el mismo procedimiento."></textarea>
           <div class="mc-sub">Observaciones adicionales (una por línea)</div>

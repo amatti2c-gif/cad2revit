@@ -39,7 +39,8 @@ CAPITULOS = [
     ("combinaciones", "Combinaciones de carga", []),
     ("modelo", "Modelo y análisis", [("reacciones", "Reacciones basales por estado de carga"),
                                      ("modos", "Periodos y masa participante")]),
-    ("acero", "Diseño de elementos de acero", [("sismicos", "Requisitos sísmicos (columna fuerte–viga débil, Ω0)")]),
+    ("acero", "Diseño de elementos de acero", [("sismicos", "Requisitos sísmicos (columna fuerte–viga débil, Ω0)"),
+                                               ("todos3d", "Modelos 3D: todos los elementos (si no, los 30 más exigidos)")]),
     ("madera", "Muros de madera de marco plataforma", [("anclajes", "Tracción de anclaje de los bordes")]),
     ("deformaciones", "Deformaciones", [("todas", "Todas las deformaciones (si no, solo la más exigida de cada tipo)")]),
     ("fundacion", "Fundaciones", [("armaduras", "Geometría y armaduras"), ("suelo", "Suelo (servicio)"),
@@ -434,7 +435,37 @@ def _fecha_texto(iso: str | None) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- observaciones
-def observaciones(ejes: list[dict], techos: list[dict], caps: dict) -> list[tuple[str, str]]:
+def nombre_modelo3d(n: str) -> str:
+    """Nombre legible de un modelo 3D guardado («3d-ARCHIVO.modelo3d_MODELO_C.json» → «ARCHIVO MODELO_C»)."""
+    import re
+    t = re.sub(r"^3d-", "", n)
+    t = re.sub(r"\.json$", "", t)
+    t = re.sub(r"\.modelo3d_?", " ", t)
+    return t.strip() or n
+
+
+def _obs_fundacion(obs: list, nombre: str, fun: dict):
+    s = fun.get("resumen_suelo") or {}
+    if s:
+        fs_ex = s.get("fs_desliz_exigido") or 1.0
+        if (s.get("FS_desliz_min") or 99) < fs_ex:
+            obs.append(("Deslizamiento de la fundación",
+                        f"{nombre}: FS = {f(s['FS_desliz_min'])} < {f(fs_ex, 1)}. Considera el empuje pasivo del suelo frente al "
+                        f"pedestal y la zapata, o la continuidad con las fundaciones transversales; si no basta, aumenta la sección "
+                        f"o agrega una llave de corte."))
+        if (s.get("pct_compresion_min") or 1) < 0.8:
+            obs.append(("Área en compresión", f"{nombre}: {f(s['pct_compresion_min'] * 100, 1)} % < 80 % (NCh433:2026 7.2.1)."))
+        if (s.get("FU_presion_max") or 0) > 1:
+            obs.append(("Presión de contacto", f"{nombre}: supera la admisible (FU {f(s['FU_presion_max'])})."))
+        if s.get("inestables"):
+            obs.append(("Estabilidad de la fundación", f"{nombre}: {len(s['inestables'])} combinación(es) sin equilibrio (vuelco)."))
+    malos = [v for v in (fun.get("viga") or []) + (fun.get("zapata") or []) + (fun.get("pedestal") or [])
+             if v.get("razon") is not None and v["razon"] > 1 and v.get("minimo") is None]
+    if malos:
+        obs.append(("Hormigón de la fundación", f"{nombre}: {len(malos)} verificación(es) con razón mayor que 1."))
+
+
+def observaciones(ejes: list[dict], techos: list[dict], caps: dict, modelos: list[dict] | None = None) -> list[tuple[str, str]]:
     """(título, texto) de los datos a revisar, sacados de los resultados guardados."""
     obs = []
     for e in ejes:
@@ -486,23 +517,23 @@ def observaciones(ejes: list[dict], techos: list[dict], caps: dict) -> list[tupl
                 obs.append((f"No cumplen: {etiqueta}", f"{nombre}: {len(malos)} con razón mayor que 1."))
         fun = e.get("fundacion")
         if fun and caps.get("fundacion", {}).get("incluir"):
-            s = fun.get("resumen_suelo") or {}
-            fs_ex = s.get("fs_desliz_exigido") or 1.0
-            if (s.get("FS_desliz_min") or 99) < fs_ex:
-                obs.append(("Deslizamiento de la fundación",
-                            f"{nombre}: FS = {f(s['FS_desliz_min'])} < {f(fs_ex, 1)}. Considera el empuje pasivo del suelo frente al "
-                            f"pedestal y la zapata, o la continuidad con las fundaciones transversales; si no basta, aumenta la sección "
-                            f"o agrega una llave de corte."))
-            if (s.get("pct_compresion_min") or 1) < 0.8:
-                obs.append(("Área en compresión", f"{nombre}: {f(s['pct_compresion_min'] * 100, 1)} % < 80 % (NCh433:2026 7.2.1)."))
-            if (s.get("FU_presion_max") or 0) > 1:
-                obs.append(("Presión de contacto", f"{nombre}: supera la admisible (FU {f(s['FU_presion_max'])})."))
-            if s.get("inestables"):
-                obs.append(("Estabilidad de la fundación", f"{nombre}: {len(s['inestables'])} combinación(es) sin equilibrio (vuelco)."))
-            malos = [v for v in (fun.get("viga") or []) + (fun.get("zapata") or []) + (fun.get("pedestal") or [])
-                     if v.get("razon") is not None and v["razon"] > 1 and v.get("minimo") is None]
-            if malos:
-                obs.append(("Hormigón de la fundación", f"{nombre}: {len(malos)} verificación(es) con razón mayor que 1."))
+            _obs_fundacion(obs, nombre, fun)
+    for m in modelos or []:
+        res = m.get("resultado") or {}
+        nombre = f"Modelo 3D {nombre_modelo3d(m['nombre'])}"
+        for clave, lista, etiqueta in (("acero", res.get("acero"), "elementos de acero"),
+                                       ("deformaciones", res.get("deformaciones"), "deformaciones")):
+            if caps.get(clave, {}).get("incluir"):
+                malos = [x for x in lista or [] if (x.get("razon") or 0) > 1]
+                if malos:
+                    obs.append((f"No cumplen: {etiqueta}", f"{nombre}: {len(malos)} con razón mayor que 1 (máx. "
+                                f"{f(max(x['razon'] for x in malos))})."))
+        if res.get("sin_apoyo"):
+            obs.append(("Elementos sin apoyo", f"{nombre}: {len(res['sin_apoyo'])} elemento(s) sin conexión a los apoyos."))
+        fun = m.get("fundacion")
+        if fun and caps.get("fundacion", {}).get("incluir"):
+            for fg in fun.get("fundaciones") or []:
+                _obs_fundacion(obs, f"{nombre}, {fg.get('nombre')}", fg.get("resultado") or {})
     if caps.get("costaneras", {}).get("incluir"):
         for t in techos:
             r = t.get("resultado") or {}
@@ -524,7 +555,7 @@ def observaciones(ejes: list[dict], techos: list[dict], caps: dict) -> list[tupl
 
 # ---------------------------------------------------------------------------------------------- memoria
 def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opciones: dict, empresa: dict | None = None,
-                    figuras: list[dict] | None = None) -> bytes:
+                    figuras: list[dict] | None = None, modelos: list[dict] | None = None) -> bytes:
     """ejes: [{nombre, eje, ajustes, resultado, fundacion}], techos: [{nombre, resultado}]; empresa: {nombre, logo
     (bytes), firma (bytes)} para la portada, el encabezado y la firma."""
     empresa = empresa or {}
@@ -539,14 +570,17 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
     inc = lambda k, d=None: caps.get(k, {}).get("incluir") and (d is None or caps[k].get(d, True))
     datos = {**base["datos"], **(opciones.get("datos") or {})}
     ejes = [e for e in ejes if e.get("resultado")]
+    # modelos 3D: {nombre, resultado, ajustes, fundacion (emparrillado 3D) o None}
+    modelos = [{**m, "_titulo": f"Modelo 3D {nombre_modelo3d(m['nombre'])}"} for m in modelos or [] if m.get("resultado")]
     if not (inc("costaneras") and techos):
         techos = []
-    if not ejes:
+    if not ejes and not modelos:
         for k in ("acero", "madera", "deformaciones", "modelo", "fundacion"):
             caps[k]["incluir"] = False
-    if not inc("fundacion"):
-        pass
+    if not ejes:
+        caps["madera"]["incluir"] = False
     con_fun = [e for e in ejes if e.get("fundacion")] if inc("fundacion") else []
+    con_fun3 = [m for m in modelos if (m.get("fundacion") or {}).get("fundaciones")] if inc("fundacion") else []
     nombre_p = datos.get("proyecto") or proyecto
     D = _Doc()
     # figuras elegidas: {capitulo, png, leyenda}; van al final de su capítulo
@@ -558,8 +592,12 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
     partes = []
     if ejes:
         partes.append("estructura de acero con muros de madera de marco plataforma")
+    if modelos:
+        partes.append("estructura de acero modelada en 3D")
     if con_fun:
         partes.append("fundación corrida de hormigón armado")
+    if con_fun3:
+        partes.append("fundaciones de hormigón armado del modelo 3D")
     if techos:
         partes.append("costaneras de acero conformado en frío")
     # ---- portada (formato de la oficina)
@@ -569,7 +607,7 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
     D.salto()
 
     def eje_titulo(e):
-        return f"Eje {(e.get('eje') or {}).get('eje', e['nombre'])}"
+        return e.get("_titulo") or f"Eje {(e.get('eje') or {}).get('eje', e['nombre'])}"
 
     # ---- antecedentes
     if inc("antecedentes"):
@@ -582,8 +620,16 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
             if ejes:
                 D.vineta(f"{', '.join(eje_titulo(e) for e in ejes)}: pilares y vigas de acero y muros de madera de marco plataforma "
                          "unidos de forma solidaria a los pilares;")
+            for m in modelos:
+                cn = (m["resultado"].get("conteo") or {})
+                D.vineta(f"{m['_titulo']}: estructura de acero completa ({cn.get('barras', '—')} barras y {cn.get('nudos', '—')} nudos "
+                         f"en el modelo de análisis, {len(m['resultado'].get('apoyos') or [])} apoyos);")
             if con_fun:
                 D.vineta(f"fundación corrida de hormigón armado (pedestal sobre zapata) de {', '.join(eje_titulo(e) for e in con_fun)};")
+            for m in con_fun3:
+                fs = m["fundacion"].get("fundaciones") or []
+                D.vineta(f"fundaciones de hormigón armado del {m['_titulo']}: {len(fs)} fundación(es) analizadas como emparrillado sobre "
+                         f"el suelo ({'geometría de Revit' if m['fundacion'].get('geometria') else 'líneas de apoyos alineados'});")
             if techos:
                 D.vineta("costaneras de techo de acero conformado en frío: " + ", ".join(
                     s.get("nombre", "") for t in techos for s in (t["resultado"].get("sistemas") or [])) + ".")
@@ -598,22 +644,35 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                          ["Vigas", f"{len(g.get('vigas') or [])}: " + ", ".join(sorted({v['seccion'] for v in g.get('vigas') or []}))],
                          ["Muros de madera", f"{len(g.get('muros') or [])}: " + ", ".join(f"{f(m['x1'] - m['x0'])} m" for m in g.get("muros") or [])]]
                 D.tabla(["Dato", f"{eje_titulo(e)}"], filas, [25, 75])
+            for m in modelos:
+                rm = m["resultado"]
+                ac = rm.get("acero") or []
+                por_rol = {}
+                for a in ac:
+                    por_rol.setdefault(a.get("rol") or "otro", set()).add(a.get("seccion"))
+                cn = rm.get("conteo") or {}
+                filas = [["Modelo de análisis", f"{cn.get('barras', '—')} barras, {cn.get('nudos', '—')} nudos, {cn.get('shells', 0)} láminas"],
+                         ["Apoyos", f"{len(rm.get('apoyos') or [])}"],
+                         ["Sistema sismorresistente", (rm.get("sistema") or {}).get("texto", "—")],
+                         ["Elementos de acero diseñados", f"{len(ac)}"]]
+                filas += [[f"Secciones: {rol}", ", ".join(sorted(x for x in secs if x))] for rol, secs in sorted(por_rol.items())]
+                D.tabla(["Dato", m["_titulo"]], filas, [30, 70])
 
     # ---- normas
     if inc("normas"):
         D.h1("Normas y referencias", "normas")
-        if ejes or techos:
+        if ejes or techos or modelos:
             D.vineta("NCh3171:2010 Disposiciones generales y combinaciones de cargas.")
             D.vineta("NCh1537:2009 Cargas permanentes y cargas de uso.")
             D.vineta("NCh432:2010 Cálculo de la acción del viento sobre las construcciones.")
-        if ejes:
+        if ejes or modelos:
             D.vineta("NCh433:2026 Diseño sísmico de edificios.")
             D.vineta("NCh427/1 (AISC 360-16) Especificación para el cálculo de estructuras de acero; AISC 341-16 (informativo).")
             if inc("madera"):
                 D.vineta("NCh1198 y Manual de diseño de estructuras en madera (muros de marco plataforma).")
         if techos:
             D.vineta("NCh427/2 (AISI S100-16) Acero conformado en frío.")
-        if con_fun:
+        if con_fun or con_fun3:
             D.vineta("ACI 318-19 Hormigón estructural.")
 
     # ---- materiales
@@ -629,6 +688,17 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                               f"escuadría de borde {mu.get('escuadria_borde', '2x4')} ({mu.get('n_ppdd_borde', 2)} piezas); "
                               f"{mu.get('tableros', 1)} tablero(s); clavos a {mu.get('espaciamiento_clavos', 100)} mm"
                               + (f"; E = {f(mu['e_ppdd'] * 9.80665e-3, 0)} MPa" if mu.get("e_ppdd") else "")])
+        if modelos and not ejes:
+            par = (modelos[0].get("ajustes") or {}).get("parametros") or {}
+            filas.append(["Pilares, vigas y cerchas", "Acero A270ES", f"fy = {f((par.get('diseno') or {}).get('fy_mpa', 270), 0)} MPa; E = 200 GPa"])
+        if con_fun3 and not con_fun:
+            fp = ((con_fun3[0].get("ajustes") or {}).get("parametros") or {}).get("fundacion") or {}
+            s = next((fg["resultado"].get("resumen_suelo") for fg in con_fun3[0]["fundacion"]["fundaciones"]
+                      if (fg.get("resultado") or {}).get("resumen_suelo")), None) or {}
+            filas.append(["Fundación", "Hormigón y acero de refuerzo", f"f'c = {f(fp.get('fc', 25), 0)} MPa; fy = {f(fp.get('fy', 420), 0)} MPa; "
+                          f"recubrimiento {f((fp.get('recubrimiento') or 0.05) * 100, 0)} cm"])
+            filas.append(["Suelo", "Suelo de fundación", f"q adm = {f(s.get('q_adm', fp.get('q_adm')), 1)} tonf/m² (estática), "
+                          f"{f(s.get('q_adm_eventual'), 1)} tonf/m² (eventual); ks = {f(fp.get('ks', 3), 1)} kgf/cm³; μ = {f(fp.get('roce', 0.4))}"])
         if techos:
             filas.append(["Costaneras", "Acero conformado en frío", f"fy = {f((techos[0]['resultado'].get('parametros') or {}).get('fy', 270), 0)} MPa; E = 203 GPa"])
         if con_fun:
@@ -641,7 +711,7 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
         D.tabla(["Elemento", "Material", "Propiedades"], filas, [20, 28, 52])
 
     # ---- cargas
-    if inc("cargas") and (ejes or techos):
+    if inc("cargas") and (ejes or techos or modelos):
         D.h1("Cargas", "cargas")
         if ejes:
             e = ejes[0]
@@ -661,8 +731,9 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
             if inc("cargas", "W"):
                 D.h2("Viento (W), NCh432:2010")
                 D.p(f"V = {f(cg.get('v_viento', 40), 0)} m/s, exposición {cg.get('exposicion', 'C')}, Kzt = {f(cg.get('kzt', 1), 1)}, Kd = 0,85, "
-                    f"G = 0,85, GCpi = ±{f(cg.get('gcpi', 0.18))} (edificio cerrado). En los ejes, ocho casos (W1 a W8): viento en +X y −X, "
-                    "los dos valores de Cp del techo (Tabla 15) y ±GCpi; muros con Cp = +0,8 a barlovento y el de sotavento según L/B."
+                    f"G = 0,85, GCpi = ±{f(cg.get('gcpi', 0.18))} (edificio cerrado). En los ejes, ocho casos según su dirección: viento hacia +x "
+                    "y −x (a lo largo del eje), con los dos valores de Cp del techo (Tabla 15) y ±GCpi (W+x_1+i … W-x_2-i); muros "
+                    "con Cp = +0,8 a barlovento y el de sotavento según L/B."
                     + (" En las costaneras, coeficientes de componentes y revestimientos según la zona y el área efectiva." if techos else ""))
             if inc("cargas", "E"):
                 D.h2("Sismo (E), NCh433:2026")
@@ -688,7 +759,7 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                         ["Torsión accidental", (r2.get("torsion") or {}).get("texto", "—")],
                         ["Sismo vertical y combinación", "EZ = 2/3 del espectro horizontal; E = máx(EX + 0,3·EZ; 0,3·EX + EZ), ±"],
                     ], [32, 68])
-        elif techos:
+        elif techos and not modelos:
             r = techos[0]["resultado"]
             D.p("Cargas de las costaneras:")
             for t in r.get("resumen") or []:
@@ -696,21 +767,56 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                     continue
                 D.vineta(t)
 
+        for m in modelos:
+            rm = m["resultado"]
+            cg = (((m.get("ajustes") or {}).get("parametros") or {}).get("cargas") or {})
+            D.h2(f"Cargas del {m['_titulo']}")
+            for t in rm.get("resumen_cargas") or []:
+                if not inc("cargas", "E") and t.startswith(("Sismo", "E de diseño")):
+                    continue
+                if not inc("cargas", "W") and t.startswith("Viento"):
+                    continue
+                D.vineta(t)
+            vientos = [n for n, t in (rm.get("patrones") or {}).items() if t == "WIND"]
+            if vientos and inc("cargas", "W"):
+                D.p("Casos de viento según su dirección (ejes globales: X e Y horizontales, Z vertical): " + ", ".join(vientos)
+                    + (". «_Z+»: techo con la succión máxima (hacia +Z); «_Z-»: techo con la presión máxima (hacia −Z)."
+                       if any("_Z" in v for v in vientos) else "."))
+            if inc("cargas", "E"):
+                suelo = cg.get("suelo", "C")
+                S, T0, Tp, nS, pS = SUELOS_DS61.get(suelo, SUELOS_DS61["C"])
+                zona = int(cg.get("zona", 3))
+                dirs = rm.get("direcciones") or {}
+                filas = [["Zona / A0", f"Zona {zona} / A0 = {f(A0_ZONA.get(zona, 0.4))} g (Tabla 7)"],
+                         ["Suelo", f"Tipo {suelo}: S = {f(S)}, T0 = {f(T0)} s, T' = {f(Tp)} s, n = {f(nS)}, p = {f(pS, 1)} (Tabla 8)"],
+                         ["Importancia", f"I = {f(cg.get('importancia_sismo', 1), 1)} (Tabla 6)"],
+                         ["Sistema", (rm.get("sistema") or {}).get("texto", "—")],
+                         ["Peso sísmico P", f"{f(rm.get('peso_sismico'), 3)} tonf"],
+                         ["Qmín / Qmáx", f"{f(rm.get('q_min'), 3)} / {f(rm.get('q_max'), 3)} tonf"]]
+                for k in ("X", "Y"):
+                    dd = dirs.get(k) or {}
+                    filas.append([f"Dirección {k}", f"T* = {f(dd.get('T'), 3)} s; R* = {f(dd.get('R_estrella'), 3)}; corte basal "
+                                  f"{f(dd.get('q0'), 3)} tonf (factor de ajuste {f(dd.get('factor'), 3)})"])
+                filas.append(["Sismo vertical y combinación", "EZ = 2/3 del espectro horizontal; E = máx(EX + 0,3·EY + 0,3·EZ; "
+                              "0,3·EX + EY + 0,3·EZ; 0,3·EX + 0,3·EY + EZ), ±"])
+                D.tabla(["Parámetro", "Valor"], filas, [32, 68])
+
     # ---- combinaciones
     if inc("combinaciones"):
         D.h1("Combinaciones de carga", "combinaciones")
         D.p("Combinaciones de resistencia según NCh3171 §9.1.1:")
         for c in ("1,4D", "1,2D + 0,5Lr", "1,2D + 1,6Lr + 0,8W", "1,2D + 1,6W + 0,5Lr", "0,9D + 1,6W"):
             D.vineta(c)
-        if ejes:
+        if ejes or modelos:
             D.vineta("1,2D + 1,4E")
             D.vineta("0,9D + 1,4E")
-        D.p("Cada combinación con viento se aplica a todos sus casos" + (", y las con sismo en ambos sentidos" if ejes else "")
+        D.p("Cada combinación con viento se aplica a todos sus casos (cada dirección de viento)" + (", y las con sismo en ambos sentidos" if ejes or modelos else "")
             + ". Para el suelo y las deformaciones se usan combinaciones de servicio.")
 
     # ---- modelo
-    if inc("modelo") and ejes:
+    if inc("modelo") and (ejes or modelos):
         D.h1("Modelo y análisis", "modelo")
+    if inc("modelo") and ejes:
         par0 = (ejes[0].get("ajustes") or {}).get("parametros") or {}
         D.vineta(f"Modelo plano de cada eje: barras de acero y muros de madera como elementos de lámina (malla de {f(par0.get('malla', 0.5), 1)} m), "
                  "con la rigidez al corte del Manual de madera (Ec. 2.22); muros unidos de forma solidaria a los pilares.")
@@ -730,8 +836,34 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                         [[c["caso"], f(c.get("reaccion_x"), 3), f(c.get("reaccion_y"), 3), f(c.get("dx_max_mm"), 2)]
                          for c in r.get("casos") or [] if c.get("caso") != "E"], [25, 25, 25, 25])
 
+    if inc("modelo") and modelos:
+        D.vineta("Modelo 3D de barras de la estructura exportado de Revit (pilares, vigas, cerchas y costaneras con su eje, sección y "
+                 "orientación); uniones según Revit, con enlaces rígidos donde los ejes no coinciden; análisis con PyNite.")
+        D.vineta("Análisis estático lineal (D, Lr y viento por dirección) y modal espectral en X y en Y con combinación CQC, torsión "
+                 "accidental y sismo vertical (NCh433:2026).")
+        for m in modelos:
+            rm = m["resultado"]
+            if len(modelos) > 1 or ejes:
+                D.h2(m["_titulo"])
+            mp = rm.get("masa_participante") or {}
+            if inc("modelo", "modos"):
+                D.p(f"{rm.get('n_modos', '—')} modos; masa participante acumulada {f((mp.get('X') or 0) * 100, 1)} % en X, "
+                    f"{f((mp.get('Y') or 0) * 100, 1)} % en Y y {f((mp.get('Z') or 0) * 100, 1)} % en Z.")
+                mm = rm.get("modos_masa") or []
+                prin = sorted(mm, key=lambda x: -max(x.get("masa_x") or 0, x.get("masa_y") or 0))[:6]
+                if prin:
+                    D.tabla(["Modo", "T (s)", "Masa X (%)", "Masa Y (%)", "Masa Z (%)"],
+                            [[x.get("n"), f(x.get("T"), 3), f((x.get("masa_x") or 0) * 100, 1), f((x.get("masa_y") or 0) * 100, 1),
+                              f((x.get("masa_z") or 0) * 100, 1)] for x in prin], [16, 21, 21, 21, 21])
+                    D.nota("Modos con mayor masa traslacional (ordenados de mayor a menor).")
+            if inc("modelo", "reacciones"):
+                D.p(("Reacciones basales por estado de carga",), " (ejes globales; Z vertical):")
+                D.tabla(["Estado", "Σ Rx (tonf)", "Σ Ry (tonf)", "Σ Rz (tonf)"],
+                        [[c.get("caso"), f(c.get("Rx"), 3), f(c.get("Ry"), 3), f(c.get("Rz"), 3)] for c in rm.get("casos") or []],
+                        [28, 24, 24, 24])
+
     # ---- acero
-    if inc("acero") and ejes:
+    if inc("acero") and (ejes or modelos):
         D.h1("Diseño de elementos de acero (AISC 360-16)", "acero")
         for e in ejes:
             r = e["resultado"]
@@ -756,6 +888,23 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                     D.vineta(f"Sobrerresistencia Ω0 (NCh433:2026 5.3.3): " + ("exigible en " + str(sum(1 for o in om if o.get("aplica"))) + " pilar(es)"
                              if any(o.get("aplica") for o in om) else "no exigible (carga sísmica axial baja)") +
                              f"; razón máxima con Ω0 {f(max(o.get('razon') or 0 for o in om))}.")
+        for m in modelos:
+            ac = sorted(m["resultado"].get("acero") or [], key=lambda a: -(a.get("razon") or 0))
+            n_tot = len(ac)
+            if not inc("acero", "todos3d"):
+                ac = ac[:30]
+            if len(modelos) > 1 or ejes:
+                D.h2(m["_titulo"])
+            D.p("Flexocompresión biaxial (AISC 360-16 H1), corte (G) y esbeltez; cada elemento de Revit con la peor de sus barras. "
+                "Ordenados de mayor a menor razón.")
+            D.tabla(["Elemento", "Tipo", "Sección", "L (m)", "Pu (tonf)", "Mux (tonf·m)", "Muy (tonf·m)", "Vu (tonf)", "Combinación", "Razón"],
+                    [[a.get("origen"), a.get("rol"), a.get("seccion"), f(a.get("L")), f(a.get("Pu")), f(a.get("Mux")), f(a.get("Muy")),
+                      f(a.get("Vu")), _combo(a.get("combo")), _razon(a.get("razon"))] for a in ac],
+                    [10, 9, 12, 7, 8, 9, 9, 8, 19, 9])
+            if ac:
+                malos = sum(1 for a in ac if (a.get("razon") or 0) > 1)
+                D.nota(f"Razón máxima {f(ac[0].get('razon'))}" + (f"; {malos} elemento(s) con razón mayor que 1" if malos else "")
+                       + (f"; se muestran los {len(ac)} más exigidos de {n_tot}." if len(ac) < n_tot else "."))
 
     # ---- madera
     if inc("madera") and ejes and any(e["resultado"].get("madera") for e in ejes):
@@ -777,11 +926,11 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                 D.nota("T = V·H/L' − (gravedad)·L/(2L') (Manual, Ec. 3.29 a 3.31); anclaje de los bordes según la app (unión al pilar u hold-down).")
 
     # ---- deformaciones
-    if inc("deformaciones") and ejes:
+    if inc("deformaciones") and (ejes or modelos):
         D.h1("Deformaciones", "deformaciones")
-        for e in ejes:
+        for e in ejes + modelos:
             dfs = e["resultado"].get("deformaciones") or []
-            if len(ejes) > 1:
+            if len(ejes) + len(modelos) > 1:
                 D.h2(eje_titulo(e))
             if not inc("deformaciones", "todas"):
                 tipos = {}
@@ -797,7 +946,34 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                 D.nota(f"Separación mínima a los deslindes y entre cuerpos (5.10.1): {f(e['resultado']['separacion_m'] * 100, 1)} cm.")
 
     # ---- fundaciones
-    if inc("fundacion") and con_fun:
+    ok = lambda c: {"t": "Sí" if c else "No", "bold": True, "color": VERDE if c else ROJO}
+
+    def tabla_suelo(fu):
+        s = fu.get("resumen_suelo") or {}
+        srv = [c for c in fu.get("servicio") or [] if c.get("estable")]
+        asent = max((c.get("asentamiento_max_mm") or 0 for c in srv), default=None)
+        D.tabla(["Verificación (servicio)", "Resultado", "Combinación", "Exigencia", "Cumple"], [
+            ["Presión de contacto", f"FU {f(s.get('FU_presion_max'))}", s.get("combo_presion", "—"), f"≤ q adm = {f(s.get('q_adm'), 1)} tonf/m²", ok((s.get("FU_presion_max") or 0) <= 1)],
+            ["Área en compresión", f"{f((s.get('pct_compresion_min') or 0) * 100, 1)} %", s.get("combo_pct", "—"), "≥ 80 % (7.2.1)", ok((s.get("pct_compresion_min") or 0) >= 0.8)],
+            ["Deslizamiento", f"FS = {f(s.get('FS_desliz_min'))}", "—", f"FS ≥ {f(s.get('fs_desliz_exigido') or 1.0, 1)}",
+             ok((s.get("FS_desliz_min") or 99) >= (s.get("fs_desliz_exigido") or 1.0))],
+            ["Asentamiento máximo", f"{f(asent)} mm", "—", "—", "—"],
+        ], [22, 22, 18, 26, 12])
+
+    def tabla_hormigon(fu):
+        filas = []
+        for v in (fu.get("viga") or []) + (fu.get("zapata") or []) + (fu.get("pedestal") or []):
+            dem = (f"Mu {f(v['Mu_tonfm'])} tonf·m" if v.get("Mu_tonfm") is not None else f"Vu {f(v['Vu_tonf'])} tonf" if v.get("Vu_tonf") is not None
+                   else f"Pu {f(v['Pu_tonf'])} tonf" if v.get("Pu_tonf") is not None else f"ρ = {f(v.get('valor'), 4)}")
+            cap = (f"φMn {f(v['phiMn_tonfm'])}" if v.get("phiMn_tonfm") is not None else f"φVn {f(v['phiVn_tonf'], 1)}" if v.get("phiVn_tonf") is not None
+                   else f"φPn {f(v['phiPn_tonf'], 1)}" if v.get("phiPn_tonf") is not None else f"mín. {v.get('minimo')}")
+            res_ = ({"t": "cumple" if v["valor"] >= v["minimo"] else "no cumple", "bold": True, "color": VERDE if v["valor"] >= v["minimo"] else ROJO}
+                    if v.get("valor") is not None and v.get("minimo") is not None else _razon(v.get("razon")))
+            filas.append([v["verificacion"] + (f" ({'; '.join(v['notas'][-1:])})" if v.get("notas") and str(v["notas"][-1]).startswith(("viga de", "elemento", "tramo")) else ""),
+                          dem, cap, _combo(v.get("combo")), res_])
+        D.tabla(["Verificación (ACI 318-19)", "Demanda", "Capacidad", "Combinación", "Razón"], filas, [42, 17, 14, 17, 10])
+
+    if inc("fundacion") and (con_fun or con_fun3):
         D.h1("Fundaciones", "fundacion")
         for e in con_fun:
             fu = e["fundacion"]
@@ -818,29 +994,41 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                         f"φ{arm.get('fun_diametro_mm')} superiores y {arm.get('fun_barras_inferiores')} φ{arm.get('fun_diametro_mm')} inferiores, "
                         f"estribos φ{arm.get('fun_estribo_diametro_mm')}@{arm.get('fun_estribo_separacion_cm')} cm.")
             if inc("fundacion", "suelo"):
-                ok = lambda c: {"t": "Sí" if c else "No", "bold": True, "color": VERDE if c else ROJO}
-                srv = [c for c in fu.get("servicio") or [] if c.get("estable")]
-                asent = max((c.get("asentamiento_max_mm") or 0 for c in srv), default=None)
-                D.tabla(["Verificación (servicio)", "Resultado", "Combinación", "Exigencia", "Cumple"], [
-                    ["Presión de contacto", f"FU {f(s.get('FU_presion_max'))}", s.get("combo_presion", "—"), f"≤ q adm = {f(s.get('q_adm'), 1)} tonf/m²", ok((s.get("FU_presion_max") or 0) <= 1)],
-                    ["Área en compresión", f"{f((s.get('pct_compresion_min') or 0) * 100, 1)} %", s.get("combo_pct", "—"), "≥ 80 % (7.2.1)", ok((s.get("pct_compresion_min") or 0) >= 0.8)],
-                    ["Deslizamiento", f"FS = {f(s.get('FS_desliz_min'))}", "—", f"FS ≥ {f(s.get('fs_desliz_exigido') or 1.0, 1)}",
-                     ok((s.get("FS_desliz_min") or 99) >= (s.get("fs_desliz_exigido") or 1.0))],
-                    ["Asentamiento máximo", f"{f(asent)} mm", "—", "—", "—"],
-                ], [22, 22, 18, 26, 12])
+                tabla_suelo(fu)
                 if s.get("nota_deslizamiento") or (s.get("fs_desliz_exigido") or 1.0) <= 1.0:
                     D.nota(s.get("nota_deslizamiento") or "FS mínimo al deslizamiento 1,0: las fundaciones son zapatas corridas conectadas entre sí en todo el edificio, de modo que el deslizamiento de un eje lo resisten también las fundaciones transversales; el cálculo por eje, sin esa continuidad ni el empuje pasivo del suelo, es conservador.")
             if inc("fundacion", "hormigon"):
-                filas = []
-                for v in (fu.get("viga") or []) + (fu.get("zapata") or []) + (fu.get("pedestal") or []):
-                    dem = (f"Mu {f(v['Mu_tonfm'])} tonf·m" if v.get("Mu_tonfm") is not None else f"Vu {f(v['Vu_tonf'])} tonf" if v.get("Vu_tonf") is not None
-                           else f"Pu {f(v['Pu_tonf'])} tonf" if v.get("Pu_tonf") is not None else f"ρ = {f(v.get('valor'), 4)}")
-                    cap = (f"φMn {f(v['phiMn_tonfm'])}" if v.get("phiMn_tonfm") is not None else f"φVn {f(v['phiVn_tonf'], 1)}" if v.get("phiVn_tonf") is not None
-                           else f"φPn {f(v['phiPn_tonf'], 1)}" if v.get("phiPn_tonf") is not None else f"mín. {v.get('minimo')}")
-                    res_ = ({"t": "cumple" if v["valor"] >= v["minimo"] else "no cumple", "bold": True, "color": VERDE if v["valor"] >= v["minimo"] else ROJO}
-                            if v.get("valor") is not None and v.get("minimo") is not None else _razon(v.get("razon")))
-                    filas.append([v["verificacion"], dem, cap, _combo(v.get("combo")), res_])
-                D.tabla(["Verificación (ACI 318-19)", "Demanda", "Capacidad", "Combinación", "Razón"], filas, [42, 17, 14, 17, 10])
+                tabla_hormigon(fu)
+        for m in con_fun3:
+            fun = m["fundacion"]
+            fp = ((m.get("ajustes") or {}).get("parametros") or {}).get("fundacion") or {}
+            arm = fp.get("armaduras") or {}
+            D.h2(f"Fundaciones del {m['_titulo']}")
+            D.p("Emparrillado 3D: todas las fundaciones juntas, unidas en sus cruces y encuentros, sobre resortes de suelo que solo "
+                "trabajan en compresión (vertical ks·B y al giro transversal ks·B³/12 por metro). Cargas: las 6 componentes de reacción "
+                "de cada apoyo del modelo 3D por estado de carga. Los elementos unidos entre sí forman un sistema que se verifica como "
+                "un todo (presión, área en compresión y deslizamiento); el hormigón armado se diseña en cada elemento (las vigas de "
+                "fundación solo como vigas)."
+                + (f" Geometría de Revit ({fun['geometria']})." if fun.get("geometria") else ""))
+            if inc("fundacion", "armaduras") and arm:
+                D.p(f"Armaduras: pedestal {arm.get('ped_barras_por_cara')} φ{arm.get('ped_diametro_mm')} por cara con estribos "
+                    f"φ{arm.get('ped_estribo_diametro_mm')}@{arm.get('ped_estribo_separacion_cm')} cm; zapata o viga {arm.get('fun_barras_superiores')} "
+                    f"φ{arm.get('fun_diametro_mm')} superiores y {arm.get('fun_barras_inferiores')} φ{arm.get('fun_diametro_mm')} inferiores, "
+                    f"estribos φ{arm.get('fun_estribo_diametro_mm')}@{arm.get('fun_estribo_separacion_cm')} cm.")
+            for fg in fun.get("fundaciones") or []:
+                rf = fg.get("resultado") or {}
+                D.p((fg.get("nombre") or "Fundación",), "")
+                geo = fg.get("geometria") or {}
+                if inc("fundacion", "armaduras") and geo:
+                    D.nota(f"Sección: pedestal {f((geo.get('b_pedestal') or 0) * 100, 0)}×{f((geo.get('h_pedestal') or 0) * 100, 0)} cm sobre zapata "
+                           f"{f((geo.get('b_zapata') or 0) * 100, 0)}×{f((geo.get('h_zapata') or 0) * 100, 0)} cm, sello a {f(geo.get('profundidad'))} m"
+                           + (" (datos de Revit" + (", con cambios en la app)" if fg.get("cambios") else ")") if fg.get("revit") else "") + ".")
+                if inc("fundacion", "suelo") and rf.get("resumen_suelo"):
+                    tabla_suelo(rf)
+                    if rf["resumen_suelo"].get("nota_deslizamiento"):
+                        D.nota(rf["resumen_suelo"]["nota_deslizamiento"])
+                if inc("fundacion", "hormigon"):
+                    tabla_hormigon(rf)
 
     # ---- costaneras
     if inc("costaneras") and techos:
@@ -884,17 +1072,20 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
     if inc("conclusiones"):
         D.h1("Conclusiones y observaciones", "conclusiones")
         resumen = []
-        if ejes and inc("acero"):
-            resumen.append(f"razón máxima de acero {f(max((a['razon'] for e in ejes for a in e['resultado'].get('acero') or []), default=None))}")
+        if (ejes or modelos) and inc("acero"):
+            resumen.append(f"razón máxima de acero {f(max((a['razon'] for e in ejes + modelos for a in e['resultado'].get('acero') or []), default=None))}")
         if ejes and inc("madera"):
             resumen.append(f"de muros {f(max((m['FU'] for e in ejes for m in e['resultado'].get('madera') or []), default=None))}")
-        if con_fun:
-            resumen.append(f"presión de contacto {f(max(e['fundacion']['resumen_suelo'].get('FU_presion_max') or 0 for e in con_fun) * 100, 0)} % de la admisible")
+        if con_fun or con_fun3:
+            fus = [e['fundacion']['resumen_suelo'].get('FU_presion_max') or 0 for e in con_fun] + \
+                  [(fg.get("resultado") or {}).get("resumen_suelo", {}).get("FU_presion_max") or 0 for m in con_fun3
+                   for fg in m["fundacion"].get("fundaciones") or [] if (fg.get("resultado") or {}).get("resumen_suelo")]
+            resumen.append(f"presión de contacto {f(max(fus, default=0) * 100, 0)} % de la admisible")
         if techos:
             resumen.append(f"FU máximo de costaneras {f(max((c['FU'] for t in techos for c in t['resultado'].get('costaneras') or [] if c.get('FU') is not None), default=None))}")
         final = bool(opciones.get("final"))
         # versión final: sin las observaciones de temas pendientes o no cubiertos (solo el resumen y las notas propias)
-        obs = observaciones(ejes, techos, caps) if inc("conclusiones", "automaticas") and not final else []
+        obs = observaciones(ejes, techos, caps, modelos) if inc("conclusiones", "automaticas") and not final else []
         extra = [x.strip() for x in (opciones.get("observaciones_extra") or "").splitlines() if x.strip()]
         if resumen:
             D.p("Con los datos ingresados: " + "; ".join(resumen) + "."

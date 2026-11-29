@@ -382,3 +382,8 @@ tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
 .lienzo-ejes > svg.ejes2d { position: absolute; left: 6px; bottom: 6px; width: 96px; height: 64px; pointer-events: none;
   background: rgba(255,255,255,.75); border-radius: 6px; }
 .lienzo-ejes:has(> svg.oculto) > svg.ejes2d { display: none; }
+
+.mc-item-fila { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 3px 6px; border-radius: 6px; }
+.mc-item-fila.dentro { background: rgba(45,108,223,.07); }
+.mc-item-fun { font-size: .9em; white-space: nowrap; }
+.mc-resumen-mod { margin-top: 8px; font-weight: 600; }
