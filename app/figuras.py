@@ -289,3 +289,188 @@ def momentos_costanera(res: dict, titulo: str = "") -> bytes:
         ax.grid(alpha=0.25, lw=0.4)
         ax.set_title(titulo or f"Costanera {c['id']} ({c.get('perfil')}): momentos mayorados; FU {c['FU']:.2f}")
     return _png(fig)
+
+
+# ---------------------------------------------------------------------------------------------- modelos 3D
+COL_ROL3D = {"pilar": "#1f4e9c", "viga": "#555555", "techo": "#c06000", "diagonal": "#7a3fb0", "cercha": "#7a3fb0",
+             "costanera": "#c06000", "enlace": "#bbbbbb"}
+
+
+def _ejes3d(v: dict, figsize=(9, 5.6)):
+    """Figura 3D con la escala igual en X, Y, Z (ejes globales del análisis, Z vertical)."""
+    fig = plt.figure(figsize=figsize)
+    ax = fig.add_subplot(111, projection="3d")
+    ax.computed_zorder = False                    # textos y apoyos encima de las barras
+    P = list(v["nudos"].values())
+    xs, ys, zs = [p[0] for p in P], [p[1] for p in P], [p[2] for p in P]
+    dx, dy, dz = max(max(xs) - min(xs), 0.5), max(max(ys) - min(ys), 0.5), max(max(zs) - min(zs), 0.5)
+    ax.set_xlim(min(xs), min(xs) + dx)
+    ax.set_ylim(min(ys), min(ys) + dy)
+    ax.set_zlim(min(zs), min(zs) + dz)
+    ax.set_box_aspect((dx, dy, dz))
+    ax.view_init(elev=24, azim=-58)
+    ax.set_xlabel("X (m)", color="#d0302a", labelpad=8)
+    ax.set_ylabel("Y (m)", color="#1b8e2e", labelpad=8)
+    ax.set_zlabel("Z (m)", color="#2d6cdf", labelpad=4)
+    ax.tick_params(labelsize=6)
+    for a in (ax.xaxis, ax.yaxis, ax.zaxis):
+        a.pane.set_facecolor((1, 1, 1, 0))
+    return fig, ax, max(dx, dy, dz)
+
+
+def _apoyos3d(ax, v: dict):
+    nud = v["nudos"]
+    pts = [nud[n] for n in (v.get("apoyos") or {}) if n in nud]
+    if pts:
+        ax.scatter([p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts], marker="^", s=22, c="#1b6e20", depthshade=False,
+                   label="apoyo", zorder=15)
+
+
+def _barras3d(ax, v: dict, color, ancho, desplazar=None):
+    from mpl_toolkits.mplot3d.art3d import Line3DCollection
+    nud = v["nudos"]
+    p = desplazar or (lambda n: nud[n])
+    segs = [[p(b[1]), p(b[2])] for b in v.get("barras") or []]
+    cols = [color(b) for b in v.get("barras") or []]
+    lws = [ancho(b) if callable(ancho) else ancho for b in v.get("barras") or []]
+    ax.add_collection3d(Line3DCollection(segs, colors=cols, linewidths=lws))
+
+
+def modelo_3d(res: dict, titulo: str = "") -> bytes:
+    """Modelo 3D de análisis: barras por tipo (pilar, viga, techo…), enlaces rígidos y apoyos; ejes X, Y, Z."""
+    v = res["visor"]
+    fig, ax, _ = _ejes3d(v)
+    _barras3d(ax, v, lambda b: COL_ROL3D.get(b[4], "#555555"), lambda b: 0.6 if b[4] == "enlace" else 1.4)
+    _apoyos3d(ax, v)
+    from matplotlib.lines import Line2D
+    roles = sorted({b[4] for b in v.get("barras") or []})
+    ley = [Line2D([0], [0], color=COL_ROL3D.get(r, "#555555"), lw=2, label=("enlace rígido" if r == "enlace" else r)) for r in roles]
+    ley.append(Line2D([0], [0], marker="^", color="w", markerfacecolor="#1b6e20", markersize=7, label="apoyo"))
+    ax.legend(handles=ley, loc="upper left", fontsize=7, framealpha=0.9)
+    cn = res.get("conteo") or {}
+    ax.set_title(titulo or f"Modelo 3D de análisis: {cn.get('barras', len(v.get('barras') or []))} barras, "
+                 f"{cn.get('nudos', len(v['nudos']))} nudos, {len(v.get('apoyos') or {})} apoyos")
+    return _png(fig)
+
+
+def diseno_3d(res: dict, titulo: str = "") -> bytes:
+    """Razones de diseño (AISC 360-16) de cada barra del modelo 3D, con las más exigidas indicadas."""
+    v = res["visor"]
+    razon, origen = {}, {}
+    for a in res.get("acero") or []:
+        for b in a.get("barras") or []:
+            razon[b] = a.get("razon")
+            origen[b] = a
+    fig, ax, _ = _ejes3d(v)
+    _barras3d(ax, v, lambda b: _color_razon(razon[b[0]]) if b[0] in razon else "#cccccc",
+              lambda b: 2.0 if b[0] in razon else 0.6)
+    _apoyos3d(ax, v)
+    nud = v["nudos"]
+    peores = sorted(res.get("acero") or [], key=lambda a: -(a.get("razon") or 0))
+    porb = {b[0]: b for b in v.get("barras") or []}
+    puestos = []
+    tam = max(max(abs(c) for p in nud.values() for c in p[:2]), 1.0)
+    for a in peores:
+        if len(puestos) >= 4:
+            break
+        bs = [porb[x] for x in a.get("barras") or [] if x in porb]
+        if not bs:
+            continue
+        # etiqueta en la barra del elemento más alejada de las ya puestas (evita que se encimen)
+        cands = [tuple((nud[b[1]][i] + nud[b[2]][i]) / 2 for i in range(3)) for b in bs]
+        c = max(cands, key=lambda q: min((sum((q[i] - p[i]) ** 2 for i in range(3)) for p in puestos), default=1e9))
+        if puestos and min(sum((c[i] - p[i]) ** 2 for i in range(3)) for p in puestos) < (0.12 * tam) ** 2:
+            continue
+        puestos.append(c)
+        ax.text(c[0], c[1], c[2] + 0.15, f"{a['origen']}: {a['razon']:.2f}", fontsize=6.5, color=_color_razon(a["razon"]),
+                fontweight="bold", zorder=20, bbox={"boxstyle": "round,pad=0.15", "fc": "white", "ec": "none", "alpha": 0.85})
+    from matplotlib.lines import Line2D
+    ax.legend(handles=[Line2D([0], [0], color=c, lw=2.4, label=t) for t, c in
+                       (("razón ≤ 0,7", "#1b6e20"), ("≤ 1,0", "#e0a000"), ("> 1,0", "#b00020"), ("no diseñada", "#cccccc"))],
+              loc="upper left", fontsize=7)
+    rm = max((a.get("razon") or 0 for a in res.get("acero") or []), default=0)
+    ax.set_title(titulo or f"Razones de diseño (AISC 360-16); máxima {rm:.2f}")
+    return _png(fig)
+
+
+def modo_3d(res: dict, direccion: str = "X", titulo: str = "") -> bytes:
+    """Modo con mayor masa traslacional en la dirección X o Y: deformada (escala gráfica) sobre el modelo."""
+    v = res["visor"]
+    modos = v.get("modos") or []
+    k_m = "masa_x" if direccion == "X" else "masa_y"
+    m = max(modos, key=lambda x: x.get(k_m) or 0) if modos else None
+    fig, ax, tam = _ejes3d(v)
+    _barras3d(ax, v, lambda b: "#d0d0d0", 0.7)
+    if m:
+        nud, forma = v["nudos"], m["forma"]
+        amp = max((abs(a) for p in forma.values() for a in p), default=1.0) or 1.0
+        k = 0.10 * tam / amp
+
+        def d(n):
+            p, f_ = nud[n], forma.get(n, (0, 0, 0))
+            return (p[0] + k * f_[0], p[1] + k * f_[1], p[2] + k * f_[2])
+        _barras3d(ax, v, lambda b: "#b00020", 1.0, desplazar=d)
+        ax.set_title(titulo or f"Modo {m['n']} (mayor masa en {direccion}): T = {m['T']:.3f} s; masa X {m.get('masa_x', 0) * 100:.1f} %, "
+                     f"Y {m.get('masa_y', 0) * 100:.1f} %")
+    _apoyos3d(ax, v)
+    return _png(fig)
+
+
+def planta_fundaciones_3d(fun: dict, titulo: str = "") -> bytes:
+    """Planta de las fundaciones del modelo 3D con la presión de contacto de la combinación de servicio que gobierna
+    cada fundación (bandas de color, como en SAP2000) y los apoyos."""
+    import numpy as np
+    from matplotlib import cm, colors
+    lineas = fun.get("lineas") or []
+    fund = fun.get("fundaciones") or []
+    combo_de = {}
+    for fg in fund:
+        c = ((fg.get("resultado") or {}).get("resumen_suelo") or {}).get("combo_presion")
+        for i in fg.get("lineas") or []:
+            combo_de[i] = c
+    polys, vals, apoyos, bordes = [], [], [], []
+    for i, l_ in enumerate(lineas):
+        r = l_.get("resultado") or {}
+        u = np.array(l_.get("dir") or [1.0, 0.0], float)
+        u /= np.linalg.norm(u) or 1
+        n = np.array([-u[1], u[0]])
+        A = np.array(l_.get("A") or [0.0, 0.0], float)
+        B = (l_.get("geometria") or {}).get("b_zapata") or (r.get("seccion") or {}).get("b_zapata") or 0.5
+        xs = r.get("x") or []
+        est = [c for c in r.get("servicio") or [] if c.get("estable")]
+        c = next((x for x in est if x["combo"] == combo_de.get(i)), None) or (max(est, key=lambda x: x.get("q_max") or 0) if est else None)
+        q = (c or {}).get("q") or []
+        P = lambda t, s: A + u * t + n * s
+        x0, x1 = r.get("x0", xs[0] if xs else 0), r.get("x1", xs[-1] if xs else 1)
+        bordes.append([P(x0, -B / 2), P(x1, -B / 2), P(x1, B / 2), P(x0, B / 2)])
+        for k in range(len(xs) - 1):
+            if k + 1 < len(q):
+                polys.append([P(xs[k], -B / 2), P(xs[k + 1], -B / 2), P(xs[k + 1], B / 2), P(xs[k], B / 2)])
+                vals.append((q[k] + q[k + 1]) / 2)
+        for a in r.get("apoyos") or []:
+            apoyos.append(P(a["x"], 0))
+    fig, ax = plt.subplots(figsize=(9, 5))
+    if polys:
+        vmax = max(max(vals), 1e-6)
+        norm = colors.Normalize(0, vmax)
+        cmap = matplotlib.colormaps["turbo"]
+        ax.add_collection(PolyCollection(polys, facecolors=[cmap(norm(x)) for x in vals], edgecolors="none"))
+        sm = cm.ScalarMappable(norm=norm, cmap=cmap)
+        cb = fig.colorbar(sm, ax=ax, fraction=0.035, pad=0.02, shrink=0.75)
+        cb.set_label("q (tonf/m²)")
+    ax.add_collection(PolyCollection(bordes, facecolors="none", edgecolors="#2d6cdf", linewidths=0.6))
+    if apoyos:
+        ax.plot([p[0] for p in apoyos], [p[1] for p in apoyos], "o", ms=3.5, mfc="white", mec="#1b3d7a", mew=0.9, label="apoyo")
+        ax.legend(fontsize=7, loc="upper right")
+    todos = [p for b in bordes for p in b]
+    if todos:
+        X, Y = [p[0] for p in todos], [p[1] for p in todos]
+        m = 0.04 * max(max(X) - min(X), max(Y) - min(Y), 1)
+        ax.set_xlim(min(X) - m, max(X) + m)
+        ax.set_ylim(min(Y) - m, max(Y) + m)
+    ax.set_aspect("equal")
+    ax.set_xlabel("X (m)", color="#d0302a")
+    ax.set_ylabel("Y (m)", color="#1b8e2e")
+    ax.grid(alpha=0.25, lw=0.4)
+    ax.set_title(titulo or "Presión de contacto en planta (combinación de servicio que gobierna cada fundación)")
+    return _png(fig)

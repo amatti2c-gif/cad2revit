@@ -2816,6 +2816,12 @@ _IMG_TIPOS = {
     "detalle": ("Detalle de armaduras (Revit)", "fundacion", "Detalle de armaduras del sobrecimiento del {n} (Revit)"),
     "planta_cos": ("Planta de costaneras", "costaneras", "Planta de costaneras ({n}): vigas de apoyo, costaneras verificadas y su FU"),
     "momentos_cos": ("Momentos de la costanera más solicitada", "costaneras", "Envolvente de momentos mayorados de la costanera más solicitada ({n})"),
+    # modelos 3D
+    "m3d_modelo": ("Modelo 3D de análisis", "modelo", "Modelo 3D de análisis del {n}: barras por tipo, enlaces rígidos y apoyos (ejes globales X, Y, Z)"),
+    "m3d_modox": ("Modo principal en X", "modelo", "Modo con mayor masa traslacional en X del {n}"),
+    "m3d_modoy": ("Modo principal en Y", "modelo", "Modo con mayor masa traslacional en Y del {n}"),
+    "m3d_diseno": ("Razones de diseño 3D", "acero", "Razones de diseño (AISC 360-16) de los elementos de acero del {n}"),
+    "m3d_presiones": ("Presiones de contacto en planta", "fundacion", "Presión de contacto bajo las fundaciones del {n}, en planta (combinación de servicio que gobierna)"),
 }
 
 
@@ -2838,6 +2844,18 @@ def _imagenes_disponibles(d: Path) -> list[dict]:
                 t, cap, ley = _IMG_TIPOS[tipo]
                 out.append({"id": f"{tipo}|{n}", "titulo": f"{t} · {etiqueta}", "capitulo": cap, "leyenda": ley.format(n=etiqueta),
                             "origen": "revit" if tipo == "detalle" else "app", "fuente": n})
+    if (d / "modelos3d").is_dir():
+        from app.memoria import nombre_modelo3d
+        for f in sorted((d / "modelos3d").glob("*.modelo3d.json")):
+            n = f.name[: -len(".modelo3d.json")]
+            etiqueta = f"modelo 3D {nombre_modelo3d(n)}"
+            res = _hermano3d(f, ".resultado.json").is_file()
+            fun = _hermano3d(f, ".fundacion.json").is_file()
+            for tipo, ok in (("m3d_modelo", res), ("m3d_modox", res), ("m3d_modoy", res), ("m3d_diseno", res), ("m3d_presiones", fun)):
+                if ok:
+                    t, cap, ley = _IMG_TIPOS[tipo]
+                    out.append({"id": f"{tipo}|{n}", "titulo": f"{t} · {nombre_modelo3d(n)}", "capitulo": cap,
+                                "leyenda": ley.format(n=etiqueta), "origen": "app", "fuente": n})
     for f in sorted((d / "costaneras").glob("*.costaneras.json")):
         n = f.name[: -len(".costaneras.json")]
         if f.with_name(n + ".resultado.json").is_file():
@@ -2870,6 +2888,19 @@ def _imagen_png(d: Path, ident: str) -> bytes:
         return F.planta_costaneras(leer(f), res) if tipo == "planta_cos" else F.momentos_costanera(res)
     if tipo not in _IMG_TIPOS:
         raise HTTPException(404, "Tipo de imagen desconocido")
+    if tipo.startswith("m3d_"):
+        f = _modelo3d_f(d, n)
+        if tipo == "m3d_presiones":
+            fun = _hermano3d(f, ".fundacion.json")
+            if not fun.is_file():
+                raise HTTPException(404, "El modelo 3D no tiene fundaciones analizadas")
+            return F.planta_fundaciones_3d(leer(fun))
+        rf = _hermano3d(f, ".resultado.json")
+        if not rf.is_file():
+            raise HTTPException(404, "El modelo 3D no está analizado")
+        res = leer(rf)
+        return {"m3d_modelo": F.modelo_3d, "m3d_diseno": F.diseno_3d, "m3d_modox": lambda x: F.modo_3d(x, "X"),
+                "m3d_modoy": lambda x: F.modo_3d(x, "Y")}[tipo](res)
     f = _eje_sap(d, n)
     if tipo == "detalle":
         return f.with_name(n + ".detalle.png").read_bytes()

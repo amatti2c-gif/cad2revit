@@ -486,3 +486,11 @@ def test_memoria_con_modelo_3d():
     assert any("Diseño de elementos de acero" in x for x in t) and any("Fundaciones del Modelo 3D PORTICO A" in x for x in t)
     assert not any("Fundaciones" in x for x in titulos({**m, "fundacion": None}))
     assert isinstance(observaciones([], [], opciones_por_defecto()["capitulos"], [m]), list)
+    # figuras del modelo 3D para la memoria (PNG)
+    from app import figuras as F
+    fun_l = json.loads(json.dumps({"lineas": [{**{k: v for k, v in l_.items() if k in ("A", "dir", "geometria")}, "resultado": rr}
+                                              for l_, rr in zip(ls, emp["lineas"])],
+                                   "fundaciones": [{"lineas": fg["lineas"], "resultado": fg} for fg in emp["fundaciones"]]},
+                                  default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+    for png in (F.modelo_3d(r), F.diseno_3d(r), F.modo_3d(r, "X"), F.modo_3d(r, "Y"), F.planta_fundaciones_3d(fun_l)):
+        assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 5000

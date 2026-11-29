@@ -4480,7 +4480,7 @@ function mcOpcionesCap(sel, valor) {
 function mcImagenes() {
   const caja = $("#mc-imagenes");
   const lista = mcImagenesVisibles();
-  if (!lista.length) { caja.replaceChildren(h("span", { class: "tenue" }, "No hay imágenes de los ejes y techos elegidos: analiza un eje, verifica costaneras o sube una imagen.")); mcEstadoImagenes(); return; }
+  if (!lista.length) { caja.replaceChildren(h("span", { class: "tenue" }, "No hay imágenes de las modelaciones elegidas: analiza un eje o un modelo 3D, verifica costaneras o sube una imagen.")); mcEstadoImagenes(); return; }
   const origen = { app: "dibujada por la app", revit: "exportada de Revit", usuario: "subida" };
   caja.replaceChildren(...lista.map(im => {
     const o = mc.imagenes[im.id] || (mc.imagenes[im.id] = { incluir: false, leyenda: im.leyenda, capitulo: im.capitulo });
@@ -4504,7 +4504,8 @@ function mcImagenes() {
 }
 // solo las imágenes de los ejes y techos elegidos (y las subidas)
 function mcImagenesVisibles() {
-  return (mc.disponibles || []).filter(d => d.origen === "usuario" || mc.ejes.has(d.fuente) || mc.techos.has(d.fuente));
+  return (mc.disponibles || []).filter(d => d.origen === "usuario" || mc.techos.has(d.fuente) ||
+    ((mc.ejes.has(d.fuente) || mc.modelos3d.has(d.fuente)) && !(d.capitulo === "fundacion" && mc.sinFundacion.has(d.fuente))));
 }
 function mcEstadoImagenes() {
   const n = mcImagenesVisibles().filter(d => mc.imagenes?.[d.id]?.incluir).length;
