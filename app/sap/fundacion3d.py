@@ -65,6 +65,21 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             a, b = L_[i], L_[j]
             M = np.array([a["u"], -b["u"]]).T
             if abs(np.linalg.det(M)) < 1e-6:
+                # alineadas (una a continuación de la otra, p. ej. viga de fundación entre dos zapatas): se unen donde el
+                # extremo de una cae sobre la otra o a menos de medio ancho de su extremo
+                tol = max(a["pf"].b_zapata, b["pf"].b_zapata) / 2 + 0.05
+                if abs(float((b["A"] - a["A"]) @ a["n"])) > tol:
+                    continue
+                for (x, y, ex, otra) in ((a, b, (b["x0"], b["x1"]), "b"), (b, a, (a["x0"], a["x1"]), "a")):
+                    for rr in ex:
+                        P = y["A"] + y["u"] * rr
+                        ss = float((P - x["A"]) @ x["u"])
+                        if x["x0"] - tol <= ss <= x["x1"] + tol:
+                            ss = min(max(ss, x["x0"]), x["x1"])
+                            x["puntos"].add(float(ss))
+                            y["puntos"].add(float(rr))
+                            ix, iy = (i, j) if x is a else (j, i)
+                            uniones.append((ix, float(ss), iy, float(rr)))
                 continue
             s, r = np.linalg.solve(M, b["A"] - a["A"])
             tol_a = b["pf"].b_zapata / 2 + 0.05
@@ -121,9 +136,11 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         trib[:-1] += np.diff(t) / 2
         trib[1:] += np.diff(t) / 2
         e["trib"] = trib
+        e["viga"] = e["l"].get("clase") == "viga"
         for k, nid in enumerate(e["ids"]):
-            kv_n[nid] += sec["kv"] * trib[k]
-            kr_n.setdefault(nid, []).append((sec["kr"] * trib[k], ux, uy))
+            if not e["viga"]:                               # la viga de fundación no apoya en el suelo
+                kv_n[nid] += sec["kv"] * trib[k]
+                kr_n.setdefault(nid, []).append((sec["kr"] * trib[k], ux, uy))
             peso_n[nid] += sec["peso"] * trib[k]
         for k in range(len(t) - 1):
             L = t[k + 1] - t[k]
@@ -302,12 +319,20 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                   for a in e["l"]["apoyos"]]
         Ln = e["x1"] - e["x0"]
         viga, zapata, muro = disenar_seccion(pf, Ln, peor[i], apoyos)
+        if e["viga"]:
+            # viga de fundación: solo hormigón armado (flexión, corte y armadura mínima); sin suelo ni pedestal
+            zapata = [{**z, "verificacion": z["verificacion"].replace("de la zapata", "de la viga de fundación")}
+                      for z in zapata if not z["verificacion"].startswith("Ala de la zapata")]
+            muro = []
         if peor[i]["T"][0] > 1e-6:
             viga.append({"verificacion": "Torsión de la viga de fundación (referencia; emparrillado 3D)", "Vu_tonf": None,
                          "Mu_tonfm": peor[i]["T"][0], "combo": peor[i]["T"][1], "phiMn_tonfm": None, "razon": None, "minimo": "—",
                          "notas": ["Tu máximo por el giro transversal y los cruces; verificar según ACI 318-19 cap. 9.5.4 si es relevante"]})
         ok = [s for s in srv[i] if s["estable"]]
         sec = e["sec"]
+        if e["viga"]:
+            srv[i] = []
+            ok = []
         salida.append({
             "x": [float(v) for v in e["t"]], "L": Ln, "x0": e["x0"], "x1": e["x1"], "EI": sec["EI"], "peso_propio_tonf_m": sec["peso"],
             "seccion": {"b_pedestal": pf.b_pedestal, "h_pedestal": pf.h_pedestal, "b_zapata": pf.b_zapata, "h_zapata": pf.h_zapata,
@@ -323,8 +348,10 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                 "nota_deslizamiento": "Emparrillado 3D: el deslizamiento se verifica para el conjunto de las fundaciones (fuerza "
                                       "horizontal total contra el roce de todas), sin el empuje pasivo del suelo",
             },
-            "viga": viga, "zapata": zapata, "pedestal": muro,
+            "viga": viga, "zapata": zapata, "pedestal": muro, "viga_fundacion": e["viga"],
         })
+        if e["viga"]:
+            salida[-1]["resumen_suelo"] = None
     return {"lineas": salida, "fundaciones": agrupar(lineas, salida, pf_base, fs_glob),
             "conjunto": {"servicio": glob_srv, "FS_desliz_min": fs_glob, "nudos": nn, "cruces": len(uniones)}}
 
@@ -385,6 +412,12 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
             return list(mejor.values())
         ok = [s for s in servicio if s["estable"]]
         r0 = rs[0]
+        if r0.get("viga_fundacion"):
+            out.append({"grupo": g, "lineas": idx, "x": x, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"],
+                        "peso_propio_tonf_m": r0["peso_propio_tonf_m"], "seccion": r0["seccion"], "apoyos": apoyos, "servicio": [],
+                        "resumen_suelo": None, "viga_fundacion": True, "viga": peor("viga"), "zapata": peor("zapata"),
+                        "pedestal": [], "n_tramos": len(rs)})
+            continue
         out.append({
             "grupo": g, "lineas": idx, "x": x, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"], "peso_propio_tonf_m": r0["peso_propio_tonf_m"],
             "seccion": r0["seccion"], "apoyos": apoyos, "servicio": servicio,

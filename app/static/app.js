@@ -2694,7 +2694,7 @@ async function funEsquema3d() {
   const v = await api("POST", P(`/fundaciones-revit/${encodeURIComponent(fun3.geo)}/vista`), { modelo3d: fun3.nombre });
   // con resultados: cada tramo con el color de la peor razón de su fundación
   if (fun3.d?.lineas) {
-    const peor = l => Math.max(l.resultado.resumen_suelo.FU_presion_max || 0, ...[...l.resultado.viga, ...l.resultado.zapata, ...l.resultado.pedestal].map(x => x.razon || 0));
+    const peor = l => Math.max(l.resultado.resumen_suelo?.FU_presion_max || 0, ...[...l.resultado.viga, ...l.resultado.zapata, ...l.resultado.pedestal].map(x => x.razon || 0));
     const color = r => r <= 0.7 ? 0x1b6e20 : r <= 1 ? 0xe0a000 : 0xb00020;
     for (const t of v.tramos) {
       const li = fun3.d.lineas.findIndex(l_ => (l_.ids || []).includes(t.id));
@@ -2833,6 +2833,9 @@ function funMostrar3d(d) {
     h("thead", {}, h("tr", {}, ...["Fundación", "L (m)", "FU presión", "Área en compresión mín.", "FS deslizamiento mín.", "Viga (máx. razón)",
       "Zapata (máx. razón)", "Pedestal (máx. razón)"].map(t => h("th", {}, t)))),
     h("tbody", {}, ...d.fund.map((l, i) => { const r = l.resultado, s = r.resumen_suelo;
+      if (!s) return h("tr", { class: "fila-clic", onclick: () => funElegirLinea(i) }, h("td", {}, l.nombre), h("td", {}, f2(r.L)),
+        h("td", { colspan: 3, class: "tenue" }, "viga de fundación: no apoya en el suelo (sin verificación de estabilidad)"),
+        celda(maxR(r.viga)), celda(maxR(r.zapata)), h("td", { class: "tenue" }, "—"));
       return h("tr", { class: "fila-clic", onclick: () => funElegirLinea(i) },
         h("td", {}, l.nombre), h("td", {}, f2(r.L)), celda(s.FU_presion_max),
         h("td", { class: s.pct_compresion_min >= 0.8 ? "cumple" : "nocumple" }, pc(s.pct_compresion_min)),
@@ -2876,7 +2879,7 @@ function funPlanta3d() {
   const hijos = [];
   // presiones de contacto de la combinación elegida en «Presiones de» (la de la fundación mostrada)
   const combo = $("#fun-combo")?.selectedOptions?.[0]?.textContent || null;
-  const servDe = l => combo ? l.resultado.servicio.find(c => c.combo === combo && c.estable) : null;
+  const servDe = l => combo && l.resultado.resumen_suelo ? l.resultado.servicio.find(c => c.combo === combo && c.estable) : null;
   const qsPos = d.lineas.flatMap(l => { const sv = servDe(l); return sv ? sv.q.filter(q => q > 1e-9) : []; });
   const qLo = qsPos.length ? Math.min(...qsPos) : 0, qHi = qsPos.length ? Math.max(...qsPos) : 1;
   const NB = 12;                                       // bandas, como el contour de SAP2000
@@ -3029,8 +3032,22 @@ function funMostrar(d) {
   fun.res = d;
   const f2 = x => x == null ? "—" : Number(x).toFixed(2), pc = x => x == null ? "—" : (100 * x).toFixed(0) + " %";
   const celda = r => h("td", { class: r == null ? "" : (r > 1 ? "nocumple" : "cumple") }, r == null ? "—" : f2(r));
-  const s = d.resumen_suelo;
   $("#fun-res").classList.remove("oculto");
+  const s = d.resumen_suelo;
+  // viga de fundación: no apoya en el suelo; solo diseño de hormigón armado
+  $$("#fun-res .solo-suelo").forEach(el => el.classList.toggle("oculto", !s));
+  if (!s) {
+    $("#fun-resumen").replaceChildren(h("strong", {}, `Viga de fundación, L = ${f2(d.L)} m. `),
+      "No apoya en el terreno: no se verifica estabilidad (presión, área en compresión, deslizamiento). Se diseña como viga de ",
+      "hormigón armado (flexión, corte, torsión de referencia y armadura mínima) con los esfuerzos del emparrillado 3D.");
+    const filas = lista => lista.map(v => h("tr", {}, h("td", {}, v.verificacion),
+      h("td", {}, v.Mu_tonfm != null ? `Mu ${f2(v.Mu_tonfm)} tonf·m` : v.Vu_tonf != null ? `Vu ${f2(v.Vu_tonf)} tonf` : `ρ = ${v.valor != null ? v.valor.toFixed(4) : "—"}`),
+      h("td", {}, v.phiMn_tonfm != null ? `φMn ${f2(v.phiMn_tonfm)}` : v.phiVn_tonf != null ? `φVn ${f2(v.phiVn_tonf)}` : `mín. ${v.minimo ?? "—"}`),
+      celda(v.razon), h("td", {}, v.combo ?? ""), h("td", {}, (v.notas || []).join("; "))));
+    const cab = h("thead", {}, h("tr", {}, ...["Verificación", "Demanda", "Capacidad", "Razón", "Combinación", "Notas"].map(t => h("th", {}, t))));
+    $("#fun-viga").replaceChildren(cab, h("tbody", {}, filas([...d.viga, ...d.zapata])));
+    return;
+  }
   const okPct = s.pct_compresion_min >= 0.8, okP = s.FU_presion_max <= 1;
   $("#fun-resumen").replaceChildren(
     `Fundación de x = ${f2(d.x0)} a ${f2(d.x1)} m (L = ${f2(d.L)} m), peso propio + suelo ${f2(d.peso_propio_tonf_m)} tonf/m. `,

@@ -1453,6 +1453,8 @@ def lineas_desde_revit(apoyos: list[dict], fund: dict, origen_xy, tol_apoyo: flo
             geo["b_pedestal"], geo["h_pedestal"] = min(B_, 0.2), 0.01
         if terreno is not None:
             geo["profundidad"] = max(terreno - z_inf, geo["h_zapata"])
+        if h["clase"] == "viga":                          # viga de fundación: rectángulo b × h, sin suelo encima
+            geo.update({"b_pedestal": B_, "h_pedestal": 0.01, "profundidad": geo["h_zapata"]})
         eje = "X" if abs(u[0]) >= abs(u[1]) else "Y"
         # una fundación de Revit = un grupo: los tramos de un cimiento en anillo son UNA fundación
         orden = int(str(h["id"]).rsplit("-", 1)[1]) if h.get("anillo") and "-" in str(h["id"]) else 0
@@ -1484,9 +1486,9 @@ def lineas_desde_revit(apoyos: list[dict], fund: dict, origen_xy, tol_apoyo: flo
         ex, ey = float(l_["u"][0]), float(l_["u"][1])
         out.append({"dir": (ex, ey), "eje": l_["eje"], "coord": 0.0, "aislada": l_["aislada"], "revit": True,
                     "x0": 0.0, "x1": l_["L"], "geometria": l_["geometria"], "ids": l_["ids"],
-                    "A": [float(l_["A"][0]), float(l_["A"][1])], "apoyos": l_["apoyos"], "grupo": l_["grupo"],
+                    "A": [float(l_["A"][0]), float(l_["A"][1])], "apoyos": l_["apoyos"], "grupo": l_["grupo"], "clase": l_["clase"],
                     "orden": l_["orden"], "tipo": l_["tipo"],
-                    "nombre_base": f"{'zapata aislada' if l_['aislada'] else 'fundación corrida'} {l_['tipo']} (Revit {l_['ids'][0]})"})
+                    "nombre_base": f"{'zapata aislada' if l_['aislada'] else ('viga de fundación' if l_['clase'] == 'viga' else 'fundación corrida')} {l_['tipo']} (Revit {l_['ids'][0]})"})
     out.sort(key=lambda l_: (-len(l_["apoyos"]), -l_["x1"]))
     if libres:
         avisos.append(f"{len(libres)} apoyo(s) del modelo 3D no caen sobre ninguna fundación de Revit: se agrupan en líneas automáticas")

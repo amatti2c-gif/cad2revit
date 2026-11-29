@@ -352,3 +352,40 @@ def test_fundacion_en_anillo_como_una_sola():
     xs = sorted(a["x"] for a in f["apoyos"])
     assert xs[-1] - xs[0] > 0.7 * f["L"]                       # posiciones a lo largo de toda la fundación
     assert 0 < f["resumen_suelo"]["pct_compresion_min"] <= 1
+
+
+def test_vigas_de_fundacion_sin_suelo():
+    """Zapatas aisladas unidas por vigas de fundación: las vigas no apoyan en el suelo (sin verificación de estabilidad,
+    solo hormigón armado); toda la carga baja al suelo por las zapatas."""
+    import json
+    from sap.fundacion import ParametrosFundacion
+    from sap.fundacion3d import analizar_emparrillado
+    from sap.modelo3d import lineas_desde_revit
+    d = _portico()
+    mod = mallar3d(d, apoyo_pilares="empotrado")
+    r = json.loads(json.dumps(analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas()),
+                              default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+    els = []
+    for c in d["pilares"]:
+        x, y = c["p0"][0], c["p0"][1]
+        els.append({"id": f"Z{c['id']}", "clase": "zapata", "tipo": "Zapata 100", "a": [x - 0.5, y], "b": [x + 0.5, y], "largo": 1.0,
+                    "ancho": 1.0, "z_inf": -0.8, "z_sup": -0.4})
+    for k, y in enumerate((0.0, -3.334)):
+        for i, (x0, x1) in enumerate(((0.5, 2.5), (3.5, 5.5))):
+            els.append({"id": f"VF{k}{i}", "clase": "viga", "tipo": "Viga fundación 20x40", "a": [x0, y], "b": [x1, y], "largo": 2.0,
+                        "ancho": 0.2, "z_inf": -0.8, "z_sup": -0.4})
+    fund = {"elementos": els, "niveles": [{"nombre": "Terreno", "z": 0.0}]}
+    ls, _ = lineas_desde_revit(r["apoyos"], fund, r["origen_xy"])
+    e = analizar_emparrillado(ls, r["combos_lrfd"], r["patrones"], ParametrosFundacion())
+    vigas = [f for f in e["fundaciones"] if f.get("viga_fundacion")]
+    zap = [f for f in e["fundaciones"] if not f.get("viga_fundacion")]
+    assert len(vigas) == 4 and len(zap) == 6
+    for f in vigas:
+        assert f["resumen_suelo"] is None and f["servicio"] == [] and f["pedestal"] == []
+        assert f["viga"] and not any(v["verificacion"].startswith("Ala") for v in f["zapata"])
+    for f in zap:
+        assert f["resumen_suelo"] and f["resumen_suelo"]["FU_presion_max"] > 0
+    # toda la carga de servicio D baja al suelo por las zapatas
+    n_zap = sum(next(s for s in f["servicio"] if s["combo"] == "D")["N"] for f in zap)
+    n_tot = next(g for g in e["conjunto"]["servicio"] if g["combo"] == "D")["N"]
+    assert abs(n_zap - n_tot) < 1e-6 * max(1, n_tot)
