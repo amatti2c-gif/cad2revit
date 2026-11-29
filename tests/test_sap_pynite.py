@@ -123,11 +123,11 @@ def test_casos_puros_y_peso_sismico():
     pc = ParametrosCargas(modos=6)
     r = analizar(mod, cargas_eje(mod, pc), pc)
     casos = {c["caso"]: c for c in r["casos"]}
-    assert {"DEAD", "LR", "W1", "EX+"} <= set(casos)
+    assert {"DEAD", "LR", "W+x_1+i", "EX+"} <= set(casos)
     # el peso sísmico es el peso propio (menos lo que cae directo en los apoyos), no el doble ni la mitad
     assert 0.9 < r["peso_sismico"] / casos["DEAD"]["reaccion_y"] <= 1.0
     assert abs(abs(casos["EX+"]["reaccion_x"]) - r["corte_basal"] * r["torsion"]["factor"]) < 1e-9
-    assert casos["W1"]["cargas"] and casos["W1"]["reaccion_x"] < 0
+    assert casos["W+x_1+i"]["cargas"] and casos["W+x_1+i"]["reaccion_x"] < 0
 
 
 def test_masa_concentrada_por_defecto_y_consistente_equivalente():

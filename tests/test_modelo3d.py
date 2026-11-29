@@ -125,7 +125,7 @@ def test_envolvente_viento_en_equilibrio():
     mod = mallar3d(d)
     assert sorted(s["tipo"] for s in mod.superficies) == ["muro", "techo"]
     c = cargas3d(mod, ParametrosCargas())
-    assert c.barras_pt and "W3a" in c.patrones and "W3b" in c.patrones
+    assert c.barras_pt and "W+Y_Z+" in c.patrones and "W+Y_Z-" in c.patrones
     r = analizar3d(mod, c, ParametrosCargas())
     import math as _m
     largo = {f: _m.dist(mod.nudos[a], mod.nudos[b]) for f, a, b, _ in mod.barras}
@@ -154,12 +154,12 @@ def test_viento_en_barras_sin_cerramiento():
     mod = mallar3d(d, apoyo_pilares="empotrado")
     c = cargas3d(mod, pc)
     pil = next(f for f, r in mod.roles.items() if r == "pilar")
-    w1 = [x for x in c.barras if x[0] == pil and x[1] == "W1"]
+    w1 = [x for x in c.barras if x[0] == pil and x[1] == "W+X"]
     esperado = q_viento(pc, 1.2) * pc.g_rafaga * 1.2 * 0.24
     assert len(w1) == 1 and abs(w1[0][2][0] - esperado) < 1e-9 and abs(w1[0][2][1]) < 1e-12
     viga = [f for f, r in mod.roles.items() if r != "pilar"]
-    assert not [x for x in c.barras if x[0] in viga and x[1] == "W1"]          # paralela al viento X
-    assert [x for x in c.barras if x[0] in viga and x[1] == "W3"]               # normal al viento Y
+    assert not [x for x in c.barras if x[0] in viga and x[1] == "W+X"]          # paralela al viento X
+    assert [x for x in c.barras if x[0] in viga and x[1] == "W+Y"]               # normal al viento Y
 
 
 def test_estructura_sin_cubierta():
@@ -168,7 +168,7 @@ def test_estructura_sin_cubierta():
     mod = mallar3d(_portico())
     c = cargas3d(mod, pc)
     assert not [b for b in c.barras if b[1] in ("DEAD", "LR")]
-    w = [b for b in c.barras if b[1] == "W1"]
+    w = [b for b in c.barras if b[1] == "W+X"]
     # sin succión de techo: solo viento lateral en barras (los pilares unidos con 25 mm de excentricidad quedan apenas
     # inclinados y dan una componente vertical despreciable)
     assert w and all(abs(b[2][2]) < 1e-4 for b in w)

@@ -863,6 +863,12 @@ def _repartir(mod: Modelo3D, muestras, fuerzas, patron: str, c: "Cargas3D", role
     return out
 
 
+# viento con techo: dos casos por dirección según el techo (NCh432): «_Z+» succión máxima del techo (Cp menor y +GCpi:
+# el techo tira hacia +Z) y «_Z-» presión máxima del techo (Cp mayor y −GCpi: hacia −Z)
+SUF_ZSUC, SUF_ZPRES = "_Z+", "_Z-"
+VIENTOS_3D = [("W+X", (1.0, 0.0)), ("W-X", (-1.0, 0.0)), ("W+Y", (0.0, 1.0)), ("W-Y", (0.0, -1.0))]
+
+
 def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
     """Techos y cerramientos de Revit (sin rigidez): peso (D), sobrecarga Lr y viento NCh432 sobre su superficie,
     llevados a la barra más cercana. Con techo, cada dirección de viento tiene dos casos: a (Cp del techo de succión y
@@ -900,19 +906,19 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
     if hay_techo:
         for n in nombres:
             c.patrones.pop(n, None)
-            for sfx in "ab":
+            for sfx in (SUF_ZSUC, SUF_ZPRES):
                 c.patrones[n + sfx] = "WIND"
         c.nudos = [x for x in c.nudos if x[1] not in nombres] + [(x[0], x[1] + sfx, x[2]) for x in c.nudos if x[1] in nombres
-                                                                  for sfx in "ab"]
+                                                                  for sfx in (SUF_ZSUC, SUF_ZPRES)]
         c.barras = [x for x in c.barras if x[1] not in nombres] + [(x[0], x[1] + sfx, x[2]) for x in c.barras if x[1] in nombres
-                                                                    for sfx in "ab"]
+                                                                    for sfx in (SUF_ZSUC, SUF_ZPRES)]
     for nombre_w, dvec in casos:
         d3 = np.array([dvec[0], dvec[1], 0.0])
         L_ = Bx if abs(dvec[0]) > 0.5 else By
         B_ = By if abs(dvec[0]) > 0.5 else Bx
         cp_sot = cp_muro_sotavento(L_ / B_)
         borde = xmin if dvec[0] > 0.5 else xmax if dvec[0] < -0.5 else ymin if dvec[1] > 0.5 else ymax
-        for sfx in ("ab" if hay_techo else [""]):
+        for sfx in ((SUF_ZSUC, SUF_ZPRES) if hay_techo else [""]):
             pat = nombre_w + sfx
             fz = []
             for q, A, n, tipo, _ in mu:
@@ -926,13 +932,13 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
                     if theta < 10:
                         dist = abs((q[0] if abs(dvec[0]) > 0.5 else q[1]) - borde)
                         cp = cp_techo_plano(dist, h, h_l)
-                        cp = cp if sfx != "b" else max(cp, -0.18)
+                        cp = cp if sfx != SUF_ZPRES else max(cp, -0.18)
                     elif float(n[:2] @ np.array(dvec)) < 0:      # cara a barlovento
                         c1, c2 = cp_techo_barlovento(theta, h_l)
-                        cp = min(c1, c2) if sfx != "b" else max(c1, c2)
+                        cp = min(c1, c2) if sfx != SUF_ZPRES else max(c1, c2)
                     else:
                         cp = cp_techo_sotavento(theta, h_l)
-                    pn = qh * (p.g_rafaga * cp - (gcpi if sfx != "b" else -gcpi))
+                    pn = qh * (p.g_rafaga * cp - (gcpi if sfx != SUF_ZPRES else -gcpi))
                 fz.append(tuple(-pn * A * n))                    # p > 0 empuja contra la superficie (opuesto a la normal)
             res = _repartir(mod, [mu[i] for i in i_t], [fz[i] for i in i_t], pat, c, vigas_techo) if i_t else {}
             res.update(_repartir(mod, [mu[i] for i in i_m], [fz[i] for i in i_m], pat, c) if i_m else {})
@@ -940,8 +946,9 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
             env["por_barra"][pat] = {"Fx": float(tot[0]), "Fy": float(tot[1]), "Fz": float(tot[2])}
     c.envolvente = env
     c.resumen.append("Viento en la envolvente de Revit: muros (barlovento Cp 0,8, sotavento según L/B, laterales −0,7) y techo "
-                     "(NCh432 Tabla 15 según su pendiente: barlovento con sus dos Cp en los casos a y b, sotavento)"
-                     + (f"; edificio cerrado: GCpi ±{p.gcpi:.2f} en el techo (a: +, más succión; b: −)" if hay_muros else
+                     "(NCh432 Tabla 15 según su pendiente: barlovento con sus dos Cp, sotavento); por dirección, dos casos: "
+                     "«_Z+» techo con succión máxima (hacia +Z) y «_Z-» techo con presión máxima (hacia −Z)"
+                     + (f"; edificio cerrado: GCpi ±{p.gcpi:.2f} en el techo (_Z+: +, más succión; _Z-: −)" if hay_muros else
                         "; sin muros ni cerramientos: techo abierto, sin presión interior")
                      + "; cada punto de la envolvente se lleva a la barra más cercana")
 
@@ -971,7 +978,7 @@ def _viento_barras(mod: Modelo3D, p: ParametrosCargas, c: "Cargas3D", casos, z_b
     Q = np.array([m_[0] for m_ in mu]) if mu else np.zeros((0, 3))
     en_area = {n for _, ns, _ in mod.areas for n in ns}
     n_exp = 0
-    pats = {n: [x for x in c.patrones if x == n or (x.startswith(n) and len(x) == len(n) + 1)] for n, _ in casos}
+    pats = {n: [x for x in c.patrones if x in (n, n + SUF_ZSUC, n + SUF_ZPRES)] for n, _ in casos}
     for f, a, b, sec in mod.barras:
         if mod.roles.get(f) == "enlace":
             continue
@@ -1063,7 +1070,7 @@ def cargas3d(mod: Modelo3D, p: ParametrosCargas) -> Cargas3D:
         allp = np.vstack(info["pts"])
         info["c"] = allp[:, :2].mean(axis=0)
     xmin, xmax, ymin, ymax = float(xy[:, 0].min()), float(xy[:, 0].max()), float(xy[:, 1].min()), float(xy[:, 1].max())
-    casos = [("W1", np.array([1.0, 0.0])), ("W2", np.array([-1.0, 0.0])), ("W3", np.array([0.0, 1.0])), ("W4", np.array([0.0, -1.0]))]
+    casos = [(n, np.array(d)) for n, d in VIENTOS_3D]
     for nombre_w, dvec in casos:
         c.patrones[nombre_w] = "WIND"
         L_ = Bx if abs(dvec[0]) > 0.5 else By
@@ -1116,7 +1123,7 @@ def cargas3d(mod: Modelo3D, p: ParametrosCargas) -> Cargas3D:
                          "apantallamiento entre marcos (conservador)")
     c.resumen.append(f"Viento NCh432 (simplificado 3D): q_h = {qh * 1000:.1f} kgf/m² (V {p.v_viento} m/s, exposición {p.exposicion}, "
                      f"h {h:.2f} m); muros exteriores: barlovento Cp {p.cp_barlovento_muro:.1f}, sotavento según L/B, laterales −0,7; "
-                     + ("techo: succión Cp −0,7 con GCpi +0,18; " if techo else "") + "W1 +X, W2 −X, W3 +Y, W4 −Y")
+                     + ("techo: succión Cp −0,7 con GCpi +0,18; " if techo else "") + "casos según la dirección del viento: W+X, W-X, W+Y, W-Y")
     sis = sistema_sismico(p)
     s_, t0_, tp_, n_, pp_ = SUELOS_DS61[p.suelo]
     c.resumen.append(f"Sismo NCh433:2026: zona {p.zona} (A0 {A0_ZONA[p.zona]:.2f} g), suelo {p.suelo} (S {s_}, T0 {t0_} s), "
@@ -1127,9 +1134,9 @@ def cargas3d(mod: Modelo3D, p: ParametrosCargas) -> Cargas3D:
     c.combos["C1_1.4D"] = {"DEAD": 1.4}
     c.combos["C2_1.2D+0.5Lr"] = {"DEAD": 1.2, "LR": 0.5}
     for w in [n for n, t in c.patrones.items() if t == "WIND"]:
-        c.combos[f"C3b_1.2D+1.6Lr+0.8{w}"] = {"DEAD": 1.2, "LR": 1.6, w: 0.8}
-        c.combos[f"C4_1.2D+1.6{w}+0.5Lr"] = {"DEAD": 1.2, w: 1.6, "LR": 0.5}
-        c.combos[f"C6_0.9D+1.6{w}"] = {"DEAD": 0.9, w: 1.6}
+        c.combos[f"C3b_1.2D+1.6Lr+0.8({w})"] = {"DEAD": 1.2, "LR": 1.6, w: 0.8}
+        c.combos[f"C4_1.2D+1.6({w})+0.5Lr"] = {"DEAD": 1.2, w: 1.6, "LR": 0.5}
+        c.combos[f"C6_0.9D+1.6({w})"] = {"DEAD": 0.9, w: 1.6}
     c.combos["C5_1.2D+1.4E"] = {"DEAD": 1.2, "E": 1.4}
     c.combos["C7_0.9D+1.4E"] = {"DEAD": 0.9, "E": 1.4}
     return c

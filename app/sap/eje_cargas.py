@@ -316,10 +316,11 @@ def cargas_eje(mod, p: ParametrosCargas | None = None) -> CargasEje:
     for sentido in (1, -1):
         for valor in (1, 2):
             for gcpi in (p.gcpi, -p.gcpi):
-                casos.append((f"W{len(casos) + 1}", sentido, valor, gcpi))
+                casos.append((f"W{'+' if sentido > 0 else '-'}x_{valor}{'+' if gcpi > 0 else '-'}i", sentido, valor, gcpi))
     c.patrones.update({n: "WIND" for n, *_ in casos})
     for nombre, sentido, valor, gcpi in casos:
-        c.resumen.append(f"  {nombre}: viento {'+X' if sentido > 0 else '−X'}, Cp techo valor {valor}, GCpi {gcpi:+.2f}")
+        c.resumen.append(f"  {nombre}: viento hacia {'+x' if sentido > 0 else '−x'} (a lo largo del eje), Cp del techo valor {valor}, "
+                         f"GCpi {gcpi:+.2f}")
         # muros: barlovento con q_z a la altura de cada tramo de pilar; sotavento con q_h (la interna se anula)
         for f in pilares:
             x, za_, _, zb_ = geo(f)
@@ -369,9 +370,9 @@ def cargas_eje(mod, p: ParametrosCargas | None = None) -> CargasEje:
     c.combos["C1_1.4D"] = {"DEAD": 1.4}
     c.combos["C2_1.2D+0.5Lr"] = {"DEAD": 1.2, "LR": 0.5}
     for w in [n for n, t in c.patrones.items() if t == "WIND"]:
-        c.combos[f"C3b_1.2D+1.6Lr+0.8{w}"] = {"DEAD": 1.2, "LR": 1.6, w: 0.8}
-        c.combos[f"C4_1.2D+1.6{w}+0.5Lr"] = {"DEAD": 1.2, w: 1.6, "LR": 0.5}
-        c.combos[f"C6_0.9D+1.6{w}"] = {"DEAD": 0.9, w: 1.6}
+        c.combos[f"C3b_1.2D+1.6Lr+0.8({w})"] = {"DEAD": 1.2, "LR": 1.6, w: 0.8}
+        c.combos[f"C4_1.2D+1.6({w})+0.5Lr"] = {"DEAD": 1.2, w: 1.6, "LR": 0.5}
+        c.combos[f"C6_0.9D+1.6({w})"] = {"DEAD": 0.9, w: 1.6}
     c.combos["C5_1.2D+1.4E"] = {"DEAD": 1.2, "E": 1.4}
     c.combos["C7_0.9D+1.4E"] = {"DEAD": 0.9, "E": 1.4}
     return c

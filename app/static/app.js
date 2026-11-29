@@ -3441,12 +3441,20 @@ async function m3dActualizar() {
   m3dDibujar();
 }
 
+// nombre del caso de viento → su dirección: W+X, W-Y (3D), con _Z+ / _Z- según el techo; W+x_1+i (2D, a lo largo del eje)
+function vientoTexto(n) {
+  const m = /^W([+-])([XYxy])(?:_Z([+-]))?/.exec(n);
+  if (!m) return "viento";
+  const eje = m[2] === "x" ? "x del eje" : m[2];
+  return `viento hacia ${m[1] === "+" ? "+" : "−"}${eje}` +
+    (m[3] ? (m[3] === "+" ? ", techo en succión (hacia +Z)" : ", techo en presión (hacia −Z)") : "");
+}
 function m3dOpcionesVer() {
   const sel = $("#m3d-ver"), antes = sel.value;
   const ops = [["modelo", "Modelo (elementos y apoyos)"]];
   const NOMBRE_TIPO = { DEAD: "peso propio y permanentes", "ROOF LIVE": "sobrecarga de techo", WIND: "viento" };
   Object.entries(m3d.vista?.cargas_casos || {}).forEach(([n, c]) =>
-    ops.push([`carga:${n}`, `Cargas ${n} (${NOMBRE_TIPO[c.tipo] || c.tipo}, sin mayorar)`]));
+    ops.push([`carga:${n}`, `Cargas ${n} (${c.tipo === "WIND" ? vientoTexto(n) : NOMBRE_TIPO[c.tipo] || c.tipo}, sin mayorar)`]));
   if (m3d.res) {
     ops.push(["diseno", "Diseño: razón demanda/capacidad" + (m3d.vigente ? "" : " (análisis anterior)")], ["D", "Deformada por peso propio y techo (D)"]);
     (m3d.res.visor?.modos || []).forEach((m, i) => ops.push([`modo${i}`,      // vienen de mayor a menor masa
