@@ -389,3 +389,6 @@ tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
 .mc-resumen-mod { margin-top: 8px; font-weight: 600; }
 
 .btn-quitar { padding: 2px 8px; margin-left: 4px; line-height: 1.4; }
+
+/* leyenda de la planta: muestra del achurado de levantamiento (rojo sobre blanco, como en la planta) */
+.fun-levanta { background: repeating-linear-gradient(45deg, #fff 0 3px, #b00020 3px 4.5px) !important; border: 1px solid #b00020 !important; }

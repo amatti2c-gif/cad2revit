@@ -2998,15 +2998,19 @@ function funPlanta3d() {
     return l.resultado.resumen_suelo ? l.resultado.servicio.find(c => c.combo === combo && c.estable) : null;
   };
   const qsPos = d.lineas.flatMap(l => { const sv = servDe(l); return sv ? sv.q.filter(q => firmado || q > 1e-9) : []; });
-  const qLo = qsPos.length ? Math.min(...qsPos) : 0, qHi = qsPos.length ? Math.max(...qsPos) : 1;
+  const qsTodos = d.lineas.flatMap(l => { const sv = servDe(l); return sv ? sv.q : []; });
+  // servicio y resistencia: la escala parte en 0 (el color dice cuán cerca de levantar está cada zona); estados puros:
+  // del mínimo (negativo) al máximo
+  const qLo = firmado ? (qsPos.length ? Math.min(...qsPos) : 0) : 0, qHi = qsPos.length ? Math.max(...qsPos, 1e-6) : 1;
+  const qMinTodos = qsTodos.length ? Math.min(...qsTodos) : null;
   const NB = 12;                                       // bandas, como el contour de SAP2000
   const SAP = [[96, 96, 255], [64, 160, 255], [0, 210, 255], [0, 230, 200], [80, 220, 80], [170, 230, 40], [240, 240, 0],
                [255, 200, 0], [255, 150, 0], [255, 90, 40], [240, 40, 90], [220, 80, 220]];   // mínimo (azul) → máximo (magenta)
   const banda = q => Math.min(NB - 1, Math.max(0, Math.floor((q - qLo) / Math.max(qHi - qLo, 1e-9) * NB)));
   const colorQ = q => `rgb(${SAP[banda(q)].join(",")})`;
   const defs = s("defs");
-  const pat = s("pattern", { id: "fun-levanta", width: 2 * k, height: 2 * k, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
-  pat.append(s("rect", { width: 2 * k, height: 2 * k, fill: "#e6e6e6" }), s("line", { x1: 0, y1: 0, x2: 0, y2: 2 * k, stroke: "#999", "stroke-width": 0.5 * k }));
+  const pat = s("pattern", { id: "fun-levanta", width: 1.6 * k, height: 1.6 * k, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+  pat.append(s("rect", { width: 1.6 * k, height: 1.6 * k, fill: "#ffffff" }), s("line", { x1: 0, y1: 0, x2: 0, y2: 1.6 * k, stroke: "#b00020", "stroke-width": 0.55 * k }));
   defs.append(pat);
   hijos.push(defs);
   let qMax = null, area = 0, areaComp = 0;
@@ -3023,7 +3027,8 @@ function funPlanta3d() {
         area += largo; if (qa > 1e-9 && qb > 1e-9) areaComp += largo;
         hijos.push(s("polygon", { points: [[a[0] + nx, a[1] + ny], [c[0] + nx, c[1] + ny], [c[0] - nx, c[1] - ny], [a[0] - nx, a[1] - ny]]
           .map(q => `${q[0]},${-q[1]}`).join(" "), fill: firmado || qa > 1e-9 || qb > 1e-9 ? colorQ(qm) : "url(#fun-levanta)",
-          stroke: "#222", "stroke-width": 0.06 * k, "stroke-opacity": 0.55 }));
+          stroke: !firmado && qa <= 1e-9 && qb <= 1e-9 ? "#b00020" : "#222",
+          "stroke-width": (!firmado && qa <= 1e-9 && qb <= 1e-9 ? 0.25 : 0.06) * k, "stroke-opacity": 0.8 }));
         for (const [qq, xx] of [[qa, r.x[n]], [qb, r.x[n + 1]]])
           if (qMax == null || qq > qMax.q) qMax = { q: qq, p: g.P(xx), q_adm: sv.q_adm };
       }
@@ -3070,7 +3075,10 @@ function funPlanta3d() {
     h("strong", {}, `Presión de contacto en planta · ${combo}${grupoSel ? ` (${grupoSel.split(":")[0].split(" (")[0].toLowerCase()})` : ""}`), " ",
     ...(firmado ? [h("span", { class: "tenue" }, "estado puro con suelo lineal: los valores negativos indican que ese estado levanta la fundación (se suma a los demás en las combinaciones) · ")] : []),
     h("span", { class: "fun-escala" }), ` ${qLo.toFixed(2)} → ${qHi.toFixed(2)} tonf/m² en ${NB} bandas (q adm. ${qMax.q_adm.toFixed(2)}) · `,
-    h("span", { class: "fun-levanta" }), " sin compresión (se levanta) · ",
+    ...(firmado ? [] : [h("span", { class: "fun-levanta" }), " sin compresión (se levanta) · ",
+      areaComp >= area - 1e-6
+        ? h("strong", { class: "cumple" }, `sin levantamiento: toda la fundación en compresión (q mín. ${(qMinTodos ?? 0).toFixed(2)} tonf/m²) · `)
+        : h("strong", { class: "nocumple" }, `se levanta en ${(100 * (1 - areaComp / Math.max(area, 1e-9))).toFixed(0)} % del largo (achurado rojo) · `)]),
     `zona en compresión ${(100 * areaComp / Math.max(area, 1e-9)).toFixed(0)} % del largo de las fundaciones · q máx. ${qMax.q.toFixed(2)} tonf/m²`]
     : [h("span", { class: "tenue" }, "Elige una combinación en «Presiones de» para ver las presiones en planta")]));
 }
