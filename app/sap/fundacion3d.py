@@ -373,13 +373,29 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
         grupos.setdefault(clave, []).append(i)
     out = []
     for g, idx in grupos.items():
-        idx.sort(key=lambda i: (lineas[i].get("orden", 0), i))
+        # recorrido: primero los tramos de cada cimiento continuo (anillo) en su orden a lo largo de él; después los demás
+        # elementos (vigas de fundación, zapatas). Así el diagrama de presiones del anillo es continuo
+        idx.sort(key=lambda i: (0 if lineas[i].get("orden") else 1, str(lineas[i].get("grupo") or ""), lineas[i].get("orden") or 0, i))
         rs = [salida[i] for i in idx]
-        # recorrido continuo: cada tramo a continuación del anterior
+
+        def extremos(i, r_):
+            u = np.array(lineas[i].get("dir") or (1.0, 0.0), float)
+            u /= np.linalg.norm(u) or 1.0
+            A = np.array(lineas[i].get("A") if lineas[i].get("A") is not None else (0.0, 0.0), float)
+            return A + u * r_["x0"], A + u * r_["x1"]
         x, q_off, apoyos, off = [], [], [], 0.0
-        for r in rs:
+        tramos = []
+        fin_prev = None
+        for i, r in zip(idx, rs):
             x += [off + (v - r["x0"]) for v in r["x"]]
             apoyos += [{**a, "x": off + (a["x"] - r["x0"])} for a in r["apoyos"]]
+            ini, fin = extremos(i, r)
+            l_i = lineas[i]
+            tramos.append({"x0": off, "x1": off + r["L"],
+                           "continuo": bool(fin_prev is not None and float(np.linalg.norm(ini - fin_prev)) <= 0.10),
+                           "nombre": (f"tramo {l_i.get('orden')}" if l_i.get("orden") else
+                                      ("viga " if l_i.get("clase") == "viga" else "") + str((l_i.get("ids") or [i])[0]))})
+            fin_prev = fin
             off += r["L"]
         L = off
         servicio = []
@@ -424,7 +440,7 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
         r0 = rs[0]
         grupo_id = str(lineas[idx[0]].get("grupo") or g) if len({str(lineas[i].get("grupo")) for i in idx}) == 1 else g
         out.append({
-            "grupo": grupo_id, "lineas": idx, "x": x, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"], "peso_propio_tonf_m": r0["peso_propio_tonf_m"],
+            "grupo": grupo_id, "lineas": idx, "x": x, "tramos": tramos, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"], "peso_propio_tonf_m": r0["peso_propio_tonf_m"],
             "seccion": r0["seccion"], "apoyos": apoyos, "servicio": servicio,
             "resumen_suelo": {
                 "pct_compresion_min": min((s["pct_compresion"] for s in ok), default=0.0),

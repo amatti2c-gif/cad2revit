@@ -3191,9 +3191,24 @@ function funDibujar() {
   hijos.push(s("rect", { x: 0, y: 4 + hp, width: 100, height: hz, fill: "#c4c4c4", stroke: "#888", "stroke-width": 0.1 }));
   const y0 = 4 + hp + hz;
   if (c) {
-    const pts = d.x.map((xx, i) => `${x(xx)},${y0 + c.q[i] * qh}`).join(" ");
-    hijos.push(s("polygon", { points: `0,${y0} ${pts} 100,${y0}`, fill: "rgba(45,108,223,.25)", stroke: "#2d6cdf", "stroke-width": 0.2 }));
-    $("#fun-combo-info").textContent = `q máx. ${c.q_max.toFixed(2)} tonf/m² · área en compresión ${(100 * c.pct_compresion).toFixed(0)} %`;
+    // un polígono por recorrido continuo (p. ej. todo el anillo); entre elementos que no se tocan, la curva se corta
+    const tr = d.tramos?.length ? d.tramos : [{ x0: d.x0, x1: d.x1, continuo: false }];
+    const corridas = [];
+    tr.forEach(t_ => { if (t_.continuo && corridas.length) corridas[corridas.length - 1].x1 = t_.x1; else corridas.push({ x0: t_.x0, x1: t_.x1 }); });
+    for (const cr of corridas) {
+      const ids = d.x.map((xx, i) => i).filter(i => d.x[i] >= cr.x0 - 1e-6 && d.x[i] <= cr.x1 + 1e-6);
+      if (!ids.length) continue;
+      const pts = ids.map(i => `${x(d.x[i])},${y0 + c.q[i] * qh}`).join(" ");
+      hijos.push(s("polygon", { points: `${x(d.x[ids[0]])},${y0} ${pts} ${x(d.x[ids[ids.length - 1]])},${y0}`,
+        fill: "rgba(45,108,223,.25)", stroke: "#2d6cdf", "stroke-width": 0.2 }));
+    }
+    if (corridas.length > 1) corridas.slice(1).forEach(cr => hijos.push(s("line", { x1: x(cr.x0), y1: 0, x2: x(cr.x0), y2: y0 + 13,
+      stroke: "#888", "stroke-width": 0.15, "stroke-dasharray": "0.8 0.6" })));
+    const nTr = tr.filter(t_ => !t_.continuo).length;
+    if (nTr > 1) $("#fun-combo-info").dataset.extra = ` · ${corridas.length} recorridos (la curva es continua a lo largo de cada uno; las líneas de trazos separan elementos que no se tocan)`;
+    else delete $("#fun-combo-info").dataset.extra;
+    $("#fun-combo-info").textContent = `q máx. ${c.q_max.toFixed(2)} tonf/m² · área en compresión ${(100 * c.pct_compresion).toFixed(0)} %` +
+      ($("#fun-combo-info").dataset.extra || "");
   }
   for (const a of d.apoyos) {
     hijos.push(s("line", { x1: x(a.x), y1: 0, x2: x(a.x), y2: 4, stroke: a.pilar ? "#1f4e9c" : "#b98a4a", "stroke-width": a.pilar ? 0.8 : 0.3 }));
