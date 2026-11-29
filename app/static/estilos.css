@@ -378,3 +378,7 @@ input.modificado { background: #fff4e5; border-color: #f0b46a; color: #a05a00; }
 tr.fun-eliminado td { text-decoration: line-through; opacity: .55; }
 tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
 .fun-editar .tabla-wrap { max-height: 420px; overflow: auto; }
+.lienzo-ejes { position: relative; }
+.lienzo-ejes > svg.ejes2d { position: absolute; left: 6px; bottom: 6px; width: 96px; height: 64px; pointer-events: none;
+  background: rgba(255,255,255,.75); border-radius: 6px; }
+.lienzo-ejes:has(> svg.oculto) > svg.ejes2d { display: none; }

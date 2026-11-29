@@ -2,6 +2,7 @@
 // (fantasmas) y deformadas. Análisis (x, y, z) con z vertical -> three (x, z, -y). Clic en un elemento: onClick(origen).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { crearTriedro } from "./ejes3d.js";
 
 let ctx = null;
 
@@ -28,7 +29,8 @@ function iniciar(contenedor) {
   };
   new ResizeObserver(ajustar).observe(contenedor);
   ajustar();
-  renderer.setAnimationLoop(() => { controles.update(); renderer.render(escena, camara); });
+  const triedro = crearTriedro(renderer, camara);
+  renderer.setAnimationLoop(() => { controles.update(); renderer.render(escena, camara); triedro.render(); });
   const c = { renderer, escena, camara, controles, grupo, contenedor, clave: null, onClick: null, objetos: [] };
   // clic (sin arrastre) → elemento bajo el cursor
   let abajo = null;

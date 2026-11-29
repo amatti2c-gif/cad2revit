@@ -4585,3 +4585,34 @@ $$('input[name="sap-modo"]').forEach(el => el.addEventListener("change", () => {
 
 // acceso para pruebas automáticas del navegador (sin efecto en el uso normal)
 window.c2r = { m3d, m3dApoyo, m3dUnion, m3dExtremosVigas };
+
+// ------------------------------------------------------------------ ejes de referencia en los dibujos 2D
+// (plantas: X a la derecha, Y hacia arriba; elevaciones de un eje: x a lo largo del eje, Z hacia arriba)
+const EJES_2D = {
+  "svg-plano": ["X", "Y"], "svg-resultado": ["X", "Y"], "est-planta": ["X", "Y"], "fun-planta": ["X", "Y"], "cos-planta": ["X", "Y"],
+  "est-elevacion": ["x eje", "Z"], "sap-lienzo": ["x eje", "Z"], "visor-lienzo": ["x eje", "Z"], "fun-lienzo": ["x fundación", null],
+};
+const COLOR_EJE = { X: "#d0302a", Y: "#1b8e2e", Z: "#2d6cdf" };
+function ejes2d(id, hor, ver) {
+  const svg = document.getElementById(id);
+  if (!svg || svg.parentElement.classList.contains("lienzo-ejes")) return;
+  const caja = h("div", { class: "lienzo-ejes" });
+  svg.replaceWith(caja);
+  caja.append(svg);
+  const ns = "http://www.w3.org/2000/svg";
+  const e = (tag, at) => { const el = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(at)) el.setAttribute(k, v); return el; };
+  const ch = COLOR_EJE[hor] || "#b35a00", cv = COLOR_EJE[ver] || "#2d6cdf";
+  const b = e("svg", { class: "ejes2d", viewBox: "0 0 96 64", "aria-label": `Ejes: ${hor} horizontal${ver ? `, ${ver} vertical` : ""}` });
+  const flecha = (x1, y1, x2, y2, c) => {
+    b.append(e("line", { x1, y1, x2, y2, stroke: c, "stroke-width": 2.5 }));
+    const ang = Math.atan2(y2 - y1, x2 - x1), L = 8, A = 0.45;
+    b.append(e("polygon", { fill: c, points: [[x2, y2], [x2 - L * Math.cos(ang - A), y2 - L * Math.sin(ang - A)],
+      [x2 - L * Math.cos(ang + A), y2 - L * Math.sin(ang + A)]].map(p => p.join(",")).join(" ") }));
+  };
+  const texto = (x, y, t, c, anchor = "start") => { const el = e("text", { x, y, fill: c, "font-size": 12, "font-weight": 700, "text-anchor": anchor }); el.textContent = t; b.append(el); };
+  flecha(10, 54, 52, 54, ch); texto(56, 58, hor, ch);
+  if (ver) { flecha(10, 54, 10, 12, cv); texto(16, 14, ver, cv); }
+  b.append(e("circle", { cx: 10, cy: 54, r: 3, fill: "#555" }));
+  caja.append(b);
+}
+for (const [id, [hor, ver]] of Object.entries(EJES_2D)) ejes2d(id, hor, ver);

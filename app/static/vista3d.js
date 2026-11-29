@@ -1,6 +1,7 @@
 // Visor 3D del modelo intermedio (three.js). Plano (x, y, z) -> three (x, z, -y).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { crearTriedro } from "./ejes3d.js";
 
 let ctx = null;
 
@@ -28,7 +29,8 @@ function iniciar(contenedor) {
   };
   new ResizeObserver(ajustar).observe(contenedor);
   ajustar();
-  renderer.setAnimationLoop(() => { controles.update(); renderer.render(escena, camara); });
+  const triedro = crearTriedro(renderer, camara);
+  renderer.setAnimationLoop(() => { controles.update(); renderer.render(escena, camara); triedro.render(); });
   return { renderer, escena, camara, controles, grupo, contenedor, clave: null };
 }
 

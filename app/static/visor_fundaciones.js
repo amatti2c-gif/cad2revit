@@ -3,6 +3,7 @@
 // -> three (x, z, -y).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { crearTriedro } from "./ejes3d.js";
 
 let ctx = null;
 
@@ -29,7 +30,8 @@ function iniciar(cont) {
   };
   new ResizeObserver(ajustar).observe(cont);
   ajustar();
-  renderer.setAnimationLoop(() => { controles.update(); renderer.render(escena, camara); });
+  const triedro = crearTriedro(renderer, camara);
+  renderer.setAnimationLoop(() => { controles.update(); renderer.render(escena, camara); triedro.render(); });
   return { renderer, camara, controles, grupo, cont, clave: null };
 }
 
