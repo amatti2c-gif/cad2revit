@@ -95,11 +95,17 @@ def _seccion3d(m: dict, s: dict, avisos: list, cambios: dict | None = None) -> s
                           f"{t * 1000:.0f} mm (cámbialo en «Secciones de acero»)")
         s[nombre] = {"forma": "Pipe", "material": "ACERO", "d": float(D), "bf": float(D), "t": float(t)}
         return nombre
-    if cam.get("forma") == "Box" and all(cam.get(k) for k in ("d", "bf", "t")):
-        s[nombre] = {"forma": "Box", "material": "ACERO", **{k: float(cam[k]) for k in ("d", "bf", "t")}}
+    # sección cambiada en la app: manda sobre Revit; si le falta algún dato, se completa (no se vuelve a Revit)
+    if cam.get("forma") == "Box" and cam.get("d"):
+        dd = float(cam["d"])
+        s[nombre] = {"forma": "Box", "material": "ACERO", "d": dd, "bf": float(cam.get("bf") or d.get("bf") or dd),
+                     "t": float(cam.get("t") or d.get("t") or cam.get("tw") or 0.003)}
         return nombre
-    if cam.get("forma") == "I" and all(cam.get(k) for k in ("d", "bf", "tw", "tf")):
-        s[nombre] = {"forma": "I", "material": "ACERO", **{k: float(cam[k]) for k in ("d", "bf", "tw", "tf")}}
+    if cam.get("forma") == "I" and cam.get("d"):
+        dd = float(cam["d"])
+        s[nombre] = {"forma": "I", "material": "ACERO", "d": dd, "bf": float(cam.get("bf") or d.get("bf") or dd / 2),
+                     "tw": float(cam.get("tw") or d.get("tw") or cam.get("t") or 0.006),
+                     "tf": float(cam.get("tf") or d.get("tf") or cam.get("t") or 0.008)}
         return nombre
     if caja and not cam and not all(k in d for k in ("tw", "tf")):
         a, b, t = (mm(caja.group(i)) for i in (1, 2, 3))

@@ -3688,11 +3688,20 @@ function m3dSecciones() {
   const campos = { I: ["d", "bf", "tw", "tf"], Box: ["d", "bf", "t"], Pipe: ["d", "t"] };
   const nombres = { d: "d / D", bf: "b", tw: "tw", tf: "tf", t: "t" };
   const guardar = async (nom, forma, fila) => {
-    const c = { forma };
-    campos[forma].forEach(k => { const v = Number(fila.querySelector(`[data-k="${k}"]`)?.value); if (v > 0) c[k] = v / 1000; });
+    const c = { forma }, s_ = S[nom] || {};
+    // al cambiar de forma, la fila aún no tiene las casillas de la nueva: lo que falte sale de la sección actual
+    const respaldo = { d: s_.d, bf: s_.bf || s_.d, t: s_.t || s_.tw || 0.003, tw: s_.tw || s_.t || 0.006, tf: s_.tf || s_.t || 0.008 };
+    campos[forma].forEach(k => {
+      const el = fila.querySelector(`[data-k="${k}"]`);
+      const v = el ? Number(el.value) / 1000 : respaldo[k];
+      if (v > 0) c[k] = v;
+    });
     if (forma === "Pipe") c.D = c.d;
     m3d.opciones.secciones[nom] = c;
-    m3d.vigente = false; await m3dActualizar();
+    m3d.vigente = false;
+    await api("PUT", M3("/ajustes"), m3dAjustes());          // se guarda primero (si no, al recargar volvía a Revit)
+    toast(`Sección ${nom} cambiada y guardada: vuelve a analizar para ver su efecto`);
+    await m3dActualizar();
   };
   const filas = Object.entries(S).map(([nom, s_]) => {
     const fila = h("tr", {});
@@ -3704,7 +3713,8 @@ function m3dSecciones() {
         ? h("input", { type: "number", step: "any", "data-k": k, value: +(1000 * (s_[k] || 0)).toFixed(2), style: "width:6em",
           onchange: () => intentar(() => guardar(nom, forma, fila)) }) : "—")),
       h("td", {}, m3d.opciones.secciones[nom] ? h("button", { type: "button", class: "sec", onclick: () => intentar(async () => {
-        delete m3d.opciones.secciones[nom]; m3d.vigente = false; await m3dActualizar(); }) }, "Volver a Revit") : h("span", { class: "tenue" }, "de Revit")));
+        delete m3d.opciones.secciones[nom]; m3d.vigente = false;
+        await api("PUT", M3("/ajustes"), m3dAjustes()); toast(`Sección ${nom}: de nuevo la de Revit`); await m3dActualizar(); }) }, "Volver a Revit") : h("span", { class: "tenue" }, "de Revit")));
     return fila;
   });
   $("#m3d-secciones").replaceChildren(h("thead", {}, h("tr", {}, ...["Sección", "Forma", "d / D", "b", "t", "tw", "tf", ""].map(t => h("th", {}, t)))),
