@@ -1758,6 +1758,15 @@ def preparar_fundaciones_revit(fund: dict) -> tuple[list[dict], list[str], dict]
                 avisos.append(f"Cimiento en anillo {e.get('tipo', '')} (Revit {e['id']}): banda de {w * 100:.0f} cm × "
                               f"{(e['z_sup'] - e['z_inf']) * 100:.0f} cm; se modela por su línea media en {n} tramos unidos")
                 continue
+        if e["ancho"] < 0.15 or "RADIER" in str(e.get("tipo", "")).upper():
+            # radier (losa de piso) o franja de pocos cm (trozo de losa en Revit): no es una fundación
+            extra["radieres"].append({k: e[k] for k in ("id", "tipo", "a", "b", "ancho", "z_inf", "z_sup")})
+            avisos.append(f"Losa {e.get('tipo', '')} (Revit {e['id']}, {e['largo']:.2f} m × "
+                          + (f"{e['ancho'] * 100:.1f} cm" if e["ancho"] < 1 else f"{e['ancho']:.2f} m") + "): "
+                          + ("radier: no se modela como fundación" if "RADIER" in str(e.get("tipo", "")).upper()
+                             else "franja demasiado angosta para ser una fundación; no se modela") +
+                          " (si es una fundación, revisa su forma en Revit)")
+            continue
         if e["largo"] > 3 * e["ancho"] and e["ancho"] < 2.0:
             out.append({**e, "clase": "zapata_corrida"})               # losa angosta y larga: fundación corrida
             continue

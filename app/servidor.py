@@ -2482,7 +2482,14 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
         fundaciones = []
         for fg in emp["fundaciones"]:
             ls_ = [lineas[i] for i in fg["lineas"]]
-            l0 = ls_[0]
+            # elemento principal del sistema (el de mayor largo total: p. ej. el cimiento en anillo): su geometría es la
+            # que se muestra para el sistema (antes, la del primer elemento, que podía ser cualquiera)
+            largo_g: dict = {}
+            for i in fg["lineas"]:
+                g_ = str(lineas[i].get("grupo") or i)
+                largo_g[g_] = largo_g.get(g_, 0.0) + float(emp["lineas"][i].get("L") or 0.0)
+            g_princ = max(largo_g, key=largo_g.get) if largo_g else None
+            l0 = next((l_ for i, l_ in zip(fg["lineas"], ls_) if str(l_.get("grupo") or i) == g_princ), ls_[0])
             clases = [lineas[i].get("clase") for i in fg["lineas"]]
             if l0.get("revit") and len({lineas[i].get("grupo") for i in fg["lineas"]}) > 1:
                 partes = [f"{clases.count('zapata')} zapata(s)" if clases.count("zapata") else "",
