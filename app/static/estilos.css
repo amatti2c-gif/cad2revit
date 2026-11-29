@@ -370,3 +370,11 @@ input.modificado { background: #fff4e5; border-color: #f0b46a; color: #a05a00; }
 
 .esquema-fun { width: 100%; max-width: 900px; height: auto; background: #fff; border: 1px solid var(--borde, #ddd); border-radius: 6px; margin: 6px 0 10px; }
 .esquema-fun .t { font: 11px system-ui, sans-serif; fill: #222; }
+
+.fun-editar { margin-top: .6rem; }
+.fun-editar summary { cursor: pointer; font-weight: 600; }
+.fun-agregar { flex-wrap: wrap; gap: .4rem .8rem; align-items: flex-end; }
+.fun-agregar input[type=number] { width: 6.5rem; }
+tr.fun-eliminado td { text-decoration: line-through; opacity: .55; }
+tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
+.fun-editar .tabla-wrap { max-height: 420px; overflow: auto; }

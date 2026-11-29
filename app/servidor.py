@@ -2160,8 +2160,19 @@ def borrar_modelo3d(pid: str, nombre: str):
 @app.put("/api/proyectos/{pid}/modelos3d/{nombre}/ajustes")
 def guardar_ajustes_3d(pid: str, nombre: str, datos: AjustesEje):
     f = _modelo3d_f(_proyecto(pid), nombre)
-    _hermano3d(f, ".ajustes.json").write_text(
-        json.dumps({"parametros": datos.parametros, "opciones": datos.opciones}, ensure_ascii=False, indent=1), encoding="utf-8")
+    fa = _hermano3d(f, ".ajustes.json")
+    par = dict(datos.parametros or {})
+    try:
+        viejo = (json.loads(fa.read_text(encoding="utf-8")).get("parametros") or {}).get("fundacion") or {} if fa.is_file() else {}
+    except (ValueError, OSError):
+        viejo = {}
+    fu = dict(par.get("fundacion") or {})
+    for k in ("cambios_revit", "edicion_revit"):
+        if k not in fu and k in viejo:
+            fu[k] = viejo[k]
+    if fu:
+        par["fundacion"] = fu
+    fa.write_text(json.dumps({"parametros": par, "opciones": datos.opciones}, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"guardado": True}
 
 
@@ -2291,6 +2302,54 @@ def leer_fundaciones_revit(pid: str, nombre: str):
 
 class PedidoVistaFund(BaseModel):
     modelo3d: str | None = None
+    edicion: dict | None = None          # {"eliminados": [id], "agregados": [elemento]} hecha en la app
+
+
+CLASES_AGREGABLES = {"zapata": "Zapata aislada", "viga": "Viga de fundación", "zapata_corrida": "Zapata corrida",
+                     "muro": "Sobrecimiento"}
+
+
+def _editar_fund(fund: dict, edicion: dict | None) -> tuple[dict, list[str]]:
+    """Aplica a la geometría de Revit la edición hecha en la app: elementos eliminados (por id) y agregados (con la
+    misma forma que los de Revit: clase, a, b, ancho, z_inf, z_sup). El archivo de Revit no se toca."""
+    edicion = edicion or {}
+    elim = {str(x) for x in edicion.get("eliminados") or []}
+    els = [e for e in fund.get("elementos") or [] if str(e.get("id")) not in elim]
+    n_elim = len(fund.get("elementos") or []) - len(els)
+    agregados = []
+    for k, e in enumerate(edicion.get("agregados") or []):
+        try:
+            clase = str(e["clase"])
+            if clase not in CLASES_AGREGABLES:
+                raise ValueError(clase)
+            a = [float(e["a"][0]), float(e["a"][1])]
+            b = [float(e["b"][0]), float(e["b"][1])]
+            ancho, z_inf, z_sup = float(e["ancho"]), float(e["z_inf"]), float(e["z_sup"])
+            largo = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+            if not (ancho > 0 and z_sup > z_inf and largo > 0.01):
+                raise ValueError("dimensiones")
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        agregados.append({"id": str(e.get("id") or f"APP-{k + 1}"), "clase": clase, "categoria": "agregado en la app",
+                          "tipo": str(e.get("tipo") or f"{CLASES_AGREGABLES[clase]} {ancho * 100:.0f}×{(z_sup - z_inf) * 100:.0f} (app)"),
+                          "material": "hormigon", "a": a, "b": b, "largo": largo, "ancho": ancho, "z_inf": z_inf, "z_sup": z_sup,
+                          "contornos": [], "agregado": True})
+    avisos = []
+    if n_elim:
+        avisos.append(f"{n_elim} elemento(s) de Revit eliminado(s) en la app (no entran a la modelación; el archivo de Revit se conserva)")
+    if agregados:
+        avisos.append(f"{len(agregados)} elemento(s) de fundación agregado(s) en la app")
+    return {**fund, "elementos": els + agregados}, avisos
+
+
+def _lista_elementos_fund(fund: dict, edicion: dict | None) -> list[dict]:
+    """Todos los elementos (de Revit y agregados) con su estado, para la tabla de edición."""
+    elim = {str(x) for x in (edicion or {}).get("eliminados") or []}
+    editado, _ = _editar_fund(fund, {**(edicion or {}), "eliminados": []})
+    return [{"id": str(e.get("id")), "clase": e.get("clase"), "tipo": e.get("tipo", ""), "ancho": e.get("ancho"),
+             "largo": e.get("largo"), "z_inf": e.get("z_inf"), "z_sup": e.get("z_sup"), "a": e.get("a"), "b": e.get("b"),
+             "agregado": bool(e.get("agregado")), "eliminado": str(e.get("id")) in elim}
+            for e in editado["elementos"]]
 
 
 @app.post("/api/proyectos/{pid}/fundaciones-revit/{nombre}/vista")
@@ -2301,8 +2360,10 @@ def vista_fundaciones_revit(pid: str, nombre: str, pedido: PedidoVistaFund):
     import numpy as np
     from app.sap.modelo3d import lineas_desde_revit, preparar_fundaciones_revit
     d = _proyecto(pid)
-    fund = json.loads(_fund_revit(d, nombre).read_text(encoding="utf-8"))
+    fund0 = json.loads(_fund_revit(d, nombre).read_text(encoding="utf-8"))
+    fund, av_ed = _editar_fund(fund0, pedido.edicion)
     elementos, avisos, extra = preparar_fundaciones_revit(fund)
+    avisos = av_ed + avisos
     cajas = [{k: e[k] for k in ("id", "clase", "tipo", "a", "b", "ancho", "z_inf", "z_sup")} for e in elementos if not e.get("anillo")]
     tramos = [{"a": e["a"], "b": e["b"], "z": e["z_sup"], "id": e["id"]} for e in elementos if e["clase"] in ("zapata_corrida", "viga")]
     apoyos = []
@@ -2316,7 +2377,7 @@ def vista_fundaciones_revit(pid: str, nombre: str, pedido: PedidoVistaFund):
                 sobre = {a["nudo"] for l_ in lineas if l_.get("revit") for a in l_["apoyos"]}
                 apoyos = [{"p": [a["xyz"][0] + ox, a["xyz"][1] + oy, a["xyz"][2]], "ok": a["nudo"] in sobre, "pilar": a.get("pilar")}
                           for a in res["apoyos"]]
-                avisos = av2
+                avisos = av_ed + av2
                 fuera = sum(1 for a in apoyos if not a["ok"])
                 if fuera == len(apoyos):
                     avisos.append(f"Ninguno de los {len(apoyos)} apoyos del modelo 3D «{pedido.modelo3d}» cae sobre estas fundaciones: "
@@ -2325,8 +2386,10 @@ def vista_fundaciones_revit(pid: str, nombre: str, pedido: PedidoVistaFund):
             avisos.append("El modelo 3D elegido aún no está analizado: sus apoyos se verán después de analizarlo")
     pts = [p for e in cajas for p in (e["a"], e["b"])] + [p for r in extra["anillos"] for p in r["ext"]] + [a["p"][:2] for a in apoyos]
     origen = [float(np.mean([p[0] for p in pts])), float(np.mean([p[1] for p in pts]))] if pts else [0.0, 0.0]
+    z_ref = sorted(float(e["z_sup"]) for e in fund0.get("elementos") or [] if e.get("z_sup") is not None)
     return {"origen": origen, "anillos": extra["anillos"], "cajas": cajas, "dados": extra["dados"], "radieres": extra["radieres"],
-            "tramos": tramos, "apoyos": apoyos, "avisos": avisos}
+            "tramos": tramos, "apoyos": apoyos, "avisos": avisos, "elementos": _lista_elementos_fund(fund0, pedido.edicion),
+            "z_sup_tipico": z_ref[len(z_ref) // 2] if z_ref else 0.0}
 
 
 @app.delete("/api/proyectos/{pid}/fundaciones-revit/{nombre}", status_code=204)
@@ -2354,6 +2417,7 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
     # cambios del usuario a la geometría de Revit, por fundación (clave: id de Revit de su primer elemento); el valor de
     # Revit se conserva aparte («geometria_revit»)
     cambios_revit = (par.pop("cambios_revit", None) or {}).get(pedido.geometria or "", {})
+    edicion_revit = (par.pop("edicion_revit", None) or {}).get(pedido.geometria or "", {})
     try:
         pf = ParametrosFundacion(**{k: v for k, v in par.items() if k in ParametrosFundacion.__dataclass_fields__ and v not in (None, "")},
                                  armaduras=ArmadurasFundacion(**{k: v for k, v in arm.items()
@@ -2362,8 +2426,9 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
         raise HTTPException(400, f"Parámetros no válidos: {e}")
     avisos = []
     if pedido.geometria:
-        fund = json.loads(_fund_revit(_proyecto(pid), pedido.geometria).read_text(encoding="utf-8"))
+        fund, av_ed = _editar_fund(json.loads(_fund_revit(_proyecto(pid), pedido.geometria).read_text(encoding="utf-8")), edicion_revit)
         lineas, avisos = lineas_desde_revit(res["apoyos"], fund, res.get("origen_xy"))
+        avisos = av_ed + avisos
         n_mod = set()
         for l_ in lineas:
             if not l_.get("revit"):
@@ -2407,7 +2472,8 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
                 tipo = l0.get("tipo") or ""
                 clase_f = ("Zapata aislada" if l0.get("aislada") else "Viga de fundación" if l0.get("clase") == "viga"
                            else "Losa de fundación" if l0.get("losa") else "Fundación corrida")
-                nombre_f = (f"{clase_f} {tipo} (Revit {fg['grupo']})" +
+                origen_f = f"agregada en la app, {fg['grupo']}" if str(fg["grupo"]).startswith("APP") else f"Revit {fg['grupo']}"
+                nombre_f = (f"{clase_f} {tipo} ({origen_f})" +
                             (f": {fg['n_tramos']} tramos, " if fg["n_tramos"] > 1 else ": ") + f"L = {fg['L']:.2f} m, {len(fg['apoyos'])} apoyo(s)")
             else:
                 nombre_f = l0["nombre"]

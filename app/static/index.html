@@ -624,6 +624,28 @@
           <span style="color:#2d6cdf">━ tramos del emparrillado (línea media)</span>
           <span style="color:#1b6e20">▼ apoyo del modelo 3D sobre una fundación</span> <span style="color:#d0302a">▼ apoyo fuera de las fundaciones</span></div>
         <ul id="fun-esquema3d-avisos" class="advertencias"></ul>
+        <details id="fun-editar" class="fun-editar">
+          <summary>Agregar o eliminar elementos de la fundación</summary>
+          <p class="tenue">Los cambios son de la app: el archivo de Revit se conserva. Un elemento eliminado no entra a la
+            modelación; uno agregado entra como si viniera de Revit (se une a los que toca y apoya en el suelo).</p>
+          <div class="fila-sap fun-agregar">
+            <label>Elemento <select id="fun-ag-clase">
+              <option value="zapata">zapata aislada</option><option value="viga">viga de fundación</option>
+              <option value="zapata_corrida">zapata corrida</option><option value="muro">sobrecimiento (pedestal)</option></select></label>
+            <label><span id="fun-ag-lbl-desde">Centro</span> <select id="fun-ag-desde"></select></label>
+            <span id="fun-ag-xy1"><label>X (m) <input id="fun-ag-x1" type="number" step="any"></label>
+              <label>Y (m) <input id="fun-ag-y1" type="number" step="any"></label></span>
+            <span id="fun-ag-hasta-w"><label>Hasta <select id="fun-ag-hasta"></select></label>
+              <span id="fun-ag-xy2"><label>X (m) <input id="fun-ag-x2" type="number" step="any"></label>
+                <label>Y (m) <input id="fun-ag-y2" type="number" step="any"></label></span></span>
+            <label>Ancho B (cm) <input id="fun-ag-ancho" type="number" step="any" value="60"></label>
+            <label id="fun-ag-lbl-largo">Largo L (cm) <input id="fun-ag-largo" type="number" step="any" value="60"></label>
+            <label>Alto h (cm) <input id="fun-ag-alto" type="number" step="any" value="40"></label>
+            <label>Cota superior (m) <input id="fun-ag-zsup" type="number" step="any"></label>
+            <button type="button" id="btn-fun-agregar">Agregar</button>
+          </div>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="fun-elementos"></table></div>
+        </details>
       </div>
       <div class="panel oculto" id="fun-lineas-panel">
         <div class="panel-tit"><span>Líneas de fundación del modelo 3D</span></div>

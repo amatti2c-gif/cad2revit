@@ -2685,13 +2685,15 @@ $("#btn-sap-nube").addEventListener("click", () => intentar(sapNube));
 // ------------------------------------------------------------------ Fundaciones (pestaña 7)
 const fun = { res: null };
 
-const fun3 = { activo: false, nombre: null, d: null, geo: null, cambios: {} };
+const fun3 = { activo: false, nombre: null, d: null, geo: null, cambios: {}, edicion: { eliminados: [], agregados: [] }, vista: null };
 // panel «Geometría»: con fundaciones de Revit muestra los datos de la fundación elegida y no se edita (los da Revit)
 const FUN_GEO = ["b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad"];
 async function funEsquema3d() {
   const panel = $("#fun-esquema3d-panel");
   if (!fun3.activo || !fun3.geo) { panel.classList.add("oculto"); return; }
-  const v = await api("POST", P(`/fundaciones-revit/${encodeURIComponent(fun3.geo)}/vista`), { modelo3d: fun3.nombre });
+  const v = await api("POST", P(`/fundaciones-revit/${encodeURIComponent(fun3.geo)}/vista`), { modelo3d: fun3.nombre, edicion: fun3.edicion });
+  fun3.vista = v;
+  funEdicionMostrar(v);
   // con resultados: cada tramo con el color de la peor razón de su fundación
   if (fun3.d?.lineas) {
     const peor = l => Math.max(l.resultado.resumen_suelo?.FU_presion_max || 0, ...[...l.resultado.viga, ...l.resultado.zapata, ...l.resultado.pedestal].map(x => x.razon || 0));
@@ -2708,6 +2710,92 @@ async function funEsquema3d() {
   import("./visor_fundaciones.js").then(mod => mod.mostrar($("#fun-visor3d"), v))
     .catch(e => toast("No se pudo cargar el visor 3D (¿sin internet para three.js?): " + e.message, true));
 }
+// ---- agregar / eliminar elementos de la fundación (edición de la app sobre la geometría de Revit)
+const FUN_CLASE = { zapata: "zapata aislada", viga: "viga de fundación", zapata_corrida: "zapata corrida", muro: "sobrecimiento",
+  losa: "losa / radier", muro_fundacion: "sobrecimiento" };
+function funEdicionMostrar(v) {
+  const ed = fun3.edicion;
+  const ptos = [h("option", { value: "xy" }, "coordenadas X, Y"),
+    ...(v.apoyos || []).map((a, i) => h("option", { value: String(i) },
+      `apoyo ${a.pilar ?? i + 1} (${a.p[0].toFixed(2)}, ${a.p[1].toFixed(2)})${a.ok ? "" : " · sin fundación"}`))];
+  for (const id of ["#fun-ag-desde", "#fun-ag-hasta"]) {
+    const sel = $(id), val = sel.value;
+    sel.replaceChildren(...ptos.map(o => o.cloneNode(true)));
+    // por defecto, el primer apoyo sin fundación
+    const libre = (v.apoyos || []).findIndex(a => !a.ok);
+    sel.value = [...sel.options].some(o => o.value === val) ? val : (id === "#fun-ag-desde" && libre >= 0 ? String(libre) : "xy");
+  }
+  if ($("#fun-ag-zsup").value === "") $("#fun-ag-zsup").value = +Number(v.z_sup_tipico || 0).toFixed(3);
+  funAgregarForma();
+  const els = v.elementos || [];
+  const cab = h("thead", {}, h("tr", {}, ...["Elemento", "Origen", "Tipo", "Ancho (cm)", "Largo (m)", "Alto (cm)", "Cota sup. (m)", ""].map(t => h("th", {}, t))));
+  $("#fun-elementos").replaceChildren(cab, h("tbody", {}, ...els.map(e => h("tr", { class: e.eliminado ? "fun-eliminado" : "" },
+    h("td", {}, `${FUN_CLASE[e.clase] || e.clase} ${e.id}`), h("td", {}, e.agregado ? "agregado en la app" : "Revit"),
+    h("td", {}, e.tipo), h("td", {}, e.ancho != null ? (e.ancho * 100).toFixed(0) : "—"), h("td", {}, e.largo != null ? Number(e.largo).toFixed(2) : "—"),
+    h("td", {}, e.z_sup != null && e.z_inf != null ? ((e.z_sup - e.z_inf) * 100).toFixed(0) : "—"), h("td", {}, e.z_sup != null ? Number(e.z_sup).toFixed(2) : "—"),
+    h("td", {}, e.agregado
+      ? h("button", { type: "button", class: "link", onclick: () => intentar(() => funEditar({ quitar: e.id })) }, "Eliminar")
+      : e.eliminado
+        ? h("button", { type: "button", class: "link", onclick: () => intentar(() => funEditar({ restaurar: e.id })) }, "Restaurar")
+        : h("button", { type: "button", class: "link", onclick: () => intentar(() => funEditar({ eliminar: e.id })) }, "Eliminar"))))));
+  const n = ed.eliminados.length + ed.agregados.length;
+  $("#fun-editar summary").textContent = `Agregar o eliminar elementos de la fundación (${els.length - ed.eliminados.length} en la modelación` +
+    (n ? `; ${ed.agregados.length} agregado(s), ${ed.eliminados.length} eliminado(s) en la app)` : ")");
+  if (n) $("#fun-editar").open = true;
+}
+function funAgregarForma() {
+  const lineal = $("#fun-ag-clase").value !== "zapata";
+  $("#fun-ag-lbl-desde").textContent = lineal ? "Desde" : "Centro";
+  $("#fun-ag-hasta-w").classList.toggle("oculto", !lineal);
+  $("#fun-ag-lbl-largo").classList.toggle("oculto", lineal);
+  $("#fun-ag-xy1").classList.toggle("oculto", $("#fun-ag-desde").value !== "xy");
+  $("#fun-ag-xy2").classList.toggle("oculto", $("#fun-ag-hasta").value !== "xy");
+}
+["#fun-ag-clase", "#fun-ag-desde", "#fun-ag-hasta"].forEach(id => $(id).addEventListener("change", funAgregarForma));
+function funPunto(sel, x, y) {
+  const v = $(sel).value;
+  if (v !== "xy") { const a = fun3.vista.apoyos[Number(v)]; return [a.p[0], a.p[1]]; }
+  const px = Number($(x).value), py = Number($(y).value);
+  if ($(x).value === "" || $(y).value === "" || !isFinite(px) || !isFinite(py)) throw new Error("Indica las coordenadas X e Y (m, las de Revit)");
+  return [px, py];
+}
+function funNuevoElemento() {
+  const clase = $("#fun-ag-clase").value;
+  const B = Number($("#fun-ag-ancho").value) / 100, hh = Number($("#fun-ag-alto").value) / 100, zs = Number($("#fun-ag-zsup").value);
+  if (!(B > 0) || !(hh > 0) || !isFinite(zs)) throw new Error("Indica ancho, alto y cota superior válidos");
+  const p1 = funPunto("#fun-ag-desde", "#fun-ag-x1", "#fun-ag-y1");
+  let a, b;
+  if (clase === "zapata") {
+    const L = Number($("#fun-ag-largo").value) / 100;
+    if (!(L > 0)) throw new Error("Indica el largo de la zapata");
+    a = [p1[0] - L / 2, p1[1]]; b = [p1[0] + L / 2, p1[1]];
+  } else {
+    const p2 = funPunto("#fun-ag-hasta", "#fun-ag-x2", "#fun-ag-y2");
+    if (Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) < 0.05) throw new Error("El elemento debe tener al menos 5 cm de largo");
+    a = p1; b = p2;
+  }
+  const usados = new Set(fun3.edicion.agregados.map(e => e.id));
+  let k = 1; while (usados.has(`APP-${k}`)) k++;
+  return { id: `APP-${k}`, clase, a, b, ancho: B, z_sup: zs, z_inf: zs - hh };
+}
+async function funEditar(acc) {
+  if (!fun3.geo) throw new Error("Elige una geometría de fundaciones de Revit");
+  if (!fun3.nombre) throw new Error("Elige el modelo 3D: la edición se guarda en sus ajustes");
+  const ed = fun3.edicion = { eliminados: [...(fun3.edicion?.eliminados || [])], agregados: [...(fun3.edicion?.agregados || [])] };
+  if (acc.agregar) ed.agregados.push(acc.agregar);
+  if (acc.quitar) ed.agregados = ed.agregados.filter(e => e.id !== acc.quitar);
+  if (acc.eliminar && !ed.eliminados.includes(acc.eliminar)) ed.eliminados.push(acc.eliminar);
+  if (acc.restaurar) ed.eliminados = ed.eliminados.filter(x => x !== acc.restaurar);
+  const R3 = resto => P(`/modelos3d/${encodeURIComponent(fun3.nombre)}${resto}`);
+  const aj = (await api("GET", R3(""))).ajustes || {};
+  const par = aj.parametros || {};
+  const fu = par.fundacion || {};
+  fu.edicion_revit = { ...(fu.edicion_revit || {}), [fun3.geo]: ed };
+  await api("PUT", R3("/ajustes"), { parametros: { ...par, fundacion: fu }, opciones: aj.opciones || {} });
+  await funEsquema3d();
+  $("#fun-estado").textContent = "Elementos de la fundación cambiados y guardados: vuelve a analizar la fundación para ver su efecto";
+}
+$("#btn-fun-agregar").addEventListener("click", () => intentar(() => funEditar({ agregar: funNuevoElemento() })));
 // geo: geometría usada; orig: la de Revit (null = no viene de Revit); clave: fundación de Revit (para guardar cambios)
 function funGeoInputs(geo, desdeRevit, orig = null, clave = null) {
   for (const k of FUN_GEO) {
@@ -2789,6 +2877,11 @@ async function cargarFundacion3d() {
   if (fun3.geo && geos.some(g => g.nombre === fun3.geo)) sg.value = fun3.geo;
   fun3.geo = sg.value || null;
   funGeoInputs(null, !!fun3.geo);
+  fun3.edicion = { eliminados: [], agregados: [] };
+  if (fun3.nombre && fun3.geo) try {
+    const aj0 = (await api("GET", P(`/modelos3d/${encodeURIComponent(fun3.nombre)}`))).ajustes || {};
+    fun3.edicion = { eliminados: [], agregados: [], ...((aj0.parametros?.fundacion?.edicion_revit || {})[fun3.geo] || {}) };
+  } catch { /* sin ajustes */ }
   await funEsquema3d();
   $("#fun-estado").textContent = "";
   if (!fun3.nombre) return;
@@ -2806,7 +2899,8 @@ async function funAnalizar3d() {
   const d0 = await api("GET", R3(""));
   const aj = d0.ajustes || {};
   const par = { ...(aj.parametros || {}), fundacion: { ...(sapParametros().fundacion || {}),
-    cambios_revit: { ...(aj.parametros?.fundacion?.cambios_revit || {}), ...(fun3.geo ? { [fun3.geo]: fun3.cambios || {} } : {}) } } };
+    cambios_revit: { ...(aj.parametros?.fundacion?.cambios_revit || {}), ...(fun3.geo ? { [fun3.geo]: fun3.cambios || {} } : {}) },
+    edicion_revit: { ...(aj.parametros?.fundacion?.edicion_revit || {}), ...(fun3.geo ? { [fun3.geo]: fun3.edicion || {} } : {}) } } };
   await api("PUT", R3("/ajustes"), { parametros: par, opciones: aj.opciones || {} });
   let vigente = false;
   try { vigente = (await api("GET", R3("/resultado"))).apoyos != null; } catch { /* sin análisis */ }

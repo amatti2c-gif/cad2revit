@@ -355,8 +355,8 @@ def test_fundacion_en_anillo_como_una_sola():
 
 
 def test_sistema_zapatas_y_vigas_como_un_todo():
-    """Zapatas aisladas unidas por vigas de fundación: las vigas no apoyan en el suelo (sin verificación de estabilidad,
-    solo hormigón armado); toda la carga baja al suelo por las zapatas."""
+    """Zapatas aisladas unidas por vigas de fundación: forman un sistema que se verifica como un todo sobre el suelo;
+    las vigas se diseñan solo como vigas de hormigón armado (sin ala ni pedestal)."""
     import json
     from sap.fundacion import ParametrosFundacion
     from sap.fundacion3d import analizar_emparrillado
@@ -389,3 +389,43 @@ def test_sistema_zapatas_y_vigas_como_un_todo():
     n_f = sum(next(s for s in f["servicio"] if s["combo"] == "D")["N"] for f in e["fundaciones"])
     n_tot = next(g for g in e["conjunto"]["servicio"] if g["combo"] == "D")["N"]
     assert abs(n_f - n_tot) < 1e-6 * max(1, n_tot)
+
+
+def test_agregar_y_eliminar_elementos_de_fundacion():
+    """Edición de la app sobre la geometría de Revit: eliminar una viga separa el sistema; agregar una viga en Y une
+    las dos filas en un solo sistema."""
+    import json
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from app.servidor import _editar_fund
+    from sap.fundacion import ParametrosFundacion
+    from sap.fundacion3d import analizar_emparrillado
+    from sap.modelo3d import lineas_desde_revit
+    d = _portico()
+    mod = mallar3d(d, apoyo_pilares="empotrado")
+    r = json.loads(json.dumps(analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas()),
+                              default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+    els = []
+    for c in d["pilares"]:
+        x, y = c["p0"][0], c["p0"][1]
+        els.append({"id": f"Z{c['id']}", "clase": "zapata", "tipo": "Zapata 100", "a": [x - 0.5, y], "b": [x + 0.5, y], "largo": 1.0,
+                    "ancho": 1.0, "z_inf": -0.8, "z_sup": -0.4})
+    for k, y in enumerate((0.0, -3.334)):
+        for i, (x0, x1) in enumerate(((0.5, 2.5), (3.5, 5.5))):
+            els.append({"id": f"VF{k}{i}", "clase": "viga", "tipo": "Viga fundación 20x40", "a": [x0, y], "b": [x1, y], "largo": 2.0,
+                        "ancho": 0.2, "z_inf": -0.8, "z_sup": -0.4})
+    fund0 = {"elementos": els, "niveles": [{"nombre": "Terreno", "z": 0.0}]}
+
+    def n_sistemas(edicion):
+        fund, av = _editar_fund(fund0, edicion)
+        ls, _ = lineas_desde_revit(r["apoyos"], fund, r["origen_xy"])
+        return len(analizar_emparrillado(ls, r["combos_lrfd"], r["patrones"], ParametrosFundacion())["fundaciones"]), av
+
+    assert n_sistemas(None)[0] == 2
+    n, av = n_sistemas({"eliminados": ["VF00"]})
+    assert n == 3 and "eliminado" in av[0]
+    x0 = d["pilares"][0]["p0"][0]
+    nuevo = {"id": "APP-1", "clase": "viga", "a": [x0, -0.5], "b": [x0, -2.834], "ancho": 0.2, "z_inf": -0.8, "z_sup": -0.4}
+    n, av = n_sistemas({"agregados": [nuevo]})
+    assert n == 1 and "agregado" in av[0]
+    # un elemento agregado mal definido se ignora
+    assert len(_editar_fund(fund0, {"agregados": [{**nuevo, "ancho": -1}]})[0]["elementos"]) == len(els)
