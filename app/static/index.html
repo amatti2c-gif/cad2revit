@@ -504,9 +504,12 @@
         <div class="fila-sap"><strong>Cargas de:</strong>
           <label><input type="radio" name="fun-origen" value="2d" checked> un eje 2D</label>
           <label><input type="radio" name="fun-origen" value="3d"> el modelo 3D (todas sus líneas de fundación)</label></div>
-        <div class="fila-sap"><label id="fun-lbl-eje">Eje <select id="sel-eje-fun"></select></label>
-          <label id="fun-lbl-m3d" class="oculto">Modelo 3D <select id="sel-m3d-fun"></select></label>
-          <label id="fun-lbl-geo" class="oculto">Geometría de las fundaciones <select id="sel-geo-fun"></select></label>
+        <div class="fila-sap"><label id="fun-lbl-eje">Eje <select id="sel-eje-fun"></select>
+            <button type="button" class="sec btn-quitar" id="btn-fun-borrar-eje" title="Eliminar este eje del proyecto">🗑</button></label>
+          <label id="fun-lbl-m3d" class="oculto">Modelo 3D <select id="sel-m3d-fun"></select>
+            <button type="button" class="sec btn-quitar" id="btn-fun-borrar-m3d" title="Eliminar este modelo 3D del proyecto (con su análisis y sus fundaciones)">🗑</button></label>
+          <label id="fun-lbl-geo" class="oculto">Geometría de las fundaciones <select id="sel-geo-fun"></select>
+            <button type="button" class="sec btn-quitar" id="btn-fun-borrar-geo" title="Eliminar esta geometría de fundaciones de Revit">🗑</button></label>
           <label id="fun-lbl-subir" class="link oculto">Subir .fundaciones.json<input id="inp-fun-revit" type="file" accept=".json" hidden></label>
           <span id="fun-estado" class="tenue"></span></div>
         <p id="fun-nota-3d" class="tenue oculto">Los apoyos del modelo 3D se agrupan en líneas de fundación corrida (apoyos alineados

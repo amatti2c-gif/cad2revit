@@ -3321,6 +3321,41 @@ $("#inp-fun-revit").addEventListener("change", ev => intentar(async () => {
   await cargarFundacion3d();
 }));
 $("#sel-linea-fun").addEventListener("change", () => funElegirLinea(Number($("#sel-linea-fun").value) || 0));
+// eliminar modelos desde la pestaña Fundaciones
+$("#btn-fun-borrar-geo").addEventListener("click", ev => intentar(async () => {
+  ev.preventDefault();
+  if (!fun3.geo) throw new Error("Elige una geometría de fundaciones de Revit (la automática no se puede eliminar)");
+  if (!confirm(`¿Eliminar la geometría de fundaciones «${fun3.geo.replace(/^fun-/, "")}»?\n\nSe borran también los cambios y los ` +
+    "elementos agregados o eliminados en la app sobre ella, y el análisis de fundaciones que la usaba. No se puede deshacer.")) return;
+  await api("DELETE", P(`/fundaciones-revit/${encodeURIComponent(fun3.geo)}`));
+  toast(`Geometría ${fun3.geo.replace(/^fun-/, "")} eliminada`);
+  fun3.geo = null; fun3.d = null; fun3.cambios = {}; fun3.edicion = { eliminados: [], agregados: [] };
+  $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto");
+  await cargarFundacion3d();
+}));
+$("#btn-fun-borrar-m3d").addEventListener("click", ev => intentar(async () => {
+  ev.preventDefault();
+  if (!fun3.nombre) throw new Error("No hay un modelo 3D elegido");
+  if (!confirm(`¿Eliminar el modelo 3D «${fun3.nombre.replace(/^3d-/, "")}» de este proyecto?\n\nSe borran su análisis, sus ajustes ` +
+    "y el análisis de sus fundaciones. La geometría de fundaciones de Revit se conserva. No se puede deshacer.")) return;
+  await api("DELETE", P(`/modelos3d/${encodeURIComponent(fun3.nombre)}`));
+  toast(`Modelo 3D ${fun3.nombre.replace(/^3d-/, "")} eliminado`);
+  if (m3d.nombre === fun3.nombre) m3d.nombre = null;
+  fun3.nombre = null; fun3.d = null;
+  $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto");
+  await cargarFundacion3d();
+}));
+$("#btn-fun-borrar-eje").addEventListener("click", ev => intentar(async () => {
+  ev.preventDefault();
+  const n = $("#sel-eje-fun").value;
+  if (!n) throw new Error("No hay un eje elegido");
+  if (!confirm(`¿Eliminar ${n} de este proyecto?\n\nSe borran su análisis y el de su fundación. No se puede deshacer.`)) return;
+  await api("DELETE", P(`/sap/${encodeURIComponent(n)}`));
+  toast(`${n} eliminado`);
+  if (sap.nombre === n) sap.nombre = null;
+  $("#fun-res").classList.add("oculto");
+  await cargarFundacion();
+}));
 try { if (localStorage.getItem("c2r-fun-origen") === "3d") funOrigen(true); } catch {}
 $$('[data-sap^="fundacion."]').forEach(el => el.addEventListener("input", funEsquema));
 $$('[data-sap^="fundacion."]').forEach(el => el.addEventListener("change", funEsquema));

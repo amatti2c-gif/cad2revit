@@ -2394,7 +2394,29 @@ def vista_fundaciones_revit(pid: str, nombre: str, pedido: PedidoVistaFund):
 
 @app.delete("/api/proyectos/{pid}/fundaciones-revit/{nombre}", status_code=204)
 def borrar_fundaciones_revit(pid: str, nombre: str):
-    _fund_revit(_proyecto(pid), nombre).unlink()
+    """Elimina la geometría de fundaciones de Revit, los cambios y la edición hechos en la app sobre ella (guardados en
+    los ajustes de los modelos 3D) y el análisis de fundaciones que la usaba."""
+    d = _proyecto(pid)
+    _fund_revit(d, nombre).unlink()
+    for fa in (d / "modelos3d").glob("*.ajustes.json") if (d / "modelos3d").is_dir() else []:
+        try:
+            aj = json.loads(fa.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        fu = (aj.get("parametros") or {}).get("fundacion") or {}
+        cambio = False
+        for k in ("cambios_revit", "edicion_revit"):
+            if nombre in (fu.get(k) or {}):
+                fu[k].pop(nombre)
+                cambio = True
+        if cambio:
+            fa.write_text(json.dumps(aj, ensure_ascii=False, indent=1), encoding="utf-8")
+    for ff in (d / "modelos3d").glob("*.fundacion.json") if (d / "modelos3d").is_dir() else []:
+        try:
+            if json.loads(ff.read_text(encoding="utf-8")).get("geometria") == nombre:
+                ff.unlink()
+        except ValueError:
+            pass
 
 
 @app.post("/api/proyectos/{pid}/modelos3d/{nombre}/fundacion")
