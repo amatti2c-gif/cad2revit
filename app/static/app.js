@@ -3181,8 +3181,8 @@ function funMostrar(d) {
     h("span", { class: okP ? "cumple" : "nocumple" }, `presión: FU máx. ${f2(s.FU_presion_max)} (${s.combo_presion})`), " · ",
     h("span", { class: s.FS_desliz_min != null && s.FS_desliz_min < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "cumple" },
       `deslizamiento: FS mín. ${f2(s.FS_desliz_min)} (exigido ≥ ${f2(s.fs_desliz_exigido ?? 1)})`),
-    ...(s.FS_volc_min != null ? [" · ", h("span", { class: s.FS_volc_min < (s.fs_volc_exigido ?? 1.5) ? "nocumple" : "cumple" },
-      `volcamiento: FS mín. ${f2(s.FS_volc_min)} (${s.combo_volc}; exigido ≥ ${f2(s.fs_volc_exigido ?? 1.5)})`)] : []),
+    ...(s.FS_volc_min != null ? [" · ", h("span", { class: s.FS_volc_min < (s.fs_volc_exigido ?? 1.2) ? "nocumple" : "cumple" },
+      `volcamiento: FS mín. ${f2(s.FS_volc_min)} (${s.combo_volc}; exigido ≥ ${f2(s.fs_volc_exigido ?? 1.2)})`)] : []),
     s.inestables.length ? ` · ${s.inestables.length} combinación(es) sin equilibrio (vuelco)` : "",
     h("div", { class: "tenue" }, s.nota_deslizamiento || ""));
   const sel = $("#fun-combo"), antes = sel.value;
@@ -3206,7 +3206,7 @@ function funMostrar(d) {
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay fuerza que deslice" }, "no aplica")
         : h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "" }, f2(c.FS_deslizamiento)),
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay momento volcante" }, "no aplica")
-        : h("td", { class: c.FS_volcamiento != null && c.FS_volcamiento < (s.fs_volc_exigido ?? 1.5) ? "nocumple" : "",
+        : h("td", { class: c.FS_volcamiento != null && c.FS_volcamiento < (s.fs_volc_exigido ?? 1.2) ? "nocumple" : "",
           title: c.M_volcante != null ? `M estabilizante ${f2(c.M_estabilizante)} / M volcante ${f2(c.M_volcante)} tonf·m` : "" }, f2(c.FS_volcamiento)))
       : h("tr", {}, h("td", {}, c.combo), h("td", { class: "nocumple", colspan: 9 }, "sin equilibrio: la fundación vuelca o se levanta entera")))));
   const filas = lista => lista.map(v => h("tr", {}, h("td", {}, v.verificacion),
