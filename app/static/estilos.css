@@ -367,3 +367,6 @@ input.modificado { background: #fff4e5; border-color: #f0b46a; color: #a05a00; }
 @media (max-width: 700px) { .m3d-visor { height: 360px; } }
 #fun-lineas tr.fila-clic { cursor: pointer; }
 #fun-lineas tr.fila-clic:hover td { background: rgba(45,108,223,.06); }
+
+.esquema-fun { width: 100%; max-width: 900px; height: auto; background: #fff; border: 1px solid var(--borde, #ddd); border-radius: 6px; margin: 6px 0 10px; }
+.esquema-fun .t { font: 11px system-ui, sans-serif; fill: #222; }

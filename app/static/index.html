@@ -523,15 +523,64 @@
       <div class="sap-cols">
         <div class="panel"><div class="panel-tit"><span>Geometría</span>
             <span class="tenue">· en azul: dato de Revit de la fundación elegida; en naranja: cambiado en la app (↺ vuelve al de Revit)</span></div>
+          <details class="guia-muro" open><summary>¿Qué es cada dato? Esquema de la fundación</summary>
+            <svg viewBox="0 0 900 300" class="esquema-fun" role="img" aria-label="Esquema de los datos de geometría de la fundación">
+  <defs><marker id="flf" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#333"/></marker>
+    <pattern id="suelo" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M0 10 L10 0" stroke="#b9a27a" stroke-width="1"/></pattern></defs>
+  <!-- ===== Corte transversal ===== -->
+  <text x="20" y="22" class="t" font-weight="bold">Corte transversal</text>
+  <line x1="20" y1="70" x2="360" y2="70" stroke="#7a6a4a" stroke-dasharray="6 4"/><text x="25" y="64" class="t">N.T. (terreno)</text>
+  <rect x="20" y="70" width="340" height="200" fill="url(#suelo)" opacity=".35"/>
+  <!-- placa y pilar -->
+  <rect x="168" y="40" width="34" height="30" fill="#9db3d6" stroke="#1f4e9c"/><text x="210" y="50" class="t">pilar</text>
+  <!-- pedestal -->
+  <rect x="160" y="70" width="50" height="120" fill="#d7d7d7" stroke="#666"/>
+  <!-- zapata -->
+  <rect x="110" y="190" width="150" height="50" fill="#c4c4c4" stroke="#666"/>
+  <!-- armadura y recubrimiento -->
+  <rect x="120" y="200" width="130" height="30" fill="none" stroke="#c0392b" stroke-width="1.5"/>
+  <line x1="110" y1="236" x2="120" y2="236" stroke="#c0392b" stroke-width="2"/>
+  <line x1="115" y1="236" x2="70" y2="215" stroke="#c0392b"/><text x="22" y="211" class="t" fill="#c0392b">⑦ recubrimiento</text>
+  <!-- cotas -->
+  <line x1="160" y1="80" x2="210" y2="80" stroke="#333" marker-start="url(#flf)" marker-end="url(#flf)"/>
+  <line x1="185" y1="80" x2="110" y2="105" stroke="#333"/><text x="24" y="110" class="t">① ancho pedestal</text>
+  <line x1="222" y1="70" x2="222" y2="190" stroke="#333" marker-start="url(#flf)" marker-end="url(#flf)"/><text x="227" y="134" class="t">② h pedestal</text>
+  <line x1="110" y1="256" x2="260" y2="256" stroke="#333" marker-start="url(#flf)" marker-end="url(#flf)"/><text x="140" y="273" class="t">③ ancho zapata B</text>
+  <line x1="272" y1="190" x2="272" y2="240" stroke="#333" marker-start="url(#flf)" marker-end="url(#flf)"/><text x="277" y="219" class="t">④ h zapata</text>
+  <line x1="330" y1="70" x2="330" y2="240" stroke="#333" marker-start="url(#flf)" marker-end="url(#flf)"/><text x="336" y="160" class="t">⑤ Df</text>
+  <line x1="260" y1="240" x2="345" y2="240" stroke="#999" stroke-dasharray="3 3"/><text x="268" y="256" class="t">sello</text>
+  <!-- ===== Elevación longitudinal ===== -->
+  <text x="420" y="22" class="t" font-weight="bold">Elevación a lo largo de la fundación</text>
+  <line x1="420" y1="110" x2="880" y2="110" stroke="#7a6a4a" stroke-dasharray="6 4"/><text x="425" y="104" class="t">N.T.</text>
+  <rect x="440" y="110" width="420" height="60" fill="#d7d7d7" stroke="#666"/>
+  <rect x="440" y="170" width="420" height="30" fill="#c4c4c4" stroke="#666"/>
+  <!-- tres apoyos: pilares con placa -->
+  <g fill="#9db3d6" stroke="#1f4e9c">
+    <rect x="490" y="50" width="20" height="56"/><rect x="640" y="50" width="20" height="56"/><rect x="790" y="50" width="20" height="56"/></g>
+  <g fill="#555"><rect x="482" y="104" width="36" height="6"/><rect x="632" y="104" width="36" height="6"/><rect x="782" y="104" width="36" height="6"/></g>
+  <line x1="500" y1="40" x2="500" y2="215" stroke="#1f4e9c" stroke-dasharray="3 3"/><line x1="800" y1="40" x2="800" y2="215" stroke="#1f4e9c" stroke-dasharray="3 3"/>
+  <text x="485" y="44" class="t">apoyo extremo</text><text x="742" y="44" class="t">apoyo extremo</text>
+  <!-- voladizos -->
+  <line x1="440" y1="225" x2="500" y2="225" stroke="#333" marker-start="url(#flf)" marker-end="url(#flf)"/><text x="430" y="245" class="t">⑥ voladizo</text>
+  <line x1="800" y1="225" x2="860" y2="225" stroke="#333" marker-start="url(#flf)" marker-end="url(#flf)"/><text x="790" y="245" class="t">⑥ voladizo</text>
+  <!-- ancho de la placa -->
+  <line x1="632" y1="125" x2="668" y2="125" stroke="#333" marker-start="url(#flf)" marker-end="url(#flf)"/><text x="600" y="145" class="t">⑧ ancho placa o muro</text>
+</svg>
+            <p class="tenue">① a ⑤: sección de la fundación (pedestal o sobrecimiento sobre la zapata) y profundidad del sello Df bajo
+              el terreno. ⑥ voladizo: largo que sigue la fundación más allá del primer y último apoyo (solo en la geometría
+              automática; con fundaciones de Revit, el largo es el dibujado en Revit). ⑦ recubrimiento: del borde del hormigón al
+              eje de las barras. ⑧ ancho de la placa base o del muro que apoya: reparte la carga del pilar en el pedestal (carga
+              axial del pedestal como muro).</p>
+          </details>
           <div class="sap-form">
-              <label>Ancho del pedestal (cm) <input data-sap="fundacion.b_pedestal" data-f="0.01" type="number" step="any" value="20"></label>
-              <label>Alto del pedestal sobre la zapata (cm) <input data-sap="fundacion.h_pedestal" data-f="0.01" type="number" step="any" value="60"></label>
-              <label>Ancho de la zapata (cm) <input data-sap="fundacion.b_zapata" data-f="0.01" type="number" step="any" value="60"></label>
-              <label>Alto de la zapata (cm) <input data-sap="fundacion.h_zapata" data-f="0.01" type="number" step="any" value="25"></label>
-              <label>Profundidad del sello Df (cm) <input data-sap="fundacion.profundidad" data-f="0.01" type="number" step="any" value="80"></label>
-              <label>Voladizo más allá de los apoyos extremos (cm) <input data-sap="fundacion.voladizo" data-f="0.01" type="number" step="any" value="20"></label>
-              <label>Recubrimiento (cm) <input data-sap="fundacion.recubrimiento" data-f="0.01" type="number" step="any" value="5"></label>
-              <label>Ancho de la placa o muro que apoya (cm) <input data-sap="fundacion.ancho_apoyo" data-f="0.01" type="number" step="any" value="20"></label>
+              <label>① Ancho del pedestal (cm) <input data-sap="fundacion.b_pedestal" data-f="0.01" type="number" step="any" value="20"></label>
+              <label>② Alto del pedestal sobre la zapata (cm) <input data-sap="fundacion.h_pedestal" data-f="0.01" type="number" step="any" value="60"></label>
+              <label>③ Ancho de la zapata (cm) <input data-sap="fundacion.b_zapata" data-f="0.01" type="number" step="any" value="60"></label>
+              <label>④ Alto de la zapata (cm) <input data-sap="fundacion.h_zapata" data-f="0.01" type="number" step="any" value="25"></label>
+              <label>⑤ Profundidad del sello Df (cm) <input data-sap="fundacion.profundidad" data-f="0.01" type="number" step="any" value="80"></label>
+              <label>⑥ Voladizo más allá de los apoyos extremos (cm) <input data-sap="fundacion.voladizo" data-f="0.01" type="number" step="any" value="20"></label>
+              <label>⑦ Recubrimiento (cm) <input data-sap="fundacion.recubrimiento" data-f="0.01" type="number" step="any" value="5"></label>
+              <label>⑧ Ancho de la placa o muro que apoya (cm) <input data-sap="fundacion.ancho_apoyo" data-f="0.01" type="number" step="any" value="20"></label>
           </div>
           <div class="panel-tit"><span>Suelo y materiales</span></div>
           <div class="sap-form">
