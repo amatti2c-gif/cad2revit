@@ -40,7 +40,7 @@ CAPITULOS = [
     ("modelo", "Modelo y análisis", [("reacciones", "Reacciones basales por estado de carga"),
                                      ("modos", "Periodos y masa participante")]),
     ("acero", "Diseño de elementos de acero", [("sismicos", "Requisitos sísmicos (columna fuerte–viga débil, Ω0)"),
-                                               ("todos3d", "Modelos 3D: todos los elementos (si no, los 30 más exigidos)")]),
+                                               ("todos3d", "Todos los elementos (si no, resumen: los 3 más exigidos de cada tipo)")]),
     ("madera", "Muros de madera de marco plataforma", [("anclajes", "Tracción de anclaje de los bordes")]),
     ("deformaciones", "Deformaciones", [("todas", "Todas las deformaciones (si no, solo la más exigida de cada tipo)")]),
     ("fundacion", "Fundaciones", [("armaduras", "Geometría y armaduras"), ("suelo", "Suelo (servicio)"),
@@ -63,6 +63,7 @@ PRESETS = {
 def opciones_por_defecto() -> dict:
     caps = {k: {"incluir": True, **{d: True for d, _ in det}} for k, _, det in CAPITULOS}
     caps["deformaciones"]["todas"] = False
+    caps["acero"]["todos3d"] = False                  # por defecto, tablas resumidas (los elementos más exigidos)
     return {"capitulos": caps, "datos": {}, "alcance": "", "observaciones_extra": ""}
 
 
@@ -413,6 +414,17 @@ def _portada(D: "_Doc", datos: dict, titulo: str, empresa: dict, revisiones: lis
     for fila in tr.rows:
         for j, c in enumerate(fila.cells):
             c.width = Cm(anchos[j])
+
+
+def _mas_exigidos(lista: list, clave: str = "seccion", n: int = 3) -> list:
+    """Los n más exigidos de cada grupo (tipo de elemento o sección), de mayor a menor razón."""
+    out, cuenta = [], {}
+    for a in sorted(lista, key=lambda a: -(a.get("razon") or 0)):
+        k = a.get(clave) or ""
+        if cuenta.get(k, 0) < n:
+            out.append(a)
+            cuenta[k] = cuenta.get(k, 0) + 1
+    return out
 
 
 def _razon(r):
@@ -874,13 +886,17 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
             r = e["resultado"]
             if len(ejes) > 1:
                 D.h2(eje_titulo(e))
-            ac = r.get("acero") or []
+            ac = sorted(r.get("acero") or [], key=lambda a: -(a.get("razon") or 0))
+            n_tot2 = len(ac)
+            if not inc("acero", "todos3d"):
+                ac = _mas_exigidos(ac)
             D.tabla(["Elemento", "Sección", "L (m)", "Pu (tonf)", "Mu (tonf·m)", "Vu (tonf)", "φPn", "φMn", "Combinación", "Razón"],
                     [[a.get("origen"), a.get("seccion"), f(a.get("L")), f(a.get("Pu")), f(a.get("Mu")), f(a.get("Vu")), f(a.get("phiPn"), 1),
                       f(a.get("phiMn")), _combo(a.get("combo")), _razon(a.get("razon"))] for a in ac],
                     [11, 10, 7, 8, 8, 8, 8, 8, 20, 8])
             if ac:
-                D.nota(f"Razón máxima {f(max(a['razon'] for a in ac))}.")
+                D.nota(f"Razón máxima {f(max(a['razon'] for a in ac))}"
+                       + (f"; se muestran los más exigidos de cada sección ({len(ac)} de {n_tot2} elementos)." if len(ac) < n_tot2 else "."))
             if inc("acero", "sismicos"):
                 cf = r.get("columna_fuerte") or []
                 om = r.get("omega0") or []
@@ -896,20 +912,29 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
         for m in modelos:
             ac = sorted(m["resultado"].get("acero") or [], key=lambda a: -(a.get("razon") or 0))
             n_tot = len(ac)
-            if not inc("acero", "todos3d"):
-                ac = ac[:30]
             if len(modelos) > 1 or ejes:
                 D.h2(m["_titulo"])
-            D.p("Flexocompresión biaxial (AISC 360-16 H1), corte (G) y esbeltez; cada elemento de Revit con la peor de sus barras. "
-                "Ordenados de mayor a menor razón.")
+            # resumen por tipo de elemento: cuántos, secciones, razón máxima
+            tipos: dict = {}
+            for a in ac:
+                tipos.setdefault(a.get("rol") or "otro", []).append(a)
+            D.p("Flexocompresión biaxial (AISC 360-16 H1), corte (G) y esbeltez; cada elemento de Revit con la peor de sus barras.")
+            D.tabla(["Tipo de elemento", "Cantidad", "Secciones", "Razón máxima", "Elemento más exigido"],
+                    [[t, len(l_), ", ".join(sorted({x.get("seccion") or "" for x in l_}))[:60], _razon(l_[0].get("razon")),
+                      f"{l_[0].get('origen')} ({_combo(l_[0].get('combo'))})"] for t, l_ in tipos.items()],
+                    [16, 10, 30, 12, 32])
+            if not inc("acero", "todos3d"):
+                ac = _mas_exigidos(ac, clave="rol")
+                D.p(f"Elementos más exigidos de cada tipo ({len(ac)} de {n_tot}):")
             D.tabla(["Elemento", "Tipo", "Sección", "L (m)", "Pu (tonf)", "Mux (tonf·m)", "Muy (tonf·m)", "Vu (tonf)", "Combinación", "Razón"],
                     [[a.get("origen"), a.get("rol"), a.get("seccion"), f(a.get("L")), f(a.get("Pu")), f(a.get("Mux")), f(a.get("Muy")),
                       f(a.get("Vu")), _combo(a.get("combo")), _razon(a.get("razon"))] for a in ac],
                     [10, 9, 12, 7, 8, 9, 9, 8, 19, 9])
             if ac:
                 malos = sum(1 for a in ac if (a.get("razon") or 0) > 1)
-                D.nota(f"Razón máxima {f(ac[0].get('razon'))}" + (f"; {malos} elemento(s) con razón mayor que 1" if malos else "")
-                       + (f"; se muestran los {len(ac)} más exigidos de {n_tot}." if len(ac) < n_tot else "."))
+                malos_tot = sum(1 for a in m["resultado"].get("acero") or [] if (a.get("razon") or 0) > 1)
+                D.nota(f"Razón máxima {f(ac[0].get('razon'))}" + (f"; {malos_tot} elemento(s) con razón mayor que 1" if malos_tot else "")
+                       + (f"; se muestran los {len(ac)} más exigidos de {n_tot} (todos en la app)." if len(ac) < n_tot else "."))
 
     # ---- madera
     if inc("madera") and ejes and any(e["resultado"].get("madera") for e in ejes):
@@ -969,7 +994,14 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
 
     def tabla_hormigon(fu):
         filas = []
-        for v in (fu.get("viga") or []) + (fu.get("zapata") or []) + (fu.get("pedestal") or []):
+        ped = fu.get("pedestal") or []
+        axial = [v for v in ped if str(v.get("verificacion", "")).startswith("Pedestal como muro: carga axial")]
+        if len(axial) > 1:                              # una fila por apoyo: se deja la más exigida
+            peor_ax = max(axial, key=lambda v: v.get("razon") or 0)
+            ped = [v for v in ped if v not in axial] + [{**peor_ax, "verificacion": peor_ax["verificacion"].split(" bajo el apoyo")[0]
+                                                         + f" (la más exigida de {len(axial)} apoyos"
+                                                         + (f", {peor_ax['verificacion'].split('(')[-1].rstrip(')')}" if "(" in peor_ax["verificacion"] else "") + ")"}]
+        for v in (fu.get("viga") or []) + (fu.get("zapata") or []) + ped:
             dem = (f"Mu {f(v['Mu_tonfm'])} tonf·m" if v.get("Mu_tonfm") is not None else f"Vu {f(v['Vu_tonf'])} tonf" if v.get("Vu_tonf") is not None
                    else f"Pu {f(v['Pu_tonf'])} tonf" if v.get("Pu_tonf") is not None else f"ρ = {f(v.get('valor'), 4)}")
             cap = (f"φMn {f(v['phiMn_tonfm'])}" if v.get("phiMn_tonfm") is not None else f"φVn {f(v['phiVn_tonf'], 1)}" if v.get("phiVn_tonf") is not None

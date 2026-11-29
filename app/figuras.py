@@ -134,7 +134,7 @@ def modo_eje(res: dict, n: int = 1, titulo: str = "") -> bytes:
     return _png(fig)
 
 
-def corte_fundacion(fp: dict, titulo: str = "") -> bytes:
+def corte_fundacion(fp: dict, titulo: str = "", elemento: str = "zapata") -> bytes:
     """Corte del sobrecimiento (pedestal + zapata) a escala, con sus armaduras."""
     a = fp.get("armaduras") or {}
     bp, hp = fp.get("b_pedestal", 0.2) * 100, fp.get("h_pedestal", 0.6) * 100
@@ -185,8 +185,8 @@ def corte_fundacion(fp: dict, titulo: str = "") -> bytes:
     leyendas_ped = [] if sin_ped else [(Ht - 6, f"{n_c} φ{dP * 10:.0f} por cara", "#1f4e9c"),
                                        (Ht - 14, f"E φ{eP * 10:.0f}@{sP:g} pedestal", "#d35400")]
     for y, t, c in (*leyendas_ped,
-                    (hz - 3, f"{nS} φ{dF * 10:.0f} sup. zapata", "#1f4e9c"), (3, f"{nI} φ{dF * 10:.0f} inf. zapata", "#1f4e9c"),
-                    (hz / 2, f"E φ{eF * 10:.0f}@{sF:g} zapata", "#c0392b")):
+                    (hz - 3, f"{nS} φ{dF * 10:.0f} sup. {elemento}", "#1f4e9c"), (3, f"{nI} φ{dF * 10:.0f} inf. {elemento}", "#1f4e9c"),
+                    (hz / 2, f"E φ{eF * 10:.0f}@{sF:g} {elemento}", "#c0392b")):
         ax.text(xl, y, t, color=c, va="center")
     ax.set_xlim(-B / 2 - 15, B / 2 + 70)
     ax.set_ylim(-14, max(Ht, Df) + 14)

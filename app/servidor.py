@@ -2888,7 +2888,31 @@ _IMG_TIPOS = {
     "m3d_modoy": ("Modo principal en Y", "modelo", "Modo con mayor masa traslacional en Y del {n}"),
     "m3d_diseno": ("Razones de diseño 3D", "acero", "Razones de diseño (AISC 360-16) de los elementos de acero del {n}"),
     "m3d_presiones": ("Presiones de contacto en planta", "fundacion", "Presión de contacto bajo las fundaciones del {n}, en planta (combinación de servicio que gobierna)"),
+    "m3d_corte": ("Sección y armaduras", "fundacion", "Sección y armaduras de {s} del {n}"),
 }
+
+
+def _secciones_fun3d(fun: dict) -> list[tuple[str, dict]]:
+    """Secciones distintas de las fundaciones de un modelo 3D (una por tipo de elemento y medidas): (nombre, geometría)."""
+    vistas = {}
+    for l_ in fun.get("lineas") or []:
+        g = l_.get("geometria") or (l_.get("resultado") or {}).get("seccion") or {}
+        if not g:
+            continue
+        nombre = str(l_.get("nombre") or "")
+        clase = ("viga de fundación" if "viga de fundación" in nombre else "zapata aislada" if "zapata aislada" in nombre
+                 else "losa de fundación" if "losa de fundación" in nombre else "fundación corrida")
+        tipo = nombre.split(clase, 1)[1].split(" (Revit")[0].strip() if clase in nombre else ""
+        if clase == "losa de fundación":                       # tramos de un cimiento en anillo o en grilla
+            clase = "cimiento continuo"
+        sin_ped = (g.get("h_pedestal") or 0) < 0.02
+        clave = (clase, round(g.get("b_zapata", 0), 3), round(g.get("h_zapata", 0), 3),
+                 None if sin_ped else round(g.get("b_pedestal", 0), 3), None if sin_ped else round(g.get("h_pedestal", 0), 3))
+        if clave not in vistas:
+            medidas = (f"{g.get('b_zapata', 0) * 100:.0f}×{g.get('h_zapata', 0) * 100:.0f} cm" +
+                       ("" if sin_ped else f", pedestal {g.get('b_pedestal', 0) * 100:.0f}×{g.get('h_pedestal', 0) * 100:.0f} cm"))
+            vistas[clave] = (f"{clase} {tipo}".strip() + f" ({medidas})", dict(g))
+    return list(vistas.values())
 
 
 def _img_usuario_dir(d: Path) -> Path:
@@ -2922,6 +2946,16 @@ def _imagenes_disponibles(d: Path) -> list[dict]:
                     t, cap, ley = _IMG_TIPOS[tipo]
                     out.append({"id": f"{tipo}|{n}", "titulo": f"{t} · {nombre_modelo3d(n)}", "capitulo": cap,
                                 "leyenda": ley.format(n=etiqueta), "origen": "app", "fuente": n})
+            if fun:
+                # corte de cada sección distinta de fundación, con sus armaduras
+                try:
+                    secs = _secciones_fun3d(json.loads(_hermano3d(f, ".fundacion.json").read_text(encoding="utf-8")))
+                except (ValueError, OSError):
+                    secs = []
+                t, cap, ley = _IMG_TIPOS["m3d_corte"]
+                for k, (nom_s, _) in enumerate(secs):
+                    out.append({"id": f"m3d_corte|{n}#{k}", "titulo": f"{t} · {nom_s} · {nombre_modelo3d(n)}", "capitulo": cap,
+                                "leyenda": ley.format(s=nom_s, n=etiqueta), "origen": "app", "fuente": n})
     for f in sorted((d / "costaneras").glob("*.costaneras.json")):
         n = f.name[: -len(".costaneras.json")]
         if f.with_name(n + ".resultado.json").is_file():
@@ -2954,6 +2988,21 @@ def _imagen_png(d: Path, ident: str) -> bytes:
         return F.planta_costaneras(leer(f), res) if tipo == "planta_cos" else F.momentos_costanera(res)
     if tipo not in _IMG_TIPOS:
         raise HTTPException(404, "Tipo de imagen desconocido")
+    if tipo == "m3d_corte":
+        n, _, k = n.rpartition("#")
+        f = _modelo3d_f(d, n)
+        fun = _hermano3d(f, ".fundacion.json")
+        if not fun.is_file():
+            raise HTTPException(404, "El modelo 3D no tiene fundaciones analizadas")
+        secs = _secciones_fun3d(leer(fun))
+        try:
+            nom_s, geo = secs[int(k)]
+        except (ValueError, IndexError):
+            raise HTTPException(404, "No existe esa sección")
+        aj = leer(_hermano3d(f, ".ajustes.json")) if _hermano3d(f, ".ajustes.json").is_file() else {}
+        fp = dict(((aj.get("parametros") or {}).get("fundacion")) or {})
+        fp.update({kk: v for kk, v in geo.items() if kk in ("b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad")})
+        return F.corte_fundacion(fp, f"Sección y armaduras: {nom_s}", elemento="viga" if nom_s.startswith("viga") else "zapata")
     if tipo.startswith("m3d_"):
         f = _modelo3d_f(d, n)
         if tipo == "m3d_presiones":
