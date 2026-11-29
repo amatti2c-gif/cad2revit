@@ -2456,6 +2456,33 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
         fund, av_ed = _editar_fund(json.loads(_fund_revit(_proyecto(pid), pedido.geometria).read_text(encoding="utf-8")), edicion_revit)
         lineas, avisos = lineas_desde_revit(res["apoyos"], fund, res.get("origen_xy"))
         avisos = av_ed + avisos
+        # cambios guardados con la clave de un SISTEMA de fundaciones («S1»): van a su elemento principal (el de mayor
+        # largo, cuya geometría se muestra), y quedan guardados así
+        claves_l = {str(l_.get("grupo") or l_["ids"][0]) for l_ in lineas} | {str(l_["ids"][0]) for l_ in lineas if l_.get("ids")}
+        pendientes = [k_ for k_ in cambios_revit if k_ not in claves_l]
+        if pendientes:
+            try:
+                emp0 = analizar_emparrillado([dict(l_) for l_ in lineas], res.get("combos_lrfd") or {}, res.get("patrones") or {}, pf)
+                migrado = False
+                for fg in emp0["fundaciones"]:
+                    if str(fg["grupo"]) not in pendientes:
+                        continue
+                    largo_g: dict = {}
+                    for i in fg["lineas"]:
+                        g_ = str(lineas[i].get("grupo") or lineas[i]["ids"][0])
+                        largo_g[g_] = largo_g.get(g_, 0.0) + float(emp0["lineas"][i].get("L") or 0.0)
+                    princ = max(largo_g, key=largo_g.get)
+                    cambios_revit[princ] = {**(cambios_revit.get(princ) or {}), **cambios_revit.pop(str(fg["grupo"]))}
+                    migrado = True
+                if migrado:
+                    fa = _hermano3d(f, ".ajustes.json")
+                    if fa.is_file():
+                        aj = json.loads(fa.read_text(encoding="utf-8"))
+                        fu_ = (aj.setdefault("parametros", {}).setdefault("fundacion", {}))
+                        fu_.setdefault("cambios_revit", {})[pedido.geometria] = cambios_revit
+                        fa.write_text(json.dumps(aj, ensure_ascii=False, indent=1), encoding="utf-8")
+            except ValueError:
+                pass
         n_mod = set()
         for l_ in lineas:
             if not l_.get("revit"):
@@ -2513,6 +2540,7 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
             else:
                 nombre_f = l0["nombre"]
             fundaciones.append({"nombre": nombre_f, "grupo": fg["grupo"], "lineas": fg["lineas"], "revit": bool(l0.get("revit")),
+                                "clave_cambios": str(l0.get("grupo") or (l0.get("ids") or [fg["grupo"]])[0]),
                                 "geometria": l0.get("geometria"), "geometria_revit": l0.get("geometria_revit"),
                                 "cambios": l0.get("cambios") or {}, "resultado": {k: v for k, v in fg.items() if k != "lineas"}})
         for l_, r in zip(lineas, emp["lineas"]):

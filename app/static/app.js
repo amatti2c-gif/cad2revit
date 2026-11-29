@@ -2835,7 +2835,8 @@ async function funCambioRevit(el, valor) {
   const valido = v != null && (v > 0 || (k === "h_pedestal" && v === 0));      // alto de pedestal 0 = sin pedestal
   if (!valido || (orig != null && Math.abs(v - orig) < 1e-6)) delete c[k]; else c[k] = v;
   if (!Object.keys(c).length) delete fun3.cambios[clave];
-  const l = fun3.d?.fund?.find(x => String(x.grupo) === clave) || fun3.d?.lineas?.find(x => String(x.ids?.[0]) === clave);
+  const l = fun3.d?.fund?.find(x => String(x.clave_cambios || x.grupo) === clave) || fun3.d?.fund?.find(x => String(x.grupo) === clave)
+    || fun3.d?.lineas?.find(x => String(x.ids?.[0]) === clave);
   funGeoInputs(l ? (l.geometria_revit || l.geometria) : null, true, l ? (l.geometria_revit || l.geometria) : (orig != null ? { [k]: orig } : null), clave);
   funEsquema();
   // guardar en los ajustes del modelo 3D
@@ -2917,6 +2918,11 @@ async function funAnalizar3d() {
 }
 function funMostrar3d(d) {
   fun3.d = d;
+  // cambios guardados con la clave de un sistema («S1»): a la de su elemento principal (como hace el servidor)
+  for (const f_ of d.fundaciones || []) {
+    const de = String(f_.grupo), a_ = String(f_.clave_cambios || f_.grupo);
+    if (de !== a_ && fun3.cambios?.[de]) { fun3.cambios[a_] = { ...(fun3.cambios[a_] || {}), ...fun3.cambios[de] }; delete fun3.cambios[de]; }
+  }
   // resultado guardado con una versión anterior de la app: se avisa (si no, se muestran valores ya corregidos)
   if (d.vigente === false) {
     $("#fun-estado").replaceChildren(h("strong", { class: "nocumple" },
@@ -2959,7 +2965,9 @@ function funElegirLinea(i) {
   $("#sel-linea-fun").value = i;
   const l = d.fund[i];
   const deRevit = !!(d.geometria && l.revit);
-  funGeoInputs(l.geometria || l.resultado.seccion, deRevit, deRevit ? (l.geometria_revit || l.geometria) : null, deRevit ? String(l.grupo) : null);
+  // la geometría de un sistema es la de su elemento principal: los cambios se guardan con su clave (no la del sistema)
+  funGeoInputs(l.geometria || l.resultado.seccion, deRevit, deRevit ? (l.geometria_revit || l.geometria) : null,
+    deRevit ? String(l.clave_cambios || l.grupo) : null);
   funEsquema();
   funMostrar(l.resultado);
   funPlanta3d();
