@@ -693,3 +693,61 @@ def test_cotas_de_ejes(cliente):
     # quitar las cotas
     cliente.put(f"/api/proyectos/{pid}/ediciones", json={"cotas": {}})
     assert cliente.get(f"/api/proyectos/{pid}/ediciones").json()["cotas"] == {}
+
+
+def _esperar_ifc(cliente, pid, segundos=120):
+    import time
+    t = time.time()
+    while time.time() - t < segundos:
+        e = cliente.get(f"/api/proyectos/{pid}/ifc").json()
+        if (e.get("avance") or {}).get("listo"):
+            return e
+        time.sleep(0.3)
+    raise AssertionError("el proceso del IFC no terminó")
+
+
+def test_planos_ifc(cliente, tmp_path):
+    """Pestaña 10: subir un IFC (en mm, se convierte a m), propuesta de láminas, vista previa, lámina A1 y PDF."""
+    pytest.importorskip("ifcopenshell")
+    pytest.importorskip("cairosvg")
+    from app.ifc_ejemplo import crear_ifc_ejemplo
+    pid = _crear(cliente, ejemplo=False)
+    ruta = crear_ifc_ejemplo(str(tmp_path / "ej.ifc"))
+    assert cliente.post(f"/api/proyectos/{pid}/ifc", files={"archivo": ("x.txt", b"hola")}).status_code == 422
+    assert cliente.post(f"/api/proyectos/{pid}/ifc", files={"archivo": ("malo.ifc", b"hola")}).status_code == 422
+    r = cliente.post(f"/api/proyectos/{pid}/ifc", files={"archivo": ("ej.ifc", open(ruta, "rb").read())})
+    assert r.status_code == 200, r.text
+    e = _esperar_ifc(cliente, pid)
+    assert not e["avance"].get("error"), e["avance"]
+    inf = e["info"]
+    assert [n["z"] for n in inf["niveles"]] == [0.0, 3.0, 6.0]               # convertido a metros
+    assert {x["tag"] for x in inf["ejes"]} >= {"1", "4", "A", "C"}
+    assert any(d["clase"] == "IfcFooting" for d in inf["detalle"])
+    cfg = cliente.get(f"/api/proyectos/{pid}/ifc/config").json()
+    assert cfg["laminas"] and all(la["vistas"] for la in cfg["laminas"])
+    # vista previa de un detalle de zapata en sección
+    zap = next(d for d in inf["detalle"] if d["clase"] == "IfcFooting")
+    r = cliente.post(f"/api/proyectos/{pid}/ifc/vista", json={"vista": {"tipo": "detalle_seccion", "elemento": zap["guid"], "nombre": "DET"}})
+    assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
+    r = cliente.post(f"/api/proyectos/{pid}/ifc/vista", json={"vista": {"tipo": "corte", "eje": "NO EXISTE"}})
+    assert r.status_code == 422
+    # una lámina con planta, corte por eje y 3D
+    cfg["laminas"] = [{"numero": "E-101", "titulo": "ESTRUCTURA", "vistas": [
+        {"tipo": "planta", "nivel": "Nivel 1", "nombre": "PLANTA NIVEL 1"},
+        {"tipo": "corte", "eje": "B", "nombre": "CORTE EJE B", "opciones": {"etiquetas": False}},
+        {"tipo": "3d", "nombre": "VISTA 3D", "escala": 200}]}]
+    cfg["rotulo"]["proyecto"] = "PRUEBA"
+    assert cliente.put(f"/api/proyectos/{pid}/ifc/config", json=cfg).status_code == 200
+    assert cliente.post(f"/api/proyectos/{pid}/ifc/generar", json={}).status_code == 202
+    e = _esperar_ifc(cliente, pid)
+    assert not e["avance"].get("error"), e["avance"]
+    assert e["laminas_generadas"] == ["lamina_00"] and e["pdf"]
+    svg = cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0.svg").text
+    assert "PLANTA NIVEL 1" in svg and "E-101" in svg and "NOTAS GENERALES" in svg
+    assert cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0.png").content[:4] == b"\x89PNG"
+    pdf = cliente.get(f"/api/proyectos/{pid}/ifc/planos.pdf")
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+    # quitar la lámina borra lo generado
+    cfg["laminas"] = []
+    cliente.put(f"/api/proyectos/{pid}/ifc/config", json=cfg)
+    assert cliente.get(f"/api/proyectos/{pid}/ifc").json()["laminas_generadas"] == []

@@ -38,11 +38,13 @@ def crear_ifc_ejemplo(ruta: str, luces_x=(5.0, 5.0, 5.0), luces_y=(4.0, 4.0), al
     xs = np.concatenate([[0.0], np.cumsum(luces_x)])
     ys = np.concatenate([[0.0], np.cumsum(luces_y)])
     zs = np.concatenate([[0.0], np.cumsum(alturas)])
+    from ifcopenshell.util import unit as _u0
+    esc0 = _u0.calculate_unit_scale(f)
     nombres_niv = ["Fundaciones"] + [f"Nivel {k}" for k in range(1, len(alturas))] + ["Cubierta"]
     niveles = []
     for nombre, z in zip(nombres_niv, zs):
         n = run("root.create_entity", f, ifc_class="IfcBuildingStorey", name=nombre)
-        n.Elevation = float(z)
+        n.Elevation = float(z) / esc0                  # unidades del archivo
         run("geometry.edit_object_placement", f, product=n, matrix=_matriz((0, 0, z), (0, 0, 1)))
         run("aggregate.assign_object", f, relating_object=edificio, products=[n])
         niveles.append(n)

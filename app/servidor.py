@@ -2813,6 +2813,124 @@ def empresa_borrar_imagen(tipo: str):
         x.unlink()
 
 
+# ------------------------------------------------------------------ planos desde IFC/Bonsai (pestaña 10)
+MAX_IFC = 300 * 1024 * 1024
+
+
+def _planos_ifc():
+    try:
+        from app.planos_ifc import servicio
+    except ImportError:                                         # ejecución como módulo suelto
+        from planos_ifc import servicio  # type: ignore
+    return servicio
+
+
+@app.post("/api/proyectos/{pid}/ifc")
+async def ifc_subir(pid: str, archivo: UploadFile = File(...)):
+    """Modelo IFC del proyecto (exportado de Bonsai/Revit). Reemplaza al anterior; la configuración de láminas se conserva."""
+    d = _proyecto(pid)
+    nombre = archivo.filename or "modelo.ifc"
+    if not nombre.lower().endswith(".ifc"):
+        raise HTTPException(422, "El archivo debe ser .ifc")
+    datos = await archivo.read()
+    if len(datos) > MAX_IFC:
+        raise HTTPException(413, f"El IFC supera {MAX_IFC // 1024 // 1024} MB")
+    if not datos.lstrip()[:20].startswith(b"ISO-10303-21"):
+        raise HTTPException(422, "No parece un IFC (STEP ISO-10303-21)")
+    _planos_ifc().guardar_ifc(d, nombre, datos)
+    return _planos_ifc().estado(d)
+
+
+@app.get("/api/proyectos/{pid}/ifc")
+def ifc_estado(pid: str):
+    return _planos_ifc().estado(_proyecto(pid))
+
+
+@app.get("/api/proyectos/{pid}/ifc/config")
+def ifc_config(pid: str):
+    return _planos_ifc().leer_config(_proyecto(pid))
+
+
+@app.put("/api/proyectos/{pid}/ifc/config")
+def ifc_config_guardar(pid: str, cfg: dict):
+    if not isinstance(cfg.get("laminas", []), list):
+        raise HTTPException(422, "Configuración inválida")
+    d = _proyecto(pid)
+    S = _planos_ifc()
+    S.guardar_config(d, cfg)
+    S.limpiar_salida(d, len(cfg.get("laminas") or []))
+    return cfg
+
+
+@app.delete("/api/proyectos/{pid}/ifc/config")
+def ifc_config_reiniciar(pid: str):
+    """Vuelve a la propuesta automática de láminas (desde las cámaras de Bonsai o las zonas del modelo)."""
+    d = _proyecto(pid)
+    S = _planos_ifc()
+    inf = S.estado(d)["info"]
+    if not inf:
+        raise HTTPException(409, "Aún no se ha leído el IFC")
+    return S.guardar_config(d, S.config_inicial(inf))
+
+
+class PedidoVistaIfc(BaseModel):
+    vista: dict
+    opciones: dict | None = None
+
+
+@app.post("/api/proyectos/{pid}/ifc/vista")
+def ifc_vista(pid: str, pedido: PedidoVistaIfc):
+    """Vista previa (PNG) de una vista: se dibuja con ifcopenshell.draw y se anota (ejes, cotas, niveles, etiquetas)."""
+    d = _proyecto(pid)
+    try:
+        png = _planos_ifc().vista_png(d, pedido.vista, pedido.opciones)
+    except (ValueError, KeyError, StopIteration) as e:
+        raise HTTPException(422, f"No se pudo dibujar la vista: {e or 'dato faltante'}")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+class PedidoLaminasIfc(BaseModel):
+    indices: list[int] | None = None
+
+
+@app.post("/api/proyectos/{pid}/ifc/generar", status_code=202)
+def ifc_generar(pid: str, pedido: PedidoLaminasIfc):
+    d = _proyecto(pid)
+    try:
+        _planos_ifc().generar_en_fondo(d, _empresa(True), pedido.indices)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@app.get("/api/proyectos/{pid}/ifc/lamina/{i}.{ext}")
+def ifc_lamina(pid: str, i: int, ext: str):
+    if ext not in ("png", "svg", "pdf"):
+        raise HTTPException(404, "Formato no disponible")
+    S = _planos_ifc()
+    d = _proyecto(pid)
+    if ext == "pdf":
+        p = S.lamina_archivo(d, i, "svg")
+        if not p.is_file():
+            raise HTTPException(404, "Lámina no generada")
+        return Response(S.lamina.a_pdf([p.read_text(encoding="utf-8")]), media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="lamina_{i + 1}.pdf"'})
+    p = S.lamina_archivo(d, i, ext)
+    if not p.is_file():
+        raise HTTPException(404, "Lámina no generada")
+    return FileResponse(p, media_type="image/png" if ext == "png" else "image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/proyectos/{pid}/ifc/planos.pdf")
+def ifc_pdf(pid: str):
+    d = _proyecto(pid)
+    p = _planos_ifc().carpeta(d) / "salida" / "planos.pdf"
+    if not p.is_file():
+        raise HTTPException(404, "Aún no se generan las láminas")
+    nombre = re.sub(r"[^\w\- ]", "", _meta(d).get("nombre", pid)) or "planos"
+    return FileResponse(p, media_type="application/pdf", filename=f"{nombre} - planos.pdf")
+
+
 # ------------------------------------------------------------------ memoria de cálculo (pestaña 9)
 class PedidoMemoria(BaseModel):
     ejes: list[str] = []

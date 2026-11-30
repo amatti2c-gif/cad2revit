@@ -392,3 +392,22 @@ tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
 
 /* leyenda de la planta: muestra del achurado de levantamiento (rojo sobre blanco, como en la planta) */
 .fun-levanta { background: repeating-linear-gradient(45deg, #fff 0 3px, #b00020 3px 4.5px) !important; border: 1px solid #b00020 !important; }
+
+/* ---------- pestaña 10: planos desde IFC */
+.pifc-form input, .pifc-form select { width: 220px; }
+#pifc-notas-acero, #pifc-notas-hormigon { width: 100%; font-size: 12px; }
+.pifc-opciones { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 4px 12px; font-size: 13px; }
+#pifc-avance-txt { font-size: 13px; white-space: nowrap; min-width: 260px; }
+.pifc-lamina { border: 1px solid var(--borde); border-radius: var(--radio); padding: 8px 10px; margin: 8px 0; }
+.pifc-lamina-cab { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pifc-lamina-cab input.num { width: 70px; font-weight: 600; }
+.pifc-lamina-cab input.tit { width: 280px; }
+.pifc-vistas { list-style: none; margin: 6px 0 0; padding: 0; }
+.pifc-vistas li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 0; border-top: 1px dashed var(--borde); font-size: 13px; }
+.pifc-vistas li input.nom { width: 260px; }
+.pifc-vistas li input.esc { width: 60px; }
+.pifc-vistas .det { color: var(--tenue); font-size: 12px; }
+.pifc-vistas .opv { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; padding-left: 24px; font-size: 12px; }
+.pifc-previa { overflow: auto; max-height: 80vh; text-align: center; }
+.pifc-previa img { max-width: 100%; border: 1px solid var(--borde); background: #fff; }
+.pifc-mini { max-width: 180px; border: 1px solid var(--borde); cursor: zoom-in; background: #fff; }

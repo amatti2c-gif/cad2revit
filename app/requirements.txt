@@ -6,3 +6,9 @@ ruamel.yaml>=0.18
 PyNiteFEA==3.2.1
 python-docx>=1.1
 matplotlib>=3.8
+# planos desde IFC (Bonsai): dibujo con ifcopenshell.draw, láminas A1 en PDF
+ifcopenshell>=0.8.0
+shapely>=2.0
+cairosvg>=2.7
+pypdf>=4.0
+pillow>=10.0

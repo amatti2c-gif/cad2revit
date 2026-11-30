@@ -1,0 +1,252 @@
+# -*- coding: utf-8 -*-
+"""Pestaña «Planos IFC» de un proyecto: guarda el IFC (Bonsai) del proyecto, su configuración de láminas, dibuja las vistas
+(con caché) y arma las láminas A1 y el PDF, en segundo plano y con avance."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import threading
+import traceback
+from datetime import date
+from pathlib import Path
+
+from . import lamina, motor
+
+AVANCE: dict = {}                     # carpeta del proyecto → {pct, etapa, error, listo}
+_CANDADOS: dict = {}
+
+OPCIONES_DEF = {"ejes": True, "cotas": True, "niveles": True, "etiquetas": True, "solo_ejes_con_pilares": False,
+                "armaduras": False, "titulo": True}
+
+
+def carpeta(d: Path) -> Path:
+    c = Path(d) / "ifc"
+    c.mkdir(exist_ok=True)
+    return c
+
+
+def ruta_ifc(d: Path) -> Path:
+    return carpeta(d) / "modelo.ifc"
+
+
+def _candado(d: Path) -> threading.Lock:
+    return _CANDADOS.setdefault(str(d), threading.Lock())
+
+
+def _escribir(p: Path, texto: str | bytes):
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    (tmp.write_bytes if isinstance(texto, bytes) else lambda t: tmp.write_text(t, encoding="utf-8"))(texto)
+    os.replace(tmp, p)
+
+
+# ------------------------------------------------------------------------------------------- IFC
+def guardar_ifc(d: Path, nombre: str, datos: bytes) -> None:
+    c = carpeta(d)
+    viejos = list(c.glob("modelo.ifc*")) + [c / "info.json"]      # la configuración de láminas se conserva
+    for sub in ("vistas", "salida"):
+        if (c / sub).is_dir():
+            viejos += list((c / sub).iterdir())
+    for x in viejos:
+        x.unlink(missing_ok=True)
+    _escribir(ruta_ifc(d), datos)
+    _escribir(c / "origen.json", json.dumps({"nombre": nombre, "bytes": len(datos)}, ensure_ascii=False))
+    procesar_en_fondo(d)
+
+
+def procesar_en_fondo(d: Path) -> None:
+    """Lee el IFC (niveles, ejes, zonas, cámaras) y calcula las cajas de los elementos (para detalles y etiquetas)."""
+    clave = str(d)
+
+    def tarea():
+        try:
+            AVANCE[clave] = {"pct": 5, "etapa": "Leyendo el modelo IFC y la geometría de los elementos", "listo": False}
+            if motor.a_metros(str(ruta_ifc(d))):
+                AVANCE[clave] = {"pct": 10, "etapa": "Modelo convertido a metros; leyendo la geometría", "listo": False}
+            inf = motor.info(str(ruta_ifc(d)))
+            _escribir(carpeta(d) / "info.json", json.dumps(inf, ensure_ascii=False))
+            if not (carpeta(d) / "config.json").is_file():
+                _escribir(carpeta(d) / "config.json", json.dumps(config_inicial(inf), ensure_ascii=False))
+            AVANCE[clave] = {"pct": 100, "etapa": "Modelo leído", "listo": True}
+        except Exception as e:                                 # noqa: BLE001
+            traceback.print_exc()
+            AVANCE[clave] = {"pct": None, "etapa": "", "error": f"No se pudo leer el IFC: {e}", "listo": True}
+    threading.Thread(target=tarea, daemon=True).start()
+
+
+def estado(d: Path) -> dict:
+    c = carpeta(d)
+    origen = json.loads((c / "origen.json").read_text(encoding="utf-8")) if (c / "origen.json").is_file() else None
+    inf = json.loads((c / "info.json").read_text(encoding="utf-8")) if (c / "info.json").is_file() else None
+    sal = c / "salida"
+    laminas = sorted(x.stem for x in sal.glob("lamina_*.png")) if sal.is_dir() else []
+    return {"ifc": origen if ruta_ifc(d).is_file() else None, "info": inf, "avance": AVANCE.get(str(d)),
+            "laminas_generadas": laminas, "pdf": (sal / "planos.pdf").is_file() if sal.is_dir() else False}
+
+
+# ------------------------------------------------------------------------------------------- configuración
+def config_inicial(inf: dict) -> dict:
+    """Láminas propuestas: con las cámaras de Bonsai (agrupadas por módulo) o, si no hay, plantas y elevaciones por zona."""
+    hoy = date.today().strftime("%d-%m-%Y")
+    rot = {"proyecto": "", "numero_proyecto": "", "fecha": hoy, "dibujo": "", "reviso": "", "propietario": "", "autoriza": "",
+           "revisiones": [{"n": "0", "descripcion": "EMITIDO PARA CONSTRUCCIÓN", "fecha": hoy}],
+           "notas_acero": "\n".join(lamina.NOTAS_ACERO), "notas_hormigon": "\n".join(lamina.NOTAS_HORMIGON), "prefijo": "E-"}
+    laminas = []
+    cams = inf.get("camaras") or []
+    niv = inf.get("niveles") or []
+    if cams:
+        grupos: dict = {}
+        for c in cams:
+            n = c["nombre"] or ""
+            mod = n[n.find("MOD."):].strip() if "MOD." in n else ""
+            grupos.setdefault(mod, []).append(c)
+        for mod, cs in grupos.items():
+            fund = [c for c in cs if "FUNDAC" in (c["nombre"] or "").upper()]
+            v3d = [c for c in cs if "3D" in (c["nombre"] or "").upper()]
+            resto = [c for c in cs if c not in fund and c not in v3d]
+            if fund:
+                laminas.append({"titulo": f"FUNDACIONES {mod}".strip(),
+                                "vistas": [_v_bonsai(c) for c in fund + v3d]})
+            if resto:
+                laminas.append({"titulo": f"ESTRUCTURA {mod}".strip(), "vistas": [_v_bonsai(c) for c in resto + v3d]})
+    else:
+        for z in inf.get("zonas") or []:
+            zn = z["nombre"]
+            vs = []
+            if niv:
+                vs.append({"tipo": "planta", "zona": zn, "nivel": niv[0]["nombre"], "nombre": f"PLANTA {niv[0]['nombre']} {zn}"})
+            vs.append({"tipo": "3d", "zona": zn, "nombre": f"VISTA 3D {zn}", "escala": 200})
+            laminas.append({"titulo": f"FUNDACIONES {zn}", "vistas": vs})
+            vs = []
+            if len(niv) > 1:
+                vs.append({"tipo": "planta", "zona": zn, "nivel": niv[-1]["nombre"], "nombre": f"PLANTA {niv[-1]['nombre']} {zn}"})
+            vs += [{"tipo": "elevacion", "zona": zn, "direccion": "S", "nombre": f"ELEVACIÓN SUR {zn}"},
+                   {"tipo": "elevacion", "zona": zn, "direccion": "E", "nombre": f"ELEVACIÓN ESTE {zn}"}]
+            laminas.append({"titulo": f"ESTRUCTURA {zn}", "vistas": vs})
+    for k, la in enumerate(laminas, 1):
+        la["numero"] = f"{rot['prefijo']}{100 + k}"
+    return {"rotulo": rot, "opciones": dict(OPCIONES_DEF), "laminas": laminas}
+
+
+def _v_bonsai(c: dict) -> dict:
+    esc = re.sub(r"[^0-9]", "", (c.get("escala") or "1:100").split(":")[-1]) or "100"
+    return {"tipo": "bonsai", "camara": c["nombre"], "nombre": c["nombre"], "escala": int(esc)}
+
+
+def leer_config(d: Path) -> dict:
+    p = carpeta(d) / "config.json"
+    if p.is_file():
+        return json.loads(p.read_text(encoding="utf-8"))
+    inf = estado(d)["info"]
+    return config_inicial(inf) if inf else {"rotulo": {}, "opciones": dict(OPCIONES_DEF), "laminas": []}
+
+
+def guardar_config(d: Path, cfg: dict) -> dict:
+    _escribir(carpeta(d) / "config.json", json.dumps(cfg, ensure_ascii=False))
+    return cfg
+
+
+# ------------------------------------------------------------------------------------------- dibujo
+def _clave(d: Path, v: dict, op: dict) -> str:
+    st = ruta_ifc(d).stat()
+    txt = json.dumps([v, op, st.st_size, st.st_mtime, 3], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha1(txt.encode()).hexdigest()[:20]
+
+
+def dibujar_vista(d: Path, v: dict, opciones: dict | None = None) -> dict:
+    """Vista dibujada (con caché en ifc/vistas): {svg, ancho_mm, alto_mm, escala, info}."""
+    if not ruta_ifc(d).is_file():
+        raise ValueError("Sube primero el modelo IFC")
+    op = {**OPCIONES_DEF, **(opciones or {}), **(v.get("opciones") or {})}
+    cache = carpeta(d) / "vistas"
+    cache.mkdir(exist_ok=True)
+    p = cache / f"{_clave(d, {k: x for k, x in v.items() if k != 'opciones'}, op)}.json"
+    if p.is_file():
+        return json.loads(p.read_text(encoding="utf-8"))
+    r = motor.dibujar(str(ruta_ifc(d)), v, op)
+    r = {k: r[k] for k in ("svg", "ancho_mm", "alto_mm", "escala", "info")}
+    r["sin_escala"] = v.get("tipo") == "3d" or "3D" in (v.get("nombre") or "").upper()
+    _escribir(p, json.dumps(r, ensure_ascii=False))
+    return r
+
+
+def vista_png(d: Path, v: dict, opciones: dict | None = None) -> bytes:
+    with _candado(d):
+        r = dibujar_vista(d, v, opciones)
+    return lamina.a_png(r["svg"], 1400)
+
+
+def _datos_lamina(cfg: dict, la: dict) -> dict:
+    rot = dict(cfg.get("rotulo") or {})
+    for k in ("notas_acero", "notas_hormigon"):
+        if isinstance(rot.get(k), str):
+            rot[k] = [x.strip() for x in rot[k].splitlines() if x.strip()]
+    rot["titulo"] = la.get("titulo") or ""
+    rot["numero"] = la.get("numero") or ""
+    if la.get("sin_notas"):
+        rot["notas_acero"], rot["notas_hormigon"] = [], []
+    return rot
+
+
+def generar_en_fondo(d: Path, empresa: dict, indices: list[int] | None = None) -> None:
+    clave = str(d)
+    if (AVANCE.get(clave) or {}).get("listo") is False:
+        raise ValueError("Ya hay una generación en curso")
+    cfg = leer_config(d)
+    las = cfg.get("laminas") or []
+    sel = [i for i in (indices if indices is not None else range(len(las))) if 0 <= i < len(las)]
+    if not sel:
+        raise ValueError("No hay láminas para generar")
+    AVANCE[clave] = {"pct": 0, "etapa": "Preparando", "listo": False}
+
+    def tarea():
+        try:
+            sal = carpeta(d) / "salida"
+            sal.mkdir(exist_ok=True)
+            total = sum(len(las[i].get("vistas") or []) for i in sel) + len(sel)
+            hecho = 0
+            for i in sel:
+                la = las[i]
+                vs = []
+                for v in la.get("vistas") or []:
+                    AVANCE[clave] = {"pct": round(100 * hecho / total), "listo": False,
+                                     "etapa": f"Lámina {la.get('numero', i + 1)}: dibujando «{v.get('nombre') or v.get('tipo')}»"}
+                    with _candado(d):
+                        vs.append(dibujar_vista(d, v, cfg.get("opciones")))
+                    hecho += 1
+                AVANCE[clave] = {"pct": round(100 * hecho / total), "listo": False, "etapa": f"Lámina {la.get('numero', i + 1)}: armando A1"}
+                svg, inf = lamina.componer(vs, _datos_lamina(cfg, la), empresa)
+                _escribir(sal / f"lamina_{i:02d}.svg", svg)
+                _escribir(sal / f"lamina_{i:02d}.png", lamina.a_png(svg, 2000))
+                _escribir(sal / f"lamina_{i:02d}.json", json.dumps({**inf, "numero": la.get("numero"), "titulo": la.get("titulo")},
+                                                                  ensure_ascii=False))
+                hecho += 1
+            AVANCE[clave] = {"pct": 99, "etapa": "Uniendo el PDF", "listo": False}
+            # el PDF junta todas las láminas vigentes (en orden), también las generadas antes
+            svgs = [p.read_text(encoding="utf-8") for k, p in sorted((int(p.stem.split("_")[1]), p) for p in sal.glob("lamina_*.svg"))
+                    if k < len(las)]
+            _escribir(sal / "planos.pdf", lamina.a_pdf(svgs))
+            AVANCE[clave] = {"pct": 100, "etapa": f"Listo: {len(sel)} lámina(s)", "listo": True}
+        except Exception as e:                                 # noqa: BLE001
+            traceback.print_exc()
+            AVANCE[clave] = {"pct": None, "etapa": "", "error": str(e), "listo": True}
+    threading.Thread(target=tarea, daemon=True).start()
+
+
+def lamina_archivo(d: Path, i: int, ext: str) -> Path:
+    return carpeta(d) / "salida" / f"lamina_{i:02d}.{ext}"
+
+
+def limpiar_salida(d: Path, n_laminas: int) -> None:
+    """Quita las láminas generadas que ya no existen en la configuración."""
+    sal = carpeta(d) / "salida"
+    if not sal.is_dir():
+        return
+    for p in sal.glob("lamina_*.*"):
+        try:
+            if int(p.stem.split("_")[1]) >= n_laminas:
+                p.unlink()
+        except ValueError:
+            pass

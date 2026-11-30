@@ -27,6 +27,10 @@ ENV PATH="/opt/libredwg/bin:${PATH}" \
 
 WORKDIR /srv
 COPY parser/ parser/
+# cairo (láminas SVG → PDF/PNG de la pestaña Planos IFC) y fuentes tipo Arial
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libcairo2 fonts-liberation fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/*
 COPY app/requirements.txt app/requirements.txt
 RUN pip install --no-cache-dir ./parser -r app/requirements.txt
 

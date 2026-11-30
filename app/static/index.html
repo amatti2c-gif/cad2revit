@@ -36,6 +36,7 @@
     <button data-tab="fundaciones">7 · Fundaciones</button>
     <button data-tab="secundarios">8 · Elementos secundarios</button>
     <button data-tab="memoria">9 · Memoria de cálculo</button>
+    <button data-tab="planosifc">10 · Planos IFC</button>
     <span id="badge-errores" class="badge oculto" hidden></span>
   </nav>
 
@@ -870,6 +871,71 @@
           <span class="acciones"><button class="sec" id="btn-mc-todo">Marcar todo</button></span></div>
         <div id="mc-capitulos" class="mc-capitulos"></div>
         <div id="mc-estado" class="tenue"></div>
+      </div>
+    </section>
+
+    <!-- ======================= PLANOS DESDE IFC (Bonsai) ======================= -->
+    <section id="tab-planosifc" class="tab">
+      <div class="panel">
+        <div class="panel-tit"><span>Modelo IFC (Bonsai / BlenderBIM)</span>
+          <span class="acciones"><label class="link">Subir IFC<input id="inp-pifc" type="file" accept=".ifc" hidden></label></span></div>
+        <p class="tenue">Láminas A1 de estructuras dibujadas desde el modelo IFC con ifcopenshell (sin Blender ni Revit): plantas de
+          niveles, elevaciones, cortes por eje, vista 3D y detalles en planta y en sección, con ejes y sus burbujas, cotas encadenadas
+          y totales, niveles y etiquetas de los perfiles. Si el IFC trae cámaras de Bonsai, se proponen sus láminas; puedes agregar o
+          quitar vistas y láminas. El rótulo usa el logo y los datos de la empresa (pestaña 9).</p>
+        <div id="pifc-info" class="tenue">Sin modelo IFC.</div>
+        <div id="pifc-avance" class="sap-avance oculto"><div class="sap-avance-barra"><div id="pifc-avance-relleno" class="relleno-avance"></div></div>
+          <span id="pifc-avance-txt"></span></div>
+      </div>
+      <div class="sap-cols">
+        <div class="panel"><div class="panel-tit"><span>Rótulo (común a las láminas)</span></div>
+          <div class="sap-form pifc-form">
+            <label>Proyecto <input data-pifc-rot="proyecto" placeholder="EDIFICIO ..."></label>
+            <label>Número de proyecto <input data-pifc-rot="numero_proyecto"></label>
+            <label>Fecha <input data-pifc-rot="fecha"></label>
+            <label>Dibujado por <input data-pifc-rot="dibujo"></label>
+            <label>Comprobado por <input data-pifc-rot="reviso"></label>
+            <label>Propietario <input data-pifc-rot="propietario"></label>
+            <label>Autorizado por <input data-pifc-rot="autoriza"></label>
+            <label>Prefijo de las láminas <input data-pifc-rot="prefijo" placeholder="E-"></label>
+          </div>
+          <div class="mc-sub">Revisiones</div>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="pifc-revisiones"></table></div>
+          <button class="sec" id="btn-pifc-rev">+ Agregar revisión</button>
+          <div class="mc-sub">Notas generales: estructuras metálicas (una por línea)</div>
+          <textarea id="pifc-notas-acero" rows="5" data-pifc-rot="notas_acero"></textarea>
+          <div class="mc-sub">Notas generales: hormigón armado (una por línea)</div>
+          <textarea id="pifc-notas-hormigon" rows="5" data-pifc-rot="notas_hormigon"></textarea>
+        </div>
+        <div class="panel"><div class="panel-tit"><span>Anotaciones (todas las vistas)</span></div>
+          <p class="tenue">Cada vista puede cambiarlas en su fila (⚙).</p>
+          <div id="pifc-opciones" class="pifc-opciones"></div>
+          <div class="panel-tit" style="margin-top:14px"><span>Agregar vista</span></div>
+          <div class="sap-form pifc-form">
+            <label>Lámina <select id="pifc-n-lamina"></select></label>
+            <label>Tipo <select id="pifc-n-tipo">
+              <option value="planta">Planta de nivel</option><option value="elevacion">Elevación</option>
+              <option value="corte">Corte / elevación de eje</option><option value="3d">Vista 3D</option>
+              <option value="detalle_planta">Detalle en planta</option><option value="detalle_seccion">Detalle en sección</option>
+              <option value="bonsai">Cámara de Bonsai</option></select></label>
+            <div id="pifc-n-campos" class="sap-form"></div>
+            <label>Nombre <input id="pifc-n-nombre" placeholder="automático"></label>
+            <label>Escala 1: <input id="pifc-n-escala" type="number" min="1" step="1" placeholder="automática"></label>
+          </div>
+          <div class="fila-sap"><button class="sec" id="btn-pifc-previa">Vista previa</button>
+            <button class="pri" id="btn-pifc-agregar">+ Agregar a la lámina</button></div>
+        </div>
+      </div>
+      <div class="panel"><div class="panel-tit"><span>Láminas A1</span>
+          <span class="acciones"><button class="sec" id="btn-pifc-lamina">+ Lámina</button>
+            <button class="sec" id="btn-pifc-auto">Propuesta automática</button>
+            <button class="pri" id="btn-pifc-generar">▶ Generar todas</button>
+            <a class="link oculto" id="lnk-pifc-pdf" href="#" download>⬇ PDF de las láminas</a></span></div>
+        <div id="pifc-laminas"></div>
+      </div>
+      <div class="panel" id="pifc-previa-panel"><div class="panel-tit"><span id="pifc-previa-tit">Vista previa</span>
+          <span class="acciones"><a class="link oculto" id="lnk-pifc-previa" target="_blank">Abrir en otra pestaña</a></span></div>
+        <div id="pifc-previa" class="pifc-previa tenue">Elige «Vista previa» en una vista o «Ver» en una lámina generada.</div>
       </div>
     </section>
 

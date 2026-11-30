@@ -68,6 +68,7 @@ function irA(tab) {
   if (tab === "fundaciones") intentar(cargarFundacion);
   if (tab === "secundarios") intentar(() => cargarCostaneras());
   if (tab === "memoria") intentar(cargarMemoria);
+  if (tab === "planosifc") intentar(cargarPlanosIfc);
 }
 $$(".pestanas button").forEach(b => b.addEventListener("click", () => irA(b.dataset.tab)));
 
@@ -4832,3 +4833,251 @@ const COMUNAS = {
     toast(`${sel.value}: zona sísmica ${c.zona}` + (c.v != null ? `, V = ${c.v} m/s` : "; el viento queda como estaba (confírmalo)"));
   });
 })();
+
+
+// ------------------------------------------------------------------ pestaña 10: planos A1 desde un IFC de Bonsai
+const pifc = { estado: null, cfg: null, tGuardar: null, tAvance: null };
+const PIFC_OPC = [["ejes", "Ejes con burbuja"], ["cotas", "Cotas entre ejes / de detalle"], ["niveles", "Niveles (elevaciones y cortes)"],
+  ["etiquetas", "Etiquetas de elementos"], ["solo_ejes_con_pilares", "Solo ejes principales (con pilares)"],
+  ["armaduras", "Armaduras (siempre en detalles)"], ["titulo", "Título y escala de la vista"]];
+const PIFC_TIPO = { planta: "Planta", elevacion: "Elevación", corte: "Corte de eje", "3d": "Vista 3D", detalle_planta: "Detalle en planta",
+  detalle_seccion: "Detalle en sección", bonsai: "Cámara Bonsai" };
+
+async function cargarPlanosIfc() {
+  if (!estado.proyecto) return;
+  pifc.estado = await api("GET", P("/ifc"));
+  pifc.cfg = await api("GET", P("/ifc/config"));
+  pifcPintarTodo();
+  pifcSeguirAvance();
+}
+
+function pifcInfo() { return pifc.estado?.info || { niveles: [], ejes: [], zonas: [], camaras: [], detalle: [] }; }
+
+function pifcPintarTodo() {
+  const e = pifc.estado, inf = e?.info;
+  $("#pifc-info").textContent = !e?.ifc ? "Sin modelo IFC: súbelo con «Subir IFC»." :
+    `${e.ifc.nombre} (${(e.ifc.bytes / 1048576).toFixed(1)} MB)` + (inf ? ` · ${inf.schema} · ${inf.niveles.length} niveles · ` +
+      `${new Set(inf.ejes.map(x => x.tag)).size} ejes · zonas: ${inf.zonas.map(z => z.nombre).join(", ") || "—"} · ` +
+      `${inf.camaras.length} cámaras de Bonsai · ` + Object.entries(inf.elementos || {}).slice(0, 6).map(([k, v]) => `${v} ${k.replace("Ifc", "")}`).join(", ")
+      : " · leyendo el modelo…");
+  const rot = pifc.cfg?.rotulo || {};
+  $$("[data-pifc-rot]").forEach(el => { el.value = rot[el.dataset.pifcRot] ?? ""; });
+  pifcRevisiones();
+  const op = pifc.cfg?.opciones || {};
+  $("#pifc-opciones").replaceChildren(...PIFC_OPC.map(([k, t]) => h("label", {},
+    h("input", { type: "checkbox", checked: op[k] !== false && (op[k] || ["ejes", "cotas", "niveles", "etiquetas", "titulo"].includes(k)),
+      onchange: ev => { pifc.cfg.opciones = { ...(pifc.cfg.opciones || {}), [k]: ev.target.checked }; pifcGuardar(); } }), " " + t)));
+  pifcCampos();
+  pifcLaminas();
+  const pdf = $("#lnk-pifc-pdf");
+  pdf.classList.toggle("oculto", !e?.pdf);
+  pdf.href = P("/ifc/planos.pdf") + `?t=${Date.now()}`;
+}
+
+function pifcRevisiones() {
+  const revs = pifc.cfg.rotulo.revisiones = pifc.cfg.rotulo.revisiones || [];
+  const t = $("#pifc-revisiones");
+  t.replaceChildren(h("tr", {}, h("th", {}, "N.º"), h("th", {}, "Descripción"), h("th", {}, "Fecha"), h("th", {})),
+    ...revs.map((r, i) => h("tr", {},
+      ...["n", "descripcion", "fecha"].map(k => h("td", {}, h("input", { value: r[k] || "", style: k === "descripcion" ? "width:240px" : k === "fecha" ? "width:110px" : "width:50px",
+        onchange: ev => { r[k] = ev.target.value; pifcGuardar(); } }))),
+      h("td", {}, h("button", { class: "sec", onclick: () => { revs.splice(i, 1); pifcRevisiones(); pifcGuardar(); } }, "✕")))));
+}
+
+function pifcGuardar() {
+  clearTimeout(pifc.tGuardar);
+  pifc.tGuardar = setTimeout(() => intentar(() => api("PUT", P("/ifc/config"), pifc.cfg)), 500);
+}
+
+// --- campos del formulario «Agregar vista» según el tipo
+function pifcCampos() {
+  const inf = pifcInfo(), tipo = $("#pifc-n-tipo").value;
+  const sel = (id, txt, ops) => h("label", {}, txt, h("select", { id }, ...ops.map(([v, t]) => h("option", { value: v }, t))));
+  const inp = (id, txt, ph) => h("label", {}, txt, h("input", { id, placeholder: ph || "" }));
+  const zonas = inf.zonas.map(z => [z.nombre, z.nombre]);
+  const c = [];
+  if (["planta", "elevacion", "corte", "3d"].includes(tipo)) c.push(sel("pifc-n-zona", "Zona / módulo", zonas.length ? zonas : [["", "todo"]]));
+  if (tipo === "planta") {
+    c.push(sel("pifc-n-nivel", "Nivel", inf.niveles.map(n => [n.nombre, `${n.nombre} (${n.z >= 0 ? "+" : ""}${n.z.toFixed(2)})`])));
+    c.push(inp("pifc-n-corte", "Altura del corte sobre el nivel (m)", "1.0"));
+  }
+  if (tipo === "elevacion") c.push(sel("pifc-n-dir", "Mirando hacia", [["S", "el norte (elevación sur)"], ["N", "el sur (elevación norte)"], ["E", "el oeste (elevación este)"], ["O", "el este (elevación oeste)"]]));
+  if (tipo === "corte") {
+    const tags = [...new Set(inf.ejes.map(x => x.tag))];
+    c.push(sel("pifc-n-eje", "Eje", tags.map(t => [t, t])));
+    c.push(sel("pifc-n-sentido", "Sentido", [["+", "normal"], ["-", "invertido"]]));
+    c.push(inp("pifc-n-prof", "Profundidad visible (m)", "3.0"));
+  }
+  if (tipo === "3d") c.push(sel("pifc-n-dir", "Desde", [["SO", "suroeste"], ["SE", "sureste"], ["NE", "noreste"], ["NO", "noroeste"]]));
+  if (tipo.startsWith("detalle")) {
+    c.push(sel("pifc-n-elem", "Elemento", (inf.detalle || []).map(d => [d.guid,
+      `${d.zona ? d.zona + " · " : ""}${d.clase.replace("Ifc", "")}: ${d.nombre} (${d.medidas.map(x => x.toFixed(2)).join("×")} m)`])));
+    c.push(inp("pifc-n-margen", "Margen alrededor (m)", "0.25"));
+    if (tipo === "detalle_seccion") c.push(sel("pifc-n-dir", "Corte paralelo a", [["X", "X"], ["Y", "Y"]]));
+  }
+  if (tipo === "bonsai") c.push(sel("pifc-n-cam", "Cámara", inf.camaras.map(k => [k.nombre, `${k.nombre} (${k.escala})`])));
+  $("#pifc-n-campos").replaceChildren(...c);
+  const las = pifc.cfg?.laminas || [];
+  const ls = $("#pifc-n-lamina"), ant = ls.value;
+  ls.replaceChildren(...las.map((l, i) => h("option", { value: i }, `${l.numero || i + 1} · ${l.titulo || ""}`)));
+  if (ant && +ant < las.length) ls.value = ant;
+}
+$("#pifc-n-tipo")?.addEventListener("change", pifcCampos);
+
+function pifcNuevaVista() {
+  const tipo = $("#pifc-n-tipo").value, val = id => $(`#${id}`)?.value ?? "";
+  const v = { tipo };
+  if (val("pifc-n-zona")) v.zona = val("pifc-n-zona");
+  if (tipo === "planta") { v.nivel = val("pifc-n-nivel"); if (val("pifc-n-corte")) v.corte = +val("pifc-n-corte"); }
+  if (tipo === "elevacion" || tipo === "3d" || tipo === "detalle_seccion") v.direccion = val("pifc-n-dir");
+  if (tipo === "corte") { v.eje = val("pifc-n-eje"); v.sentido = val("pifc-n-sentido"); if (val("pifc-n-prof")) v.profundidad = +val("pifc-n-prof"); }
+  if (tipo.startsWith("detalle")) { v.elemento = val("pifc-n-elem"); if (val("pifc-n-margen")) v.margen = +val("pifc-n-margen"); }
+  if (tipo === "bonsai") v.camara = val("pifc-n-cam");
+  if (+val("pifc-n-escala") > 0) v.escala = +val("pifc-n-escala");
+  const det = (pifcInfo().detalle || []).find(d => d.guid === v.elemento);
+  const dirTxt = { S: "SUR", N: "NORTE", E: "ESTE", O: "OESTE" };
+  v.nombre = val("pifc-n-nombre").trim() || {
+    planta: `PLANTA ${v.nivel || ""} ${v.zona || ""}`, elevacion: `ELEVACIÓN ${dirTxt[v.direccion] || ""} ${v.zona || ""}`,
+    corte: `CORTE EJE ${v.eje} ${v.zona || ""}`, "3d": `VISTA 3D ${v.zona || ""}`, bonsai: v.camara,
+    detalle_planta: `DETALLE ${det ? det.nombre : ""} (PLANTA)`, detalle_seccion: `DETALLE ${det ? det.nombre : ""} (SECCIÓN)`,
+  }[tipo].replace(/\s+/g, " ").trim().toUpperCase();
+  return v;
+}
+
+async function pifcPrevia(v, titulo) {
+  const caja = $("#pifc-previa");
+  caja.replaceChildren("Dibujando la vista con ifcopenshell… (de 10 s a 1 min la primera vez; después queda en caché)");
+  $("#pifc-previa-tit").textContent = `Vista previa: ${titulo || v.nombre}`;
+  $("#pifc-previa-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+  const r = await fetch(P("/ifc/vista"), { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ vista: v, opciones: pifc.cfg?.opciones || {} }) });
+  if (!r.ok) { const d = await r.json().catch(() => ({})); caja.replaceChildren(""); throw new Error(d.detail || `Error ${r.status}`); }
+  const url = URL.createObjectURL(await r.blob());
+  caja.replaceChildren(h("img", { src: url, alt: v.nombre }));
+  const a = $("#lnk-pifc-previa"); a.href = url; a.classList.remove("oculto");
+}
+$("#btn-pifc-previa")?.addEventListener("click", () => intentar(() => pifcPrevia(pifcNuevaVista())));
+$("#btn-pifc-agregar")?.addEventListener("click", () => {
+  const las = pifc.cfg.laminas;
+  if (!las.length) pifcAgregarLamina();
+  const i = +($("#pifc-n-lamina").value || 0);
+  (las[i].vistas = las[i].vistas || []).push(pifcNuevaVista());
+  pifcLaminas(); pifcGuardar(); toast(`Vista agregada a la lámina ${las[i].numero}`);
+});
+
+function pifcAgregarLamina() {
+  const las = pifc.cfg.laminas = pifc.cfg.laminas || [];
+  const pre = pifc.cfg.rotulo?.prefijo ?? "E-";
+  las.push({ numero: `${pre}${101 + las.length}`, titulo: "NUEVA LÁMINA", vistas: [] });
+  pifcLaminas(); pifcCampos(); pifcGuardar();
+}
+$("#btn-pifc-lamina")?.addEventListener("click", pifcAgregarLamina);
+$("#btn-pifc-auto")?.addEventListener("click", () => intentar(async () => {
+  if (!confirm("¿Reemplazar las láminas por la propuesta automática? Se pierden las vistas agregadas a mano.")) return;
+  pifc.cfg = await api("DELETE", P("/ifc/config"));
+  pifcPintarTodo();
+}));
+
+function pifcLaminas() {
+  const las = pifc.cfg?.laminas || [], gen = new Set(pifc.estado?.laminas_generadas || []);
+  const mover = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; pifcLaminas(); pifcGuardar(); };
+  $("#pifc-laminas").replaceChildren(...(las.length ? las.map((la, i) => {
+    const hecha = gen.has(`lamina_${String(i).padStart(2, "0")}`);
+    const vistas = (la.vistas = la.vistas || []).map((v, j) => {
+      const opv = h("div", { class: "opv oculto" }, ...PIFC_OPC.map(([k, t]) => {
+        const glob = (pifc.cfg.opciones || {})[k], val = v.opciones?.[k] ?? (glob ?? ["ejes", "cotas", "niveles", "etiquetas", "titulo"].includes(k));
+        return h("label", {}, h("input", { type: "checkbox", checked: !!val,
+          onchange: ev => { v.opciones = { ...(v.opciones || {}), [k]: ev.target.checked }; pifcGuardar(); } }), " " + t);
+      }));
+      const det = [v.zona, v.nivel, v.eje && `eje ${v.eje}`, v.direccion, v.camara && v.tipo !== "bonsai" ? v.camara : null].filter(Boolean).join(" · ");
+      return h("li", {},
+        h("span", {}, `${j + 1}.`), h("strong", {}, PIFC_TIPO[v.tipo] || v.tipo),
+        h("input", { class: "nom", value: v.nombre || "", onchange: ev => { v.nombre = ev.target.value; pifcGuardar(); } }),
+        h("span", {}, "1:"), h("input", { class: "esc", type: "number", min: 1, value: v.escala || "", placeholder: v.tipo.startsWith("detalle") ? "10" : "100",
+          onchange: ev => { v.escala = +ev.target.value || undefined; pifcGuardar(); } }),
+        h("span", { class: "det" }, det),
+        h("button", { class: "sec", title: "Vista previa", onclick: () => intentar(() => pifcPrevia(v)) }, "👁"),
+        h("button", { class: "sec", title: "Anotaciones de esta vista", onclick: () => opv.classList.toggle("oculto") }, "⚙"),
+        h("button", { class: "sec", title: "Subir", onclick: () => mover(la.vistas, j, -1) }, "↑"),
+        h("button", { class: "sec", title: "Bajar", onclick: () => mover(la.vistas, j, 1) }, "↓"),
+        h("button", { class: "sec", title: "Quitar la vista", onclick: () => { la.vistas.splice(j, 1); pifcLaminas(); pifcGuardar(); } }, "✕"),
+        opv);
+    });
+    const png = P(`/ifc/lamina/${i}.png`) + `?t=${Date.now()}`;
+    return h("div", { class: "pifc-lamina" },
+      h("div", { class: "pifc-lamina-cab" },
+        h("input", { class: "num", value: la.numero || "", onchange: ev => { la.numero = ev.target.value; pifcGuardar(); pifcCampos(); } }),
+        h("input", { class: "tit", value: la.titulo || "", onchange: ev => { la.titulo = ev.target.value; pifcGuardar(); pifcCampos(); } }),
+        h("label", { class: "tenue" }, h("input", { type: "checkbox", checked: !!la.sin_notas, onchange: ev => { la.sin_notas = ev.target.checked; pifcGuardar(); } }), " sin notas generales"),
+        h("button", { class: "pri", onclick: () => pifcGenerar([i]) }, "▶ Generar"),
+        hecha ? h("img", { class: "pifc-mini", src: png, alt: `Lámina ${la.numero}`, onclick: () => {
+          $("#pifc-previa").replaceChildren(h("img", { src: png, alt: la.numero }));
+          $("#pifc-previa-tit").textContent = `Lámina ${la.numero} · ${la.titulo}`;
+          const a = $("#lnk-pifc-previa"); a.href = P(`/ifc/lamina/${i}.svg`); a.classList.remove("oculto");
+          $("#pifc-previa-panel").scrollIntoView({ behavior: "smooth" });
+        } }) : null,
+        hecha ? h("a", { class: "link", href: P(`/ifc/lamina/${i}.pdf`) }, "PDF") : null,
+        h("button", { class: "sec", title: "Subir", onclick: () => mover(las, i, -1) }, "↑"),
+        h("button", { class: "sec", title: "Bajar", onclick: () => mover(las, i, 1) }, "↓"),
+        h("button", { class: "sec", title: "Eliminar la lámina", onclick: () => {
+          if (!confirm(`¿Eliminar la lámina ${la.numero}?`)) return;
+          las.splice(i, 1); pifcLaminas(); pifcCampos(); pifcGuardar(); } }, "✕")),
+      h("ul", { class: "pifc-vistas" }, ...vistas),
+      la.vistas.length ? null : h("p", { class: "tenue" }, "Sin vistas: agrégalas con «Agregar vista»."));
+  }) : [h("p", { class: "tenue" }, pifc.estado?.ifc ? "Sin láminas: agrega una o usa la propuesta automática." : "Sube un IFC para empezar.")]));
+}
+
+async function pifcGenerar(indices) {
+  clearTimeout(pifc.tGuardar);
+  await intentar(async () => {
+    await api("PUT", P("/ifc/config"), pifc.cfg);
+    await api("POST", P("/ifc/generar"), { indices });
+    pifcSeguirAvance();
+  });
+}
+$("#btn-pifc-generar")?.addEventListener("click", () => pifcGenerar(null));
+
+function pifcSeguirAvance() {
+  clearTimeout(pifc.tAvance);
+  const pid = estado.proyecto;
+  const paso = async () => {
+    if (estado.proyecto !== pid) return;
+    const e = await api("GET", P("/ifc")).catch(() => null);
+    const a = e?.avance, caja = $("#pifc-avance");
+    if (!a) { caja.classList.add("oculto"); return; }
+    caja.classList.toggle("oculto", !!a.listo && !a.error);
+    $("#pifc-avance-relleno").style.width = `${a.pct ?? 0}%`;
+    $("#pifc-avance-txt").textContent = a.error ? `Error: ${a.error}` : `${a.pct ?? 0} % · ${a.etapa}`;
+    if (!a.listo) { pifc.tAvance = setTimeout(paso, 1500); return; }
+    const antes = JSON.stringify([pifc.estado?.info ? 1 : 0, pifc.estado?.laminas_generadas, pifc.estado?.pdf]);
+    pifc.estado = e;
+    if (antes !== JSON.stringify([e.info ? 1 : 0, e.laminas_generadas, e.pdf])) {
+      if (!pifc.cfg?.laminas?.length && e.info) pifc.cfg = await api("GET", P("/ifc/config"));
+      pifcPintarTodo();
+      if (a.etapa?.startsWith("Listo")) toast(a.etapa);
+    }
+  };
+  paso();
+}
+
+$$("[data-pifc-rot]").forEach(el => el.addEventListener("change", () => {
+  if (!pifc.cfg) return;
+  pifc.cfg.rotulo = { ...(pifc.cfg.rotulo || {}), [el.dataset.pifcRot]: el.value };
+  pifcGuardar();
+}));
+$("#btn-pifc-rev")?.addEventListener("click", () => {
+  if (!pifc.cfg) return;
+  const revs = pifc.cfg.rotulo.revisiones = pifc.cfg.rotulo.revisiones || [];
+  revs.push({ n: String(revs.length), descripcion: "", fecha: new Date().toLocaleDateString("es-CL") });
+  pifcRevisiones(); pifcGuardar();
+});
+$("#inp-pifc")?.addEventListener("change", ev => intentar(async () => {
+  const f = ev.target.files[0];
+  ev.target.value = "";
+  if (!f) return;
+  const fd = new FormData(); fd.append("archivo", f);
+  $("#pifc-info").textContent = `Subiendo ${f.name}…`;
+  pifc.estado = await api("POST", P("/ifc"), fd);
+  pifcPintarTodo();
+  pifcSeguirAvance();
+}));
