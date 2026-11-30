@@ -2900,6 +2900,21 @@ def ifc_estado(pid: str):
     return _planos_ifc().estado(_proyecto(pid))
 
 
+@app.get("/api/proyectos/{pid}/ifc/malla")
+def ifc_malla(pid: str):
+    """Malla liviana del modelo (sin armaduras ni pernos) para la vista preliminar 3D: binario comprimido con gzip."""
+    import gzip
+    d = _proyecto(pid)
+    p = Path(str(_planos_ifc().ruta_ifc(d)) + ".malla.bin")
+    if not p.is_file():
+        raise HTTPException(404, "La vista preliminar aún no está lista")
+    gz = p.with_name(p.name + ".gz")
+    if not gz.is_file() or gz.stat().st_mtime < p.stat().st_mtime:
+        gz.write_bytes(gzip.compress(p.read_bytes(), 5))
+    return Response(gz.read_bytes(), media_type="application/octet-stream",
+                    headers={"Content-Encoding": "gzip", "Cache-Control": "no-store"})
+
+
 @app.get("/api/proyectos/{pid}/ifc/config")
 def ifc_config(pid: str):
     return _planos_ifc().leer_config(_proyecto(pid))

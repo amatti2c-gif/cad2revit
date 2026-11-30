@@ -410,5 +410,15 @@ tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
 .pifc-vistas .opv { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; padding-left: 24px; font-size: 12px; }
 .pifc-previa { overflow: auto; max-height: 80vh; text-align: center; }
 .pifc-previa img { max-width: 100%; border: 1px solid var(--borde); background: #fff; }
+.pifc-prev { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; }
+@media (max-width: 900px) { .pifc-prev { grid-template-columns: 1fr; } }
+.pifc-prev-3d { height: 460px; border: 1px solid var(--borde); border-radius: var(--radio); background: #f4f6f9; position: relative; overflow: hidden; }
+.pifc-prev-3d canvas { width: 100% !important; height: 100% !important; display: block; }
+.pifc-prev-3d p { padding: 16px; }
+.pifc-est-resumen { font-size: 14px; margin-bottom: 8px; }
+.pifc-est { display: flex; gap: 8px; align-items: flex-start; padding: 6px 4px; border-bottom: 1px solid var(--borde); font-size: 13px; cursor: pointer; }
+.pifc-est:hover { background: #f1f4f8; }
+.pifc-est .muestra { width: 14px; height: 14px; border-radius: 3px; flex: none; margin-top: 3px; }
+.pifc-est .det { color: var(--tenue); font-size: 12px; }
 .pifc-mini { max-width: 180px; border: 1px solid var(--borde); cursor: zoom-in; background: #fff; }
 .pifc-notas textarea { width: 100%; font-size: 12px; }

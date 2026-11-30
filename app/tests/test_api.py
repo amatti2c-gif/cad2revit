@@ -723,6 +723,11 @@ def test_planos_ifc(cliente, tmp_path):
     assert [n["z"] for n in inf["niveles"]] == [0.0, 3.0, 6.0]               # convertido a metros
     assert {x["tag"] for x in inf["ejes"]} >= {"1", "4", "A", "C"}
     assert any(d["clase"] == "IfcFooting" for d in inf["detalle"])
+    # vista preliminar: una estructura independiente y su malla liviana
+    assert [z["nombre"] for z in inf["estructuras"]] == ["ESTRUCTURA"] and inf["estructuras"][0]["n"] > 50
+    assert e["avance"]["etapa"].startswith("Modelo leído: 1 estructura")
+    m = cliente.get(f"/api/proyectos/{pid}/ifc/malla")
+    assert m.status_code == 200 and m.content[:4] == b"MALL"
     cfg = cliente.get(f"/api/proyectos/{pid}/ifc/config").json()
     assert cfg["laminas"] and all(la["vistas"] for la in cfg["laminas"])
     # vista previa de un detalle de zapata en sección

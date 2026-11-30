@@ -4844,7 +4844,7 @@ const COMUNAS = {
 
 
 // ------------------------------------------------------------------ pestaña 10: planos A1 desde un IFC de Bonsai
-const pifc = { estado: null, cfg: null, tGuardar: null, tAvance: null };
+const pifc = { estado: null, cfg: null, tGuardar: null, tAvance: null, malla: null, mallaDe: null, visibles: null };
 const PIFC_OPC = [["ejes", "Ejes con burbuja"], ["cotas", "Cotas entre ejes / de detalle"], ["niveles", "Niveles (elevaciones y cortes)"],
   ["etiquetas", "Etiquetas de elementos"], ["solo_ejes_con_pilares", "Solo ejes principales (con pilares)"],
   ["armaduras", "Armaduras (siempre en detalles)"], ["titulo", "Título y escala de la vista"]];
@@ -4880,6 +4880,7 @@ function pifcPintarTodo() {
       onchange: ev => { pifc.cfg.opciones = { ...(pifc.cfg.opciones || {}), [k]: ev.target.checked }; pifcGuardar(); } }), " " + t)));
   pifcCampos();
   pifcLaminas();
+  pifcPreliminar();
   const pdf = $("#lnk-pifc-pdf");
   pdf.classList.toggle("oculto", !e?.pdf);
   pdf.href = P("/ifc/planos.pdf") + `?t=${Date.now()}`;
@@ -4899,6 +4900,40 @@ function pifcGuardar() {
   clearTimeout(pifc.tGuardar);
   pifc.tGuardar = setTimeout(() => intentar(() => api("PUT", P("/ifc/config"), pifc.cfg)), 500);
 }
+
+// --- vista preliminar 3D y estructuras independientes detectadas
+async function pifcPreliminar() {
+  const inf = pifc.estado?.info, caja = $("#pifc-prev-3d");
+  const ests = inf?.estructuras || [];
+  const nLam = (pifc.cfg?.laminas || []).length;
+  $("#pifc-est-resumen").replaceChildren(!inf ? "" : h("span", {},
+    h("strong", {}, `${ests.length} estructura${ests.length === 1 ? "" : "s"} independiente${ests.length === 1 ? "" : "s"}`),
+    ` · ${nLam} lámina${nLam === 1 ? "" : "s"} propuesta${nLam === 1 ? "" : "s"}` +
+    (inf.camaras?.length ? ` (desde ${inf.camaras.length} cámaras de Bonsai)` : "")));
+  const vis = pifc.visibles = pifc.visibles && pifc.visibles.size <= ests.length ? pifc.visibles : new Set(ests.map((_, k) => k));
+  const { COLORES_EST, mostrar, leerMalla, visibilidad, encuadrar } = await import("./visor_ifc.js");
+  const org = () => pifc.malla?.origen || [0, 0, 0];
+  const rel = z => ({ x0: z.x0 - org()[0], x1: z.x1 - org()[0], y0: z.y0 - org()[1], y1: z.y1 - org()[1], z0: z.z0 - org()[2], z1: z.z1 - org()[2] });
+  $("#pifc-est-lista").replaceChildren(...ests.map((z, k) => h("div", { class: "pifc-est", title: "Clic: acercar a esta estructura",
+      onclick: ev => { if (ev.target.tagName !== "INPUT") encuadrar(rel(z)); } },
+    h("input", { type: "checkbox", checked: vis.has(k), title: "Mostrar u ocultar",
+      onchange: ev => { ev.target.checked ? vis.add(k) : vis.delete(k); visibilidad(vis); } }),
+    h("span", { class: "muestra", style: `background:${COLORES_EST[k % COLORES_EST.length]}` }),
+    h("div", {}, h("strong", {}, z.nombre), h("div", { class: "det" },
+      `${(z.x1 - z.x0).toFixed(1)} × ${(z.y1 - z.y0).toFixed(1)} m en planta · alto ${(z.z1 - z.z0).toFixed(1)} m · ${z.n} elementos`),
+      h("div", { class: "det" }, Object.entries(z.clases || {}).slice(0, 5).map(([c, n]) => `${n} ${c.replace("Ifc", "")}`).join(", "))))));
+  if (!inf) { pifc.malla = null; return; }
+  const clave = `${estado.proyecto}|${pifc.estado.ifc?.nombre}|${pifc.estado.ifc?.bytes}|${ests.length}`;
+  if (pifc.mallaDe === clave) return;
+  caja.replaceChildren(h("p", { class: "tenue" }, "Cargando la vista preliminar…"));
+  const r = await fetch(P("/ifc/malla"));
+  if (!r.ok) { caja.replaceChildren(h("p", { class: "tenue" }, "La vista preliminar aún no está lista.")); return; }
+  pifc.malla = leerMalla(await r.arrayBuffer());
+  pifc.mallaDe = clave;
+  mostrar(caja, pifc.malla, inf.estructura_de || {}, vis);
+}
+$("#btn-pifc-prev-3d")?.addEventListener("click", () => import("./visor_ifc.js").then(m => m.encuadrar(null, "3d")));
+$("#btn-pifc-prev-planta")?.addEventListener("click", () => import("./visor_ifc.js").then(m => m.encuadrar(null, "planta")));
 
 // --- campos del formulario «Agregar vista» según el tipo
 function pifcCampos() {
@@ -5071,11 +5106,14 @@ function pifcSeguirAvance() {
     caja.classList.toggle("oculto", !!a.listo && !a.error);
     $("#pifc-avance-relleno").style.width = `${a.pct ?? 0}%`;
     $("#pifc-avance-txt").textContent = a.error ? `Error: ${a.error}` : `${a.pct ?? 0} % · ${a.etapa}`;
-    if (!a.listo) { pifc.tAvance = setTimeout(paso, 1500); return; }
+    if (!a.listo) {
+      $("#pifc-info").textContent = `${e.ifc?.nombre || "IFC"}: ${a.etapa}`;
+      pifc.tAvance = setTimeout(paso, 1500); return;
+    }
     const antes = JSON.stringify([pifc.estado?.info ? 1 : 0, pifc.estado?.laminas_generadas, pifc.estado?.pdf]);
     pifc.estado = e;
     if (antes !== JSON.stringify([e.info ? 1 : 0, e.laminas_generadas, e.pdf])) {
-      if (!pifc.cfg?.laminas?.length && e.info) pifc.cfg = await api("GET", P("/ifc/config"));
+      if (e.info) pifc.cfg = await api("GET", P("/ifc/config"));        // la propuesta depende de las estructuras
       pifcPintarTodo();
       if (a.etapa?.startsWith("Listo")) toast(a.etapa);
     }

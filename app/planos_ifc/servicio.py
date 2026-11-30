@@ -65,11 +65,24 @@ def procesar_en_fondo(d: Path) -> None:
             AVANCE[clave] = {"pct": 5, "etapa": "Leyendo el modelo IFC y la geometría de los elementos", "listo": False}
             if motor.a_metros(str(ruta_ifc(d))):
                 AVANCE[clave] = {"pct": 10, "etapa": "Modelo convertido a metros; leyendo la geometría", "listo": False}
-            inf = motor.info(str(ruta_ifc(d)))
+            inf = motor.info(str(ruta_ifc(d)), avance=lambda pct, etapa: AVANCE.__setitem__(
+                clave, {"pct": pct, "etapa": etapa, "listo": False}))
             _escribir(carpeta(d) / "info.json", json.dumps(inf, ensure_ascii=False))
-            if not (carpeta(d) / "config.json").is_file():
-                _escribir(carpeta(d) / "config.json", json.dumps(config_inicial(inf), ensure_ascii=False))
-            AVANCE[clave] = {"pct": 100, "etapa": "Modelo leído", "listo": True}
+            pc = carpeta(d) / "config.json"
+            nuevas = [z["nombre"] for z in inf.get("estructuras") or []]
+            if not pc.is_file():
+                _escribir(pc, json.dumps(config_inicial(inf), ensure_ascii=False))
+            else:
+                # otro modelo (cambian las estructuras): nueva propuesta de láminas, conservando rótulo y anotaciones
+                cfg = json.loads(pc.read_text(encoding="utf-8"))
+                if cfg.get("estructuras") != nuevas:
+                    nueva = config_inicial(inf)
+                    nueva["rotulo"] = {**nueva["rotulo"], **(cfg.get("rotulo") or {})}
+                    nueva["opciones"] = cfg.get("opciones") or nueva["opciones"]
+                    _escribir(pc, json.dumps(nueva, ensure_ascii=False))
+            n = len(inf.get("estructuras") or [])
+            AVANCE[clave] = {"pct": 100, "etapa": f"Modelo leído: {n} estructura{'s' if n != 1 else ''} independiente{'s' if n != 1 else ''}",
+                             "listo": True}
         except Exception as e:                                 # noqa: BLE001
             traceback.print_exc()
             AVANCE[clave] = {"pct": None, "etapa": "", "error": f"No se pudo leer el IFC: {e}", "listo": True}
@@ -111,8 +124,11 @@ def config_inicial(inf: dict) -> dict:
                                 "vistas": [_v_bonsai(c) for c in fund + v3d]})
             if resto:
                 laminas.append({"titulo": f"ESTRUCTURA {mod}".strip(), "vistas": [_v_bonsai(c) for c in resto + v3d]})
-    else:
-        for z in inf.get("zonas") or []:
+    # estructuras sin cámaras de Bonsai (o todas, si el IFC no trae cámaras): plantas, 3D y elevaciones propuestas
+    con_camara = {(c["nombre"] or "")[(c["nombre"] or "").find("MOD."):].strip() for c in cams if "MOD." in (c["nombre"] or "")}
+    sin_camara = [z for z in inf.get("zonas") or [] if not cams or (con_camara and z["nombre"] not in con_camara)]
+    if sin_camara:
+        for z in sin_camara:
             zn = z["nombre"]
             vs = []
             if niv:
@@ -127,7 +143,8 @@ def config_inicial(inf: dict) -> dict:
             laminas.append({"titulo": f"ESTRUCTURA {zn}", "vistas": vs})
     for k, la in enumerate(laminas, 1):
         la["numero"] = f"{rot['prefijo']}{100 + k}"
-    return {"rotulo": rot, "opciones": dict(OPCIONES_DEF), "laminas": laminas}
+    return {"rotulo": rot, "opciones": dict(OPCIONES_DEF), "laminas": laminas,
+            "estructuras": [z["nombre"] for z in inf.get("estructuras") or []]}
 
 
 def _v_bonsai(c: dict) -> dict:

@@ -107,12 +107,15 @@ def _zonas_de_camaras(f) -> list[dict]:
     return sorted(out.values(), key=lambda z: z["nombre"])
 
 
-def zonas(f, gap: float = 8.0) -> list[dict]:
-    """Zonas (módulos) del modelo: de las cámaras de planta de Bonsai si las hay; si no, grupos de pilares separados
-    más de `gap` en planta."""
+def zonas(f, gap: float = 8.0, est: list | None = None) -> list[dict]:
+    """Zonas (módulos) del modelo: de las cámaras de planta de Bonsai si las hay; si no, las estructuras independientes
+    detectadas (est); si no, grupos de pilares separados más de `gap` en planta."""
     zc = _zonas_de_camaras(f)
-    if zc:
-        return zc
+    if zc:                                   # más las estructuras que no cubre ninguna cámara de Bonsai
+        return zc + [{k: z[k] for k in ("nombre", "x0", "y0", "x1", "y1")} for z in (est or [])
+                     if z["nombre"] not in {c["nombre"] for c in zc}]
+    if est:
+        return [{k: z[k] for k in ("nombre", "x0", "y0", "x1", "y1")} for z in est]
     pts = [o[:2] for o in (_origen(e) for e in f.by_type("IfcColumn")) if o is not None]
     if not pts:
         pts = [o[:2] for o in (_origen(e) for e in f.by_type("IfcElement")) if o is not None]
@@ -179,12 +182,17 @@ def elementos_detalle(f, cj: dict, zs: list) -> list[dict]:
     return sorted(out, key=lambda x: (x["zona"], clases.index(x["clase"]), x["nombre"]))[:600]
 
 
-def info(ruta: str, cj: dict | None = None) -> dict:
+def info(ruta: str, cj: dict | None = None, avance=None) -> dict:
     from collections import Counter
     f = ifcopenshell.open(ruta)
-    zs = zonas(f)
-    cj = cj if cj is not None else cajas(ruta, f)
+    cj = cj if cj is not None else cajas(ruta, f, avance)
+    if avance:
+        avance(97, "Buscando estructuras independientes")
+    est = estructuras(f, cj)
+    zs = zonas(f, est=est)
     return {"schema": f.schema, "niveles": niveles(f), "ejes": ejes(f), "zonas": zs, "camaras": camaras(f),
+            "estructuras": [{k: v for k, v in z.items() if k != "guids"} for z in est],
+            "estructura_de": {g: k for k, z in enumerate(est) for g in z["guids"]},
             "elementos": dict(Counter(e.is_a() for e in f.by_type("IfcElement")).most_common()),
             "detalle": elementos_detalle(f, cj, zs),
             "tipos": sorted({(t.Name or "") for t in f.by_type("IfcTypeObject") if t.Name})[:400]}
@@ -315,35 +323,129 @@ def caja_elemento(f, el):
 _CANDADO = threading.Lock()
 
 
-def cajas(ruta_ifc: str, f=None) -> dict:
+SIN_MALLA = ("IfcReinforcingBar", "IfcMechanicalFastener")       # muy pesados para la vista preliminar
+
+
+def cajas(ruta_ifc: str, f=None, avance=None) -> dict:
     """Caja (mín, máx en m, mundo) de cada elemento del IFC, por GlobalId. Se calcula una vez (iterador de geometría en
     paralelo) y se guarda junto al IFC: Revit/Bonsai exportan B-reps con coordenadas absolutas y colocación en el
-    origen, así que la colocación no sirve para saber dónde está un elemento."""
+    origen, así que la colocación no sirve para saber dónde está un elemento. En la misma pasada se guarda la malla
+    liviana del modelo para la vista preliminar (ruta + ".malla.bin"). avance(pct, etapa) informa el progreso."""
     import json
     import multiprocessing
+    import struct
     import ifcopenshell.geom
-    cache = ruta_ifc + ".cajas.json"
-    if os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(ruta_ifc):
+    cache, malla = ruta_ifc + ".cajas.json", ruta_ifc + ".malla.bin"
+    if all(os.path.exists(x) and os.path.getmtime(x) >= os.path.getmtime(ruta_ifc) for x in (cache, malla)):
         try:
             return {k: (np.array(a), np.array(b)) for k, (a, b) in json.load(open(cache, encoding="utf-8")).items()}
         except Exception:                                   # noqa: BLE001
             pass
     f = f or ifcopenshell.open(ruta_ifc)
+    total = max(1, len(f.by_type("IfcElement")))
     s = ifcopenshell.geom.settings(); s.set("use-world-coords", True)
     it = ifcopenshell.geom.iterator(s, f, max(1, multiprocessing.cpu_count()), exclude=["IfcOpeningElement", "IfcSpace", "IfcAnnotation"])
     out = {}
+    verts, caras, elems, clases = [], [], [], []
+    nv = nc = n = 0
     if it.initialize():
         while True:
             sh = it.get()
-            v = np.array(sh.geometry.verts).reshape(-1, 3)
+            v = np.array(sh.geometry.verts, dtype=np.float64).reshape(-1, 3)
+            n += 1
             if len(v):
                 out[sh.guid] = (v.min(0), v.max(0))
+                e = f.by_id(sh.id)
+                clase = e.is_a()
+                if clase not in SIN_MALLA:
+                    c = np.array(sh.geometry.faces, dtype=np.uint32)
+                    if clase not in clases:
+                        clases.append(clase)
+                    elems.append([sh.guid, clases.index(clase), nv, len(v), nc, len(c)])
+                    verts.append(v)
+                    caras.append(c + nv)
+                    nv += len(v)
+                    nc += len(c)
+            if avance and n % 40 == 0:
+                avance(min(95, round(100 * n / total)), f"Leyendo la geometría: {n} de ~{total} elementos")
             if not it.next():
                 break
     try:
         json.dump({k: [a.tolist(), b.tolist()] for k, (a, b) in out.items()}, open(cache, "w", encoding="utf-8"))
+        V = np.concatenate(verts) if verts else np.zeros((0, 3))
+        org = V.min(0) if len(V) else np.zeros(3)
+        cab = json.dumps({"origen": [float(x) for x in org], "clases": clases, "elementos": elems}).encode("utf-8")
+        cab += b" " * (-len(cab) % 4)
+        with open(malla + ".tmp", "wb") as fh:
+            fh.write(b"MALL" + struct.pack("<I", len(cab)) + cab)
+            fh.write((V - org).astype(np.float32).tobytes())
+            fh.write((np.concatenate(caras) if caras else np.zeros(0, np.uint32)).astype(np.uint32).tobytes())
+        os.replace(malla + ".tmp", malla)
     except OSError:
         pass
+    return out
+
+
+ESTRUCTURALES = ("IfcColumn", "IfcBeam", "IfcMember", "IfcFooting", "IfcPile", "IfcPlate", "IfcSlab", "IfcWall",
+                 "IfcWallStandardCase", "IfcRoof", "IfcRailing", "IfcStair", "IfcBuildingElementProxy")
+
+
+def estructuras(f, cj: dict, gap: float = 1.0, minimo: int = 3) -> list[dict]:
+    """Estructuras independientes del IFC: grupos de elementos cuya huella en planta se toca o queda a menos de `gap` m.
+    Cada una: nombre (el módulo de Bonsai si una cámara de planta la cubre), caja en planta y en altura, n.º de elementos
+    por clase. Grupos con menos de `minimo` elementos se dejan fuera (piezas sueltas)."""
+    el = []
+    for c in ESTRUCTURALES:
+        for e in f.by_type(c):
+            bb = cj.get(e.GlobalId)
+            if bb is not None and e.is_a() == c:
+                el.append((e, bb))
+    if not el:
+        return []
+    padre = list(range(len(el)))
+
+    def raiz(k):
+        while padre[k] != k:
+            padre[k] = padre[padre[k]]
+            k = padre[k]
+        return k
+    h = gap / 2
+    orden = sorted(range(len(el)), key=lambda k: el[k][1][0][0])
+    activos: list[int] = []
+    for i in orden:
+        a0, a1 = el[i][1]
+        activos = [j for j in activos if el[j][1][1][0] + h >= a0[0] - h]
+        for j in activos:
+            b0, b1 = el[j][1]
+            if a0[1] - h <= b1[1] + h and b0[1] - h <= a1[1] + h:
+                padre[raiz(j)] = raiz(i)
+        activos.append(i)
+    grupos: dict = {}
+    for k in range(len(el)):
+        grupos.setdefault(raiz(k), []).append(el[k])
+    cams = _zonas_de_camaras(f)
+    out = []
+    for g in grupos.values():
+        if len(g) < minimo:
+            continue
+        mn = np.min([bb[0] for _, bb in g], axis=0)
+        mx = np.max([bb[1] for _, bb in g], axis=0)
+        cx, cy = (mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2
+        nombre = next((z["nombre"] for z in cams if z["x0"] - 3 <= cx <= z["x1"] + 3 and z["y0"] - 3 <= cy <= z["y1"] + 3), None)
+        from collections import Counter
+        out.append({"nombre": nombre, "x0": float(mn[0]), "y0": float(mn[1]), "x1": float(mx[0]), "y1": float(mx[1]),
+                    "z0": float(mn[2]), "z1": float(mx[2]), "n": len(g),
+                    "clases": dict(Counter(e.is_a() for e, _ in g).most_common()), "guids": [e.GlobalId for e, _ in g]})
+    out.sort(key=lambda z: (round(z["x0"] / 5), z["y0"]))
+    if all(z["nombre"] for z in out) and out:
+        out.sort(key=lambda z: z["nombre"])                  # módulos de Bonsai: en orden A, B, C…
+    for k, z in enumerate(out, 1):
+        z["nombre"] = z["nombre"] or (f"ESTRUCTURA {k}" if len(out) > 1 else "ESTRUCTURA")
+    vistos: dict = {}
+    for z in out:                                         # dos grupos bajo la misma cámara: A, A (2)…
+        vistos[z["nombre"]] = vistos.get(z["nombre"], 0) + 1
+        if vistos[z["nombre"]] > 1:
+            z["nombre"] = f"{z['nombre']} ({vistos[z['nombre']]})"
     return out
 
 
@@ -398,8 +500,9 @@ def dibujar(ruta_ifc: str, v: dict, opciones: dict | None = None, carpeta: str |
     op = {"ejes": True, "cotas": True, "niveles": True, "etiquetas": True, "titulo": True, "armaduras": False, **(opciones or {})}
     carpeta = carpeta or tempfile.mkdtemp(prefix="vista_")
     f = ifcopenshell.open(ruta_ifc)
-    zs, nivs, ej = zonas(f), niveles(f), ejes(f)
+    nivs, ej = niveles(f), ejes(f)
     cj = cajas(ruta_ifc, f)
+    zs = zonas(f, est=estructuras(f, cj))
     cam = camara_de_vista(f, v, zs, nivs, ej, cj)
     guid = cam.GlobalId
     for a in list(f.by_type("IfcAnnotation")):                 # solo la cámara de esta vista
