@@ -1,0 +1,5 @@
+Scripts originales del flujo «flujo_ifc_laminas» (Cowork), como referencia. Son scripts de línea de comandos que se
+ejecutan al importarlos; la app usa motor.py, anotar.py, postpro.py, lamina.py y servicio.py.
+
+- procesar_ifc.py: completa el IFC exportado (placas, materiales, armaduras) antes de dibujar.
+- componer.py: armado de láminas A1 del flujo original (reemplazado por lamina.py).
