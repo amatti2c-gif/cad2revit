@@ -4686,14 +4686,16 @@ const REV_DEFECTO = [{ rev: "0", comentario: "Aprobado Cliente" }, { rev: "B", e
 async function cargarEmpresa() {
   const e = await api("GET", "/api/empresa");
   $$("[data-emp]").forEach(el => { el.value = e[el.dataset.emp] || ""; });
-  for (const k of ["logo", "firma"]) {
-    const img = $(`#emp-${k}`);
-    if (e[k]) { img.src = `/api/empresa/${k}?t=${Date.now()}`; img.classList.remove("oculto"); $(`#emp-${k}-no`).classList.add("oculto"); }
-    else { img.classList.add("oculto"); $(`#emp-${k}-no`).classList.remove("oculto"); }
+  $$("[data-emp10]").forEach(el => { el.value = e[el.dataset.emp10] || ""; });
+  for (const pre of ["emp", "emp10"]) for (const k of ["logo", "firma"]) {
+    const img = $(`#${pre}-${k}`);
+    if (!img) continue;
+    if (e[k]) { img.src = `/api/empresa/${k}?t=${Date.now()}`; img.classList.remove("oculto"); $(`#${pre}-${k}-no`).classList.add("oculto"); }
+    else { img.classList.add("oculto"); $(`#${pre}-${k}-no`).classList.remove("oculto"); }
   }
 }
-for (const k of ["logo", "firma"]) {
-  $(`#inp-emp-${k}`).addEventListener("change", ev => intentar(async () => {
+for (const pre of ["emp", "emp10"]) for (const k of ["logo", "firma"]) {
+  $(`#inp-${pre}-${k}`)?.addEventListener("change", ev => intentar(async () => {
     const f = ev.target.files[0]; if (!f) return;
     const fd = new FormData(); fd.append("archivo", f);
     await api("POST", `/api/empresa/${k}`, fd); ev.target.value = "";
@@ -4704,8 +4706,14 @@ $$("[data-emp-quitar]").forEach(b => b.addEventListener("click", () => intentar(
   await api("DELETE", `/api/empresa/${b.dataset.empQuitar}`); await cargarEmpresa();
 })));
 $("#btn-emp-guardar").addEventListener("click", () => intentar(async () => {
-  const d = {}; $$("[data-emp]").forEach(el => { d[el.dataset.emp] = el.value.trim(); });
-  await api("PUT", "/api/empresa", d); toast("Datos de la empresa guardados");
+  const d = await api("GET", "/api/empresa");
+  $$("[data-emp]").forEach(el => { d[el.dataset.emp] = el.value.trim(); });
+  await api("PUT", "/api/empresa", d); await cargarEmpresa(); toast("Datos de la empresa guardados");
+}));
+$("#btn-emp10-guardar")?.addEventListener("click", () => intentar(async () => {
+  const d = await api("GET", "/api/empresa");
+  $$("[data-emp10]").forEach(el => { d[el.dataset.emp10] = el.value.trim(); });
+  await api("PUT", "/api/empresa", d); await cargarEmpresa(); toast("Datos de la empresa guardados");
 }));
 
 function mcRevisiones() {
@@ -4841,12 +4849,14 @@ const PIFC_OPC = [["ejes", "Ejes con burbuja"], ["cotas", "Cotas entre ejes / de
   ["etiquetas", "Etiquetas de elementos"], ["solo_ejes_con_pilares", "Solo ejes principales (con pilares)"],
   ["armaduras", "Armaduras (siempre en detalles)"], ["titulo", "Título y escala de la vista"]];
 const PIFC_TIPO = { planta: "Planta", elevacion: "Elevación", corte: "Corte de eje", "3d": "Vista 3D", detalle_planta: "Detalle en planta",
-  detalle_seccion: "Detalle en sección", bonsai: "Cámara Bonsai" };
+  detalle_seccion: "Detalle en sección", bonsai: "Cámara Bonsai", armadura: "Armaduras" };
 
 async function cargarPlanosIfc() {
   if (!estado.proyecto) return;
   pifc.estado = await api("GET", P("/ifc"));
   pifc.cfg = await api("GET", P("/ifc/config"));
+  pifc.armaduras = await api("GET", P("/ifc/armaduras")).catch(() => []);
+  intentar(cargarEmpresa);
   pifcPintarTodo();
   pifcSeguirAvance();
 }
@@ -4862,6 +4872,7 @@ function pifcPintarTodo() {
       : " · leyendo el modelo…");
   const rot = pifc.cfg?.rotulo || {};
   $$("[data-pifc-rot]").forEach(el => { el.value = rot[el.dataset.pifcRot] ?? ""; });
+  $$("[data-pifc-rot-bool]").forEach(el => { el.checked = rot[el.dataset.pifcRotBool] !== false; });
   pifcRevisiones();
   const op = pifc.cfg?.opciones || {};
   $("#pifc-opciones").replaceChildren(...PIFC_OPC.map(([k, t]) => h("label", {},
@@ -4916,6 +4927,9 @@ function pifcCampos() {
     if (tipo === "detalle_seccion") c.push(sel("pifc-n-dir", "Corte paralelo a", [["X", "X"], ["Y", "Y"]]));
   }
   if (tipo === "bonsai") c.push(sel("pifc-n-cam", "Cámara", inf.camaras.map(k => [k.nombre, `${k.nombre} (${k.escala})`])));
+  if (tipo === "armadura") c.push((pifc.armaduras || []).length
+    ? sel("pifc-n-arm", "Sección de fundación", pifc.armaduras.map(a => [a.fuente, a.nombre]))
+    : h("p", { class: "tenue" }, "No hay fundaciones analizadas en la pestaña 7 (modelos 3D o ejes)."));
   $("#pifc-n-campos").replaceChildren(...c);
   const las = pifc.cfg?.laminas || [];
   const ls = $("#pifc-n-lamina"), ant = ls.value;
@@ -4933,6 +4947,11 @@ function pifcNuevaVista() {
   if (tipo === "corte") { v.eje = val("pifc-n-eje"); v.sentido = val("pifc-n-sentido"); if (val("pifc-n-prof")) v.profundidad = +val("pifc-n-prof"); }
   if (tipo.startsWith("detalle")) { v.elemento = val("pifc-n-elem"); if (val("pifc-n-margen")) v.margen = +val("pifc-n-margen"); }
   if (tipo === "bonsai") v.camara = val("pifc-n-cam");
+  const arm = (pifc.armaduras || []).find(a => a.fuente === val("pifc-n-arm"));
+  if (tipo === "armadura") {
+    if (!arm) throw new Error("No hay secciones de fundación analizadas en la pestaña 7");
+    v.fuente = arm.fuente; v.elemento = arm.elemento;
+  }
   if (+val("pifc-n-escala") > 0) v.escala = +val("pifc-n-escala");
   const det = (pifcInfo().detalle || []).find(d => d.guid === v.elemento);
   const dirTxt = { S: "SUR", N: "NORTE", E: "ESTE", O: "OESTE" };
@@ -4940,6 +4959,7 @@ function pifcNuevaVista() {
     planta: `PLANTA ${v.nivel || ""} ${v.zona || ""}`, elevacion: `ELEVACIÓN ${dirTxt[v.direccion] || ""} ${v.zona || ""}`,
     corte: `CORTE EJE ${v.eje} ${v.zona || ""}`, "3d": `VISTA 3D ${v.zona || ""}`, bonsai: v.camara,
     detalle_planta: `DETALLE ${det ? det.nombre : ""} (PLANTA)`, detalle_seccion: `DETALLE ${det ? det.nombre : ""} (SECCIÓN)`,
+    armadura: `DETALLE ARMADURAS ${arm ? arm.nombre.split(" · ").pop() : ""}`,
   }[tipo].replace(/\s+/g, " ").trim().toUpperCase();
   return v;
 }
@@ -4957,13 +4977,13 @@ async function pifcPrevia(v, titulo) {
   const a = $("#lnk-pifc-previa"); a.href = url; a.classList.remove("oculto");
 }
 $("#btn-pifc-previa")?.addEventListener("click", () => intentar(() => pifcPrevia(pifcNuevaVista())));
-$("#btn-pifc-agregar")?.addEventListener("click", () => {
+$("#btn-pifc-agregar")?.addEventListener("click", () => intentar(() => {
   const las = pifc.cfg.laminas;
   if (!las.length) pifcAgregarLamina();
   const i = +($("#pifc-n-lamina").value || 0);
   (las[i].vistas = las[i].vistas || []).push(pifcNuevaVista());
   pifcLaminas(); pifcGuardar(); toast(`Vista agregada a la lámina ${las[i].numero}`);
-});
+}));
 
 function pifcAgregarLamina() {
   const las = pifc.cfg.laminas = pifc.cfg.laminas || [];
@@ -5022,6 +5042,9 @@ function pifcLaminas() {
         h("button", { class: "sec", title: "Eliminar la lámina", onclick: () => {
           if (!confirm(`¿Eliminar la lámina ${la.numero}?`)) return;
           las.splice(i, 1); pifcLaminas(); pifcCampos(); pifcGuardar(); } }, "✕")),
+      h("details", { class: "pifc-notas" }, h("summary", { class: "tenue" }, `Notas de esta lámina (NOTA 1, NOTA 2…)${la.notas ? " ✓" : ""}`),
+        h("textarea", { rows: 3, placeholder: "Una nota por línea. Ej.: El largo del vano se debe verificar en terreno.",
+          onchange: ev => { la.notas = ev.target.value; pifcGuardar(); } }, la.notas || "")),
       h("ul", { class: "pifc-vistas" }, ...vistas),
       la.vistas.length ? null : h("p", { class: "tenue" }, "Sin vistas: agrégalas con «Agregar vista»."));
   }) : [h("p", { class: "tenue" }, pifc.estado?.ifc ? "Sin láminas: agrega una o usa la propuesta automática." : "Sube un IFC para empezar.")]));
@@ -5060,6 +5083,11 @@ function pifcSeguirAvance() {
   paso();
 }
 
+$$("[data-pifc-rot-bool]").forEach(el => el.addEventListener("change", () => {
+  if (!pifc.cfg) return;
+  pifc.cfg.rotulo = { ...(pifc.cfg.rotulo || {}), [el.dataset.pifcRotBool]: el.checked };
+  pifcGuardar();
+}));
 $$("[data-pifc-rot]").forEach(el => el.addEventListener("change", () => {
   if (!pifc.cfg) return;
   pifc.cfg.rotulo = { ...(pifc.cfg.rotulo || {}), [el.dataset.pifcRot]: el.value };

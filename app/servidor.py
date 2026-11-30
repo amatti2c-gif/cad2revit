@@ -2763,6 +2763,9 @@ class DatosEmpresa(BaseModel):
     nombre: str = ""
     calculista: str = ""
     rut: str = ""
+    direccion: str = ""                  # rótulo de las láminas (pestaña 10)
+    telefono: str = ""
+    correo: str = ""
 
 
 @app.get("/api/empresa")
@@ -2822,7 +2825,58 @@ def _planos_ifc():
         from app.planos_ifc import servicio
     except ImportError:                                         # ejecución como módulo suelto
         from planos_ifc import servicio  # type: ignore
+    servicio.RESOLVER_ARMADURA = _armadura_fp
     return servicio
+
+
+def _armaduras_fuentes(d: Path) -> list[dict]:
+    """Secciones de fundación con armaduras de la pestaña 7 (modelos 3D y ejes), para los detalles de las láminas."""
+    out = []
+    if (d / "modelos3d").is_dir():
+        from app.memoria import nombre_modelo3d
+        for f in sorted((d / "modelos3d").glob("*.modelo3d.json")):
+            n = f.name[: -len(".modelo3d.json")]
+            fun = _hermano3d(f, ".fundacion.json")
+            if not fun.is_file():
+                continue
+            try:
+                secs = _secciones_fun3d(json.loads(fun.read_text(encoding="utf-8")))
+            except (ValueError, OSError):
+                continue
+            for k, (nom_s, _) in enumerate(secs):
+                out.append({"fuente": f"m3d|{n}#{k}", "nombre": f"{nombre_modelo3d(n)} · {nom_s}",
+                            "elemento": "viga" if nom_s.startswith(("viga", "cimiento", "fundación corrida")) else "zapata"})
+    for f in sorted((d / "sap").glob("*.sap.json")) if (d / "sap").is_dir() else []:
+        n = f.name[: -len(".sap.json")]
+        if f.with_name(n + ".fundacion.json").is_file():
+            out.append({"fuente": f"eje|{n}", "nombre": f"{n.replace('eje-', 'eje ')} · fundación corrida", "elemento": "viga"})
+    return out
+
+
+def _armadura_fp(d: Path, fuente: str) -> dict:
+    """Geometría y armaduras (pestaña 7) de una sección de fundación: lo mismo que dibuja la memoria."""
+    tipo, _, n = fuente.partition("|")
+    leer = lambda p: json.loads(p.read_text(encoding="utf-8"))  # noqa: E731
+    if tipo == "m3d":
+        n, _, k = n.rpartition("#")
+        f = _modelo3d_f(d, n)
+        fun = _hermano3d(f, ".fundacion.json")
+        if not fun.is_file():
+            raise ValueError("El modelo 3D no tiene fundaciones analizadas")
+        nom_s, geo = _secciones_fun3d(leer(fun))[int(k)]
+        aj = leer(_hermano3d(f, ".ajustes.json")) if _hermano3d(f, ".ajustes.json").is_file() else {}
+        fp = dict(((aj.get("parametros") or {}).get("fundacion")) or {})
+        fp.update({kk: v for kk, v in geo.items() if kk in ("b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad")})
+        return fp
+    if tipo == "eje":
+        f = _eje_sap(d, n)
+        return dict(((_ajustes_eje(f).get("parametros") or {}).get("fundacion")) or {})
+    raise ValueError("Fuente de armaduras desconocida")
+
+
+@app.get("/api/proyectos/{pid}/ifc/armaduras")
+def ifc_armaduras(pid: str):
+    return _armaduras_fuentes(_proyecto(pid))
 
 
 @app.post("/api/proyectos/{pid}/ifc")

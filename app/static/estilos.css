@@ -411,3 +411,4 @@ tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
 .pifc-previa { overflow: auto; max-height: 80vh; text-align: center; }
 .pifc-previa img { max-width: 100%; border: 1px solid var(--borde); background: #fff; }
 .pifc-mini { max-width: 180px; border: 1px solid var(--borde); cursor: zoom-in; background: #fff; }
+.pifc-notas textarea { width: 100%; font-size: 12px; }

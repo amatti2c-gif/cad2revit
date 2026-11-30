@@ -887,6 +887,29 @@
         <div id="pifc-avance" class="sap-avance oculto"><div class="sap-avance-barra"><div id="pifc-avance-relleno" class="relleno-avance"></div></div>
           <span id="pifc-avance-txt"></span></div>
       </div>
+      <div class="panel"><div class="panel-tit"><span>Logo, firma y datos del consultor (comunes a todos los proyectos y a la memoria)</span>
+          <span class="acciones"><button class="sec" id="btn-emp10-guardar">Guardar empresa</button></span></div>
+        <div class="mc-empresa">
+          <div class="mc-img"><div class="mc-sub">Logo</div>
+            <img id="emp10-logo" alt="Logo de la empresa" class="oculto"><span id="emp10-logo-no" class="tenue">sin logo</span>
+            <div class="fila-sap"><label class="link">Subir logo<input id="inp-emp10-logo" type="file" accept="image/png,image/jpeg" hidden></label>
+              <button class="sec" data-emp-quitar="logo">Quitar</button></div>
+            <label class="tenue"><input type="checkbox" data-pifc-rot-bool="con_logo"> Logo en el rótulo</label></div>
+          <div class="mc-img"><div class="mc-sub">Firma y timbre</div>
+            <img id="emp10-firma" alt="Firma del calculista" class="oculto"><span id="emp10-firma-no" class="tenue">sin firma</span>
+            <div class="fila-sap"><label class="link">Subir firma<input id="inp-emp10-firma" type="file" accept="image/png,image/jpeg" hidden></label>
+              <button class="sec" data-emp-quitar="firma">Quitar</button></div>
+            <label class="tenue"><input type="checkbox" data-pifc-rot-bool="con_firma"> Firma en el rótulo</label></div>
+          <div class="sap-form pifc-form">
+            <label>Empresa <input data-emp10="nombre" placeholder="AMATT i2C SpA"></label>
+            <label>Ingeniero calculista <input data-emp10="calculista"></label>
+            <label>RUT / registro <input data-emp10="rut"></label>
+            <label>Dirección <input data-emp10="direccion"></label>
+            <label>Teléfono <input data-emp10="telefono"></label>
+            <label>Correo electrónico <input data-emp10="correo"></label>
+          </div>
+        </div>
+      </div>
       <div class="sap-cols">
         <div class="panel"><div class="panel-tit"><span>Rótulo (común a las láminas)</span></div>
           <div class="sap-form pifc-form">
@@ -902,7 +925,7 @@
           <div class="mc-sub">Revisiones</div>
           <div class="tabla-wrap"><table class="tabla sap-tabla" id="pifc-revisiones"></table></div>
           <button class="sec" id="btn-pifc-rev">+ Agregar revisión</button>
-          <div class="mc-sub">Notas generales: estructuras metálicas (una por línea)</div>
+          <div class="mc-sub">Notas generales: estructuras metálicas (una por línea; «# 1. TÍTULO» para un encabezado)</div>
           <textarea id="pifc-notas-acero" rows="5" data-pifc-rot="notas_acero"></textarea>
           <div class="mc-sub">Notas generales: hormigón armado (una por línea)</div>
           <textarea id="pifc-notas-hormigon" rows="5" data-pifc-rot="notas_hormigon"></textarea>
@@ -917,6 +940,7 @@
               <option value="planta">Planta de nivel</option><option value="elevacion">Elevación</option>
               <option value="corte">Corte / elevación de eje</option><option value="3d">Vista 3D</option>
               <option value="detalle_planta">Detalle en planta</option><option value="detalle_seccion">Detalle en sección</option>
+              <option value="armadura">Detalle de armaduras (pestaña 7)</option>
               <option value="bonsai">Cámara de Bonsai</option></select></label>
             <div id="pifc-n-campos" class="sap-form"></div>
             <label>Nombre <input id="pifc-n-nombre" placeholder="automático"></label>

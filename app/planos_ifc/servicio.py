@@ -135,10 +135,19 @@ def _v_bonsai(c: dict) -> dict:
     return {"tipo": "bonsai", "camara": c["nombre"], "nombre": c["nombre"], "escala": int(esc)}
 
 
+_NOTAS_V1 = {"notas_acero": "ACERO ESTRUCTURAL ASTM A36 / A572 GR.50 (PERFILES TUBULARES ASTM A500 GR.B).",
+             "notas_hormigon": "HORMIGÓN G25 (NCh170), EMPLANTILLADO G05 e = 5 cm."}
+
+
 def leer_config(d: Path) -> dict:
     p = carpeta(d) / "config.json"
     if p.is_file():
-        return json.loads(p.read_text(encoding="utf-8"))
+        cfg = json.loads(p.read_text(encoding="utf-8"))
+        rot = cfg.get("rotulo") or {}
+        for k, primera in _NOTAS_V1.items():           # notas tipo de la primera versión, sin editar → las nuevas
+            if isinstance(rot.get(k), str) and rot[k].startswith(primera) and len(rot[k].splitlines()) == 5:
+                rot[k] = "\n".join(lamina.NOTAS_ACERO if k == "notas_acero" else lamina.NOTAS_HORMIGON)
+        return cfg
     inf = estado(d)["info"]
     return config_inicial(inf) if inf else {"rotulo": {}, "opciones": dict(OPCIONES_DEF), "laminas": []}
 
@@ -151,12 +160,32 @@ def guardar_config(d: Path, cfg: dict) -> dict:
 # ------------------------------------------------------------------------------------------- dibujo
 def _clave(d: Path, v: dict, op: dict) -> str:
     st = ruta_ifc(d).stat()
-    txt = json.dumps([v, op, st.st_size, st.st_mtime, 3], sort_keys=True, ensure_ascii=False)
+    txt = json.dumps([v, op, st.st_size, st.st_mtime, 4], sort_keys=True, ensure_ascii=False)
     return hashlib.sha1(txt.encode()).hexdigest()[:20]
+
+
+RESOLVER_ARMADURA = None              # (carpeta del proyecto, fuente) → geometría y armaduras de la pestaña 7
+
+
+def _detalle_armadura(d: Path, v: dict) -> dict:
+    from . import detalle_armadura
+    if RESOLVER_ARMADURA is None or not v.get("fuente"):
+        raise ValueError("Elige la sección de fundación (pestaña 7)")
+    try:
+        fp = RESOLVER_ARMADURA(d, v["fuente"])
+    except (IndexError, KeyError, OSError) as e:
+        raise ValueError(f"La sección de fundación ya no existe en la pestaña 7 ({e})")
+    esc = int(v.get("escala") or 10)
+    titulo = v.get("nombre") or "DETALLE DE ARMADURAS"
+    op = v.get("opciones") or {}
+    return detalle_armadura.seccion(fp, titulo if op.get("titulo", True) else "", esc, v.get("elemento") or "zapata",
+                                    marcas=op.get("etiquetas", True))
 
 
 def dibujar_vista(d: Path, v: dict, opciones: dict | None = None) -> dict:
     """Vista dibujada (con caché en ifc/vistas): {svg, ancho_mm, alto_mm, escala, info}."""
+    if v.get("tipo") == "armadura":                       # no usa el IFC: siempre con los datos vigentes de la pestaña 7
+        return _detalle_armadura(d, v)
     if not ruta_ifc(d).is_file():
         raise ValueError("Sube primero el modelo IFC")
     op = {**OPCIONES_DEF, **(opciones or {}), **(v.get("opciones") or {})}
@@ -175,7 +204,8 @@ def dibujar_vista(d: Path, v: dict, opciones: dict | None = None) -> dict:
 def vista_png(d: Path, v: dict, opciones: dict | None = None) -> bytes:
     with _candado(d):
         r = dibujar_vista(d, v, opciones)
-    return lamina.a_png(r["svg"], 1400)
+    from .titulos import MARCA_NUMERO
+    return lamina.a_png(r["svg"].replace(MARCA_NUMERO, "1"), 1400)
 
 
 def _datos_lamina(cfg: dict, la: dict) -> dict:
@@ -184,9 +214,12 @@ def _datos_lamina(cfg: dict, la: dict) -> dict:
         if isinstance(rot.get(k), str):
             rot[k] = [x.strip() for x in rot[k].splitlines() if x.strip()]
     rot["titulo"] = la.get("titulo") or ""
+    rot["notas_extra"] = la.get("notas") or ""
     rot["numero"] = la.get("numero") or ""
     if la.get("sin_notas"):
         rot["notas_acero"], rot["notas_hormigon"] = [], []
+    if la.get("sin_notas") and not rot["notas_extra"]:
+        rot["sin_notas"] = True
     return rot
 
 

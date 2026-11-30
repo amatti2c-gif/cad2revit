@@ -299,8 +299,11 @@ def anotar(svg_in, svg_out, f, dibujo, titulo=None, escala="1:100", opciones=Non
 
     # ---------- titulo
     if titulo:
-        L.texto(x0, y1 + 26, titulo, ancla="start", tam=3.5, clase="titulo")
-        L.texto(x0, y1 + 30.5, "ESC. " + escala, ancla="start", tam=2.2)
+        from xml.dom.minidom import parseString
+        from .titulos import titulo_vista
+        frag = parseString('<svg xmlns="http://www.w3.org/2000/svg">' + titulo_vista(x0, y1 + 24, titulo, None if es_3d else escala)
+                           + "</svg>").documentElement.firstChild
+        dom.documentElement.appendChild(dom.importNode(frag, True))
 
     st = dom.createElement("style"); st.appendChild(dom.createCDATASection(ESTILO_ANOT))
     dom.documentElement.appendChild(st)
