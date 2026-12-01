@@ -517,7 +517,10 @@
         <div class="panel"><div class="panel-tit"><span>Pilares del modelo</span>
             <span class="acciones"><button class="sec" id="btn-pb-todos">Todos</button>
               <button class="sec" id="btn-pb-ninguno">Ninguno</button></span></div>
-          <p class="tenue pb-nota">Clic en un pilar para verlo en los esquemas. Px va en la dirección x del modelo (el largo
+          <p class="tenue pb-nota"><strong>Se diseña una sola placa por cada sección de pilar</strong>: los pilares van agrupados
+            por sección y la placa de cada grupo toma la envolvente de las cargas de los pilares marcados y el hormigón más chico
+            de ellos (debe caber en todos). Si un pilar con poco hormigón agranda la placa de todo el grupo, desmárcalo o
+            corrige su hormigón. Clic en un pilar para verlo en los esquemas. Px va en la dirección x del modelo (el largo
             N de la placa) y Py en y; los valores en <em>cursiva</em> vienen de la fundación y los que cambies quedan en negrita.</p>
           <div class="tabla-wrap pb-tabla-pilares"><table class="tabla" id="pb-pilares"></table></div>
         </div>
@@ -545,7 +548,6 @@
             <label>Corte en los pernos <select data-pb="corte_todos"><option value="false">solo los del borde (DG1 4.3.3)</option><option value="true">todos (golillas soldadas)</option></select></label>
             <label>Roce placa-hormigón (DG1 4-30) <select data-pb="roce"><option value="false">no considerar</option><option value="true">considerar (μ = 0,4)</option></select></label>
             <label>Sismo: hormigón en tracción × 0,75 <select data-pb="sismo_075"><option value="true">sí (ACI 17.10.5.4)</option><option value="false">no</option></select></label>
-            <label>Agrupar <select id="pb-agrupar"><option value="seccion">una placa por sección y tipo de apoyo</option><option value="pilar">una placa por pilar</option></select></label>
           </div>
           <div class="fila-sap"><button class="pri" id="btn-pb-disenar">▶ Diseñar placas</button></div>
         </div>

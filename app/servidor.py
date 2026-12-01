@@ -3079,7 +3079,6 @@ def placas_pilares(pid: str, tipo: str, nombre: str):
 class PedidoPlacas(BaseModel):
     parametros: dict = {}
     seleccion: list[str] = []         # nudos; vacío = todos los pilares con apoyo
-    agrupar: str = "seccion"          # "seccion": una placa por sección, tipo de apoyo y hormigón (envolvente); "pilar": una por pilar
     hormigon: dict = {}               # {nudo: {Px, Py, alto}} en mm: lo que el usuario cambió del pedestal o fundación
 
 
@@ -3099,10 +3098,35 @@ def _hormigon_de(a: dict, horm: dict, cambios: dict, par) -> dict:
     return out
 
 
+def _hormigon_grupo(hcs: list[tuple[str, dict]]) -> dict:
+    """Hormigón con que se diseña la placa única de una sección: el más chico de sus pilares en cada medida (la misma
+    placa debe caber en todos y sus pernos verificar con el borde más cercano). 0 = automático (sin fundación)."""
+    if len(hcs) == 1:
+        return dict(hcs[0][1])
+    out = {"origen": "grupo", "editado": any(h.get("editado") for _, h in hcs)}
+    gob = []
+    for k in ("Px", "Py", "alto"):
+        vals = [(float(h.get(k) or 0), n) for n, h in hcs if float(h.get(k) or 0) > 0]
+        if vals:
+            v = min(x for x, _ in vals)
+            out[k] = v
+            gob += [n for x, n in vals if x <= v + 0.5]
+        else:
+            out[k] = 0.0
+    distintos = len({(h.get("Px"), h.get("Py"), h.get("alto")) for _, h in hcs}) > 1
+    descs = sorted({h.get("desc", "") for _, h in hcs})
+    gob = sorted(set(gob), key=lambda n: (len(n), n))
+    out["desc"] = (f"el más chico de los {len(hcs)} pilares (lo tienen {', '.join(gob[:5])}{'…' if len(gob) > 5 else ''})" if distintos
+                   else (descs[0] if len(descs) == 1 else f"{len(hcs)} pilares, mismo hormigón"))
+    out["variado"] = distintos
+    return out
+
+
 @app.post("/api/proyectos/{pid}/placas/{tipo}/{nombre}")
 def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
     """Diseño de las placas base y sus pernos de anclaje (AISC Design Guide 1, 3.ª ed., y ACI 318-19 cap. 17) con las
-    reacciones de los apoyos y las combinaciones del análisis de la pestaña 6."""
+    reacciones de los apoyos y las combinaciones del análisis de la pestaña 6. Siempre UNA placa por sección de pilar:
+    con la envolvente de las cargas de todos sus pilares y el hormigón más chico de ellos."""
     from app.sap import placa_base as PB
     d = _proyecto(pid)
     f, res, es_3d = _fuente_placas(d, tipo, nombre)
@@ -3125,32 +3149,29 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
         sec = secs.get(str(a["pilar"])) or {}
         cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d)
         hc = _hormigon_de(a, horm, cambios, par)
-        clave = (sec.get("seccion") or "?", a.get("tipo"), round(float(hc["Px"] or 0)), round(float(hc["Py"] or 0)),
-                 round(float(hc["alto"] or 0))) if pedido.agrupar == "seccion" else (a["nudo"],)
-        g = grupos.setdefault(clave, {"seccion": sec.get("seccion") or "?", "sec": sec, "tipo_apoyo": a.get("tipo"),
-                                      "pilares": [], "cargas": [], "hormigon": hc})
-        g["pilares"].append({"nudo": a["nudo"], "pilar": str(a["pilar"])})
-        g["cargas"] += [(f"{c[0]} · {a['nudo']}" if pedido.agrupar == "seccion" else c[0], c[1], c[2]) for c in cargas]
+        g = grupos.setdefault(sec.get("seccion") or "?", {"seccion": sec.get("seccion") or "?", "sec": sec, "apoyos": set(),
+                                                          "pilares": [], "cargas": [], "hcs": []})
+        g["apoyos"].add(a.get("tipo") or "")
+        g["pilares"].append({"nudo": a["nudo"], "pilar": str(a["pilar"]), "hormigon": hc})
+        g["hcs"].append((a["nudo"], hc))
+        g["cargas"] += [(f"{c[0]} · {a['nudo']}", c[1], c[2]) for c in cargas]
     if not grupos:
         raise HTTPException(400, "No hay pilares con apoyo en la selección")
     placas = []
     for g in grupos.values():
         col = PB.dims_columna(g["sec"])
-        hc = g["hormigon"]
+        hc = _hormigon_grupo(g["hcs"])
         par_g = PB.ParametrosPlaca(**{**PB.a_dict(par), "pedestal_x": float(hc["Px"] or 0), "pedestal_y": float(hc["Py"] or 0),
                                       "pedestal_alto": float(hc["alto"] or par.pedestal_alto)})
         r = PB.disenar(g["cargas"], col, par_g)
-        placas.append({"seccion": g["seccion"], "tipo_apoyo": g["tipo_apoyo"], "columna_mm": col, "pilares": g["pilares"],
+        placas.append({"seccion": g["seccion"], "tipo_apoyo": " / ".join(sorted(x for x in g["apoyos"] if x)),
+                       "columna_mm": col, "pilares": g["pilares"],
                        "hormigon": hc, "demandas": PB.envolvente(g["cargas"]), **r})
-    # tipos de placa: diseños iguales (placa, espesor, pernos y largo) llevan el mismo nombre PB-1, PB-2…
-    tipos: dict = {}
-    for p in sorted(placas, key=lambda p: (-len(p["pilares"]), p["seccion"])):
-        g = p["geometria"]
-        k = (g["N"], g["B"], g["t"], g["n"], g["perno"], g["hef"], g["sx"], g["sy"], g.get("Px_apoyo"), g.get("Py_apoyo"), g.get("alto"))
-        tipos.setdefault(k, f"PB-{len(tipos) + 1}")
-        p["tipo"] = tipos[k]
-    placas.sort(key=lambda p: int(p["tipo"].split("-")[1]))
-    salida = {"fecha": _ahora(), "parametros": PB.a_dict(par), "agrupar": pedido.agrupar, "seleccion": sorted(sel),
+    # una placa por sección: PB-1, PB-2… de la sección con más pilares a la con menos
+    placas.sort(key=lambda p: (-len(p["pilares"]), p["seccion"]))
+    for i, p in enumerate(placas):
+        p["tipo"] = f"PB-{i + 1}"
+    salida = {"fecha": _ahora(), "parametros": PB.a_dict(par), "seleccion": sorted(sel),
               "hormigon": cambios,
               "placas": placas, "etiquetas": PB.ETIQUETAS, "norma": "AISC Design Guide 1, 3.ª ed. (2024) · ACI 318-19 cap. 17"}
     _escribir(_placas_archivo(d, tipo, nombre), json.dumps(salida, ensure_ascii=False))
@@ -3159,8 +3180,9 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
 
 class PedidoPredim(BaseModel):
     parametros: dict = {}
-    nudo: str | None = None           # pilar de referencia (su sección y su hormigón)
+    nudo: str | None = None           # pilar de referencia: su sección (la placa es la de toda la sección)
     hormigon: dict = {}
+    seleccion: list[str] = []         # pilares marcados: el hormigón es el más chico de los de esa sección
 
 
 @app.post("/api/proyectos/{pid}/placas/{tipo}/{nombre}/predimension")
@@ -3180,10 +3202,15 @@ def placas_predimension(pid: str, tipo: str, nombre: str, pedido: PedidoPredim):
     if a is None:
         raise HTTPException(400, "El modelo no tiene pilares con apoyo")
     sec = secs.get(str(a["pilar"])) or {}
-    hc = _hormigon_de(a, horm, {a["nudo"]: (pedido.hormigon or {}).get(a["nudo"]) or {}}, par)
+    nom = sec.get("seccion") or "?"
+    sel = set(pedido.seleccion or [])
+    cambios = {k: v for k, v in (pedido.hormigon or {}).items() if isinstance(v, dict)}
+    grupo = [x for x in pil if (secs.get(str(x["pilar"])) or {}).get("seccion", "?") == nom and (not sel or x["nudo"] in sel)] or [a]
+    hc = _hormigon_grupo([(x["nudo"], _hormigon_de(x, horm, cambios, par)) for x in grupo])
     par_g = PB.ParametrosPlaca(**{**PB.a_dict(par), "pedestal_x": float(hc["Px"] or 0), "pedestal_y": float(hc["Py"] or 0),
                                   "pedestal_alto": float(hc["alto"] or par.pedestal_alto)})
-    return {"nudo": a["nudo"], "seccion": sec.get("seccion") or "?", "hormigon": hc, **PB.predimensionar(PB.dims_columna(sec), par_g)}
+    return {"nudo": a["nudo"], "seccion": nom, "n_pilares": len(grupo), "hormigon": hc,
+            **PB.predimensionar(PB.dims_columna(sec), par_g)}
 
 
 # ------------------------------------------------------------------ empresa: logo y firma (comunes a todos los proyectos)

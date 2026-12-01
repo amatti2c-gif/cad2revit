@@ -5270,7 +5270,6 @@ async function pbCargarPilares() {
   $("#pb-grado").replaceChildren(...d.opciones.grados.map(x => h("option", { value: x }, x)));
   const par = { ...d.parametros_defecto, ...(d.guardado?.parametros || {}) };
   $$("[data-pb]").forEach(el => { const v = par[el.dataset.pb]; el.value = typeof v === "boolean" ? String(v) : (v ?? ""); });
-  $("#pb-agrupar").value = d.guardado?.agrupar || "seccion";
   pb.sel = new Set(d.guardado?.seleccion?.length ? d.guardado.seleccion : d.pilares.map(p => p.nudo));
   pb.horm = JSON.parse(JSON.stringify(d.guardado?.hormigon || {}));
   pb.ref = d.pilares[0]?.nudo || null;
@@ -5310,13 +5309,41 @@ function pbTablaPilares() {
     h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Nudo"), h("th", {}, "Pilar (Revit)"), h("th", {}, "Sección"), h("th", {}, "Apoyo"),
       h("th", {}, "Hormigón bajo el pilar"), h("th", {}, "Px (mm)"), h("th", {}, "Py (mm)"), h("th", {}, "Alto (mm)"),
       h("th", {}, "Pu máx (tonf)"), h("th", {}, "Tracción (tonf)"), h("th", {}, "Vu (tonf)"), h("th", {}, "Mu (tonf·m)"))),
-    h("tbody", {}, ...d.pilares.map(p => h("tr", { "data-nudo": p.nudo, class: pb.ref === p.nudo ? "ref" : "",
+    h("tbody", {}, ...pbPorSeccion(d.pilares).flatMap(([sec, ps], i) => [pbFilaGrupo(sec, ps, i), ...ps.map(p => h("tr", { "data-nudo": p.nudo, class: pb.ref === p.nudo ? "ref" : "",
         onclick: () => { pb.ref = p.nudo; pbMarcarRef(); pbPredim(); } },
-      h("td", {}, h("input", { type: "checkbox", checked: pb.sel.has(p.nudo), onclick: ev => ev.stopPropagation(),
-        onchange: ev => { ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo); } })),
+      h("td", {}, h("input", { type: "checkbox", checked: pb.sel.has(p.nudo), "data-sec": sec, onclick: ev => ev.stopPropagation(),
+        onchange: ev => { ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo); pbSincGrupo(sec); pbPredimPronto(); } })),
       h("td", {}, p.nudo), h("td", {}, p.pilar), h("td", {}, p.seccion), h("td", {}, p.tipo_apoyo === "rotula" ? "rótula" : (p.tipo_apoyo || "")),
       h("td", { class: "tenue" }, pbHormBase(p).desc), celdaH(p, "Px"), celdaH(p, "Py"), celdaH(p, "alto"),
-      h("td", {}, pbNum(p.demandas.P_comp)), h("td", {}, pbNum(p.demandas.P_trac)), h("td", {}, pbNum(p.demandas.V)), h("td", {}, pbNum(p.demandas.M))))));
+      h("td", {}, pbNum(p.demandas.P_comp)), h("td", {}, pbNum(p.demandas.P_trac)), h("td", {}, pbNum(p.demandas.V)), h("td", {}, pbNum(p.demandas.M))))])));
+  pbPorSeccion(d.pilares).forEach(([sec]) => pbSincGrupo(sec));
+}
+
+// pilares agrupados por sección (una placa por sección), de la sección con más pilares a la con menos
+function pbPorSeccion(pilares) {
+  const m = new Map();
+  for (const p of pilares) { if (!m.has(p.seccion)) m.set(p.seccion, []); m.get(p.seccion).push(p); }
+  return [...m.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+}
+
+function pbFilaGrupo(sec, ps, i) {
+  const chk = h("input", { type: "checkbox", "data-grupo": sec, onclick: ev => ev.stopPropagation(),
+    onchange: ev => {
+      ps.forEach(p => ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo));
+      $$(`#pb-pilares input[data-sec="${CSS.escape(sec)}"]`).forEach(c => { c.checked = ev.target.checked; });
+      pbSincGrupo(sec); pbPredimPronto();
+    } });
+  const hs = ps.map(p => pbHormBase(p)), distintos = new Set(hs.map(x => `${x.Px}|${x.Py}|${x.alto}`)).size > 1;
+  return h("tr", { class: "pb-grupo" }, h("td", {}, chk),
+    h("td", { colspan: 12 }, `Placa ${i + 1}: ${sec} · ${ps.length} pilar${ps.length === 1 ? "" : "es"} `,
+      h("span", { class: "tenue" }, distintos ? "· hormigón distinto entre pilares: se diseña con el más chico" : "")));
+}
+
+function pbSincGrupo(sec) {
+  const c = $(`#pb-pilares input[data-grupo="${CSS.escape(sec)}"]`);
+  if (!c) return;
+  const hijos = $$(`#pb-pilares input[data-sec="${CSS.escape(sec)}"]`), n = hijos.filter(x => x.checked).length;
+  c.checked = n === hijos.length; c.indeterminate = n > 0 && n < hijos.length;
 }
 
 function pbMarcarRef() {
@@ -5357,8 +5384,9 @@ function pbPredimPronto() { clearTimeout(pb.t); pb.t = setTimeout(() => intentar
 async function pbPredim() {
   const f = pb.fuentes[+$("#pb-fuente").value];
   if (!f || !pb.datos?.pilares.length) { $("#pb-esquemas").replaceChildren(); return; }
-  const r = await api("POST", P(`/placas/${pbKey(f)}/predimension`), { parametros: pbParametros(), nudo: pb.ref, hormigon: pb.horm });
-  $("#pb-ref").textContent = `pilar ${r.nudo} · ${r.seccion} · ${r.hormigon.desc}`;
+  const r = await api("POST", P(`/placas/${pbKey(f)}/predimension`), { parametros: pbParametros(), nudo: pb.ref, hormigon: pb.horm,
+                                                                        seleccion: [...pb.sel] });
+  $("#pb-ref").textContent = `placa de la sección ${r.seccion} (${r.n_pilares} pilar${r.n_pilares === 1 ? "" : "es"} marcados) · hormigón: ${r.hormigon.desc}`;
   const g = r.geometria, auto = pbParametros();
   const fila = (t, v, nota = "") => h("tr", {}, h("td", {}, t), h("td", {}, h("strong", {}, v)), h("td", { class: "tenue" }, nota));
   const a = x => (x ? "" : "automático");
@@ -5477,8 +5505,7 @@ $("#btn-pb-disenar")?.addEventListener("click", () => intentar(async () => {
   const par = pbParametros();
   $("#btn-pb-disenar").disabled = true;
   try {
-    pb.res = await api("POST", P(`/placas/${pbKey(f)}`), { parametros: par, seleccion: [...pb.sel], agrupar: $("#pb-agrupar").value,
-                                                          hormigon: pb.horm });
+    pb.res = await api("POST", P(`/placas/${pbKey(f)}`), { parametros: par, seleccion: [...pb.sel], hormigon: pb.horm });
   } finally { $("#btn-pb-disenar").disabled = false; }
   pb.elegida = 0;
   pbResultados();

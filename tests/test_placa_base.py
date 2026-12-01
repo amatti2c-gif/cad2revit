@@ -70,10 +70,13 @@ def test_endpoints_placas(tmp_path, monkeypatch):
     assert r.status_code == 200, r.text
     d = cli.get(f"/api/proyectos/{pid}/placas/eje/{nombre}").json()
     assert d["pilares"] and d["combos"] > 0 and d["guardado"] is None
-    r = cli.post(f"/api/proyectos/{pid}/placas/eje/{nombre}", json={"parametros": {"fc": 25}, "agrupar": "pilar"})
+    r = cli.post(f"/api/proyectos/{pid}/placas/eje/{nombre}", json={"parametros": {"fc": 25}})
     assert r.status_code == 200, r.text
     res = r.json()
-    assert len(res["placas"]) == len(d["pilares"])
+    # siempre una sola placa por sección de pilar, con todos sus pilares
+    assert len(res["placas"]) == len({p["seccion"] for p in d["pilares"]})
+    assert sum(len(p["pilares"]) for p in res["placas"]) == len(d["pilares"])
+    assert [p["tipo"] for p in res["placas"]] == [f"PB-{i + 1}" for i in range(len(res["placas"]))]
     p = res["placas"][0]
     assert p["tipo"].startswith("PB-") and p["geometria"]["t"] > 0 and p["verificaciones"]
     assert cli.get(f"/api/proyectos/{pid}/placas/eje/{nombre}").json()["guardado"]["placas"]
@@ -103,13 +106,18 @@ def test_placa_en_el_hormigon_y_predimension(tmp_path, monkeypatch):
     hc = p0["hormigon"]
     assert hc["origen"] in ("pedestal", "fundación corrida") and hc["Py"] > 0 and hc["alto"] > 0
     # predimensionamiento: 3/4" → perforación 1 5/16", 50 mm libres al borde de la placa
-    pr = cli.post(u + "/predimension", json={"parametros": {}, "nudo": p0["nudo"],
+    pr = cli.post(u + "/predimension", json={"parametros": {}, "nudo": p0["nudo"], "seleccion": [p0["nudo"]],
                                             "hormigon": {p0["nudo"]: {"Px": 900, "Py": 900, "alto": 700}}}).json()
     g = pr["geometria"]
     assert pr["hormigon"]["editado"] and g["Px_apoyo"] == 900 and g["alto"] == 700
     assert abs(g["hueco"] - 33.3) < 0.1 and g["e_b"] >= g["hueco"] / 2 + 50 and g["N_max"] == 800
     assert g["hef"] <= 700 - 75
-    # diseño con el hormigón cambiado para ese pilar: queda en su propio tipo y la placa cabe
+    # con todos los pilares de la sección manda el hormigón más chico
+    todos = cli.post(u + "/predimension", json={"parametros": {}, "nudo": p0["nudo"],
+                                               "hormigon": {p0["nudo"]: {"Px": 900, "Py": 900, "alto": 700}}}).json()
+    if todos["n_pilares"] > 1:
+        assert todos["hormigon"]["Px"] < 900
+    # diseño con el hormigón cambiado para ese pilar (solo él marcado): la placa cabe
     res = cli.post(u, json={"parametros": {}, "seleccion": [p0["nudo"]], "hormigon": {p0["nudo"]: {"Px": 900, "Py": 900, "alto": 700}}}).json()
     p = res["placas"][0]
     assert p["hormigon"]["Px"] == 900 and p["verificaciones"]["placa_en_apoyo"]["razon"] <= 1
@@ -118,3 +126,15 @@ def test_placa_en_el_hormigon_y_predimension(tmp_path, monkeypatch):
     res = cli.post(u, json={"parametros": {}, "seleccion": [p0["nudo"]], "hormigon": {p0["nudo"]: {"Px": 250, "Py": 250}}}).json()
     p = res["placas"][0]
     assert p["verificaciones"]["placa_en_apoyo"]["razon"] > 1 and not p["cumple"] and p["sugerencias"]
+
+
+def test_hormigon_del_grupo():
+    """La placa única de una sección se diseña con el hormigón más chico de sus pilares, medida por medida."""
+    from app.servidor import _hormigon_grupo
+    g = _hormigon_grupo([("N1", {"Px": 600, "Py": 400, "alto": 700, "desc": "dado"}),
+                         ("N2", {"Px": 500, "Py": 900, "alto": 800, "desc": "pedestal"}),
+                         ("N3", {"Px": 0, "Py": 0, "alto": 600, "desc": "parámetros"})])
+    assert (g["Px"], g["Py"], g["alto"]) == (500, 400, 600) and g["variado"]
+    assert "N1" in g["desc"] and "N2" in g["desc"] and "N3" in g["desc"]
+    uno = _hormigon_grupo([("N1", {"Px": 600, "Py": 400, "alto": 700, "desc": "dado"})])
+    assert uno["desc"] == "dado"

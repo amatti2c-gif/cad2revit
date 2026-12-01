@@ -411,6 +411,9 @@ tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
 .pb-nota { margin: 4px 0 8px; font-size: 12.5px; }
 #pb-pilares tbody tr { cursor: pointer; }
 #pb-pilares tbody tr.ref { background: #eef4ff; }
+#pb-pilares tbody tr.pb-grupo { background: #f3f4f6; cursor: default; }
+#pb-pilares tbody tr.pb-grupo td { font-weight: 600; border-top: 2px solid var(--borde); }
+#pb-pilares tbody tr.pb-grupo .tenue { font-weight: 400; }
 #pb-pilares input.pb-h { width: 70px; font-style: italic; color: #4b5563; }
 #pb-pilares input.pb-h.editado { font-style: normal; font-weight: 600; color: #111827; border-color: #d97706; }
 .pb-esquemas { display: grid; grid-template-columns: 1fr 1fr minmax(220px, 0.8fr); gap: 14px; align-items: start; }
