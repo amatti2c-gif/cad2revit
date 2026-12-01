@@ -63,10 +63,14 @@ def procesar_en_fondo(d: Path) -> None:
     def tarea():
         try:
             AVANCE[clave] = {"pct": 5, "etapa": "Leyendo el modelo IFC y la geometría de los elementos", "listo": False}
-            if motor.a_metros(str(ruta_ifc(d))):
+            conv = motor.a_metros(str(ruta_ifc(d)))
+            if conv:
                 AVANCE[clave] = {"pct": 10, "etapa": "Modelo convertido a metros; leyendo la geometría", "listo": False}
+                po = carpeta(d) / "origen.json"
+                if po.is_file():
+                    _escribir(po, json.dumps({**json.loads(po.read_text(encoding="utf-8")), "unidad_original": conv}, ensure_ascii=False))
             inf = motor.info(str(ruta_ifc(d)), avance=lambda pct, etapa: AVANCE.__setitem__(
-                clave, {"pct": pct, "etapa": etapa, "listo": False}))
+                clave, {"pct": pct, "etapa": etapa, "listo": False}), convertido_desde=conv or None)
             _escribir(carpeta(d) / "info.json", json.dumps(inf, ensure_ascii=False))
             pc = carpeta(d) / "config.json"
             nuevas = [z["nombre"] for z in inf.get("estructuras") or []]
@@ -87,6 +91,21 @@ def procesar_en_fondo(d: Path) -> None:
             traceback.print_exc()
             AVANCE[clave] = {"pct": None, "etapa": "", "error": f"No se pudo leer el IFC: {e}", "listo": True}
     threading.Thread(target=tarea, daemon=True).start()
+
+
+def rediagnosticar(d: Path) -> dict:
+    """Vuelve a revisar el modelo ya cargado (por ejemplo, IFC subidos antes de que existiera el diagnóstico)."""
+    if not ruta_ifc(d).is_file():
+        raise ValueError("Sube primero el modelo IFC")
+    c = carpeta(d)
+    origen = json.loads((c / "origen.json").read_text(encoding="utf-8")) if (c / "origen.json").is_file() else {}
+    diag = motor.diagnostico(str(ruta_ifc(d)), origen.get("unidad_original"))
+    pi = c / "info.json"
+    if pi.is_file():
+        inf = json.loads(pi.read_text(encoding="utf-8"))
+        inf["diagnostico"] = diag
+        _escribir(pi, json.dumps(inf, ensure_ascii=False))
+    return diag
 
 
 def estado(d: Path) -> dict:

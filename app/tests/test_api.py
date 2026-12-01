@@ -723,6 +723,14 @@ def test_planos_ifc(cliente, tmp_path):
     assert [n["z"] for n in inf["niveles"]] == [0.0, 3.0, 6.0]               # convertido a metros
     assert {x["tag"] for x in inf["ejes"]} >= {"1", "4", "A", "C"}
     assert any(d["clase"] == "IfcFooting" for d in inf["detalle"])
+    # diagnóstico según la guía de modelado: el ejemplo llega al nivel 2 (le faltan dibujos de Bonsai, placas y pernos)
+    dg = inf["diagnostico"]
+    assert dg["nivel"] == 2 and dg["nombre"] == "Recomendado" and set(dg["para_siguiente"]) == {"3.1", "3.6", "3.7"}
+    rev = {r["punto"]: r for r in dg["revisiones"]}
+    assert rev["1.2"]["detalle"].startswith("Unidades del archivo: milímetros")
+    assert rev["2.2"]["estado"] == "aviso" and rev["2.2"]["ejemplos"] == ["Nivel 1"]          # nombre de nivel genérico
+    assert rev["2.6"]["estado"] == rev["2.10"]["estado"] == rev["2.11"]["estado"] == "ok"
+    assert cliente.post(f"/api/proyectos/{pid}/ifc/diagnostico").json()["nivel"] == 2
     # vista preliminar: una estructura independiente y su malla liviana
     assert [z["nombre"] for z in inf["estructuras"]] == ["ESTRUCTURA"] and inf["estructuras"][0]["n"] > 50
     assert e["avance"]["etapa"].startswith("Modelo leído: 1 estructura")

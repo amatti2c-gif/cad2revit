@@ -25,13 +25,16 @@ TIPOS = {"planta": "PLAN_VIEW", "elevacion": "ELEVATION_VIEW", "corte": "SECTION
 
 
 # ------------------------------------------------------------------------------------------- lectura
-def a_metros(ruta: str) -> bool:
-    """Deja el IFC en metros (el dibujo y las anotaciones trabajan en metros). Devuelve True si lo convirtió."""
+def a_metros(ruta: str) -> str:
+    """Deja el IFC en metros (el dibujo y las anotaciones trabajan en metros). Devuelve la unidad original si lo
+    convirtió («milímetros»…) o "" si ya estaba en metros."""
     f = ifcopenshell.open(ruta)
-    if abs(uu.calculate_unit_scale(f) - 1.0) < 1e-9:
-        return False
+    esc = uu.calculate_unit_scale(f)
+    if abs(esc - 1.0) < 1e-9:
+        return ""
+    nombre = {0.001: "milímetros", 0.01: "centímetros", 0.3048: "pies", 0.0254: "pulgadas"}.get(round(esc, 6), f"unidades de {esc:g} m")
     uu.convert_file_length_units(f, "METER").write(ruta)
-    return True
+    return nombre
 
 
 def _origen(e):
@@ -182,7 +185,15 @@ def elementos_detalle(f, cj: dict, zs: list) -> list[dict]:
     return sorted(out, key=lambda x: (x["zona"], clases.index(x["clase"]), x["nombre"]))[:600]
 
 
-def info(ruta: str, cj: dict | None = None, avance=None) -> dict:
+def diagnostico(ruta: str, convertido_desde: str | None = None) -> dict:
+    """Diagnóstico del modelo (guía de modelado, nivel alcanzado) con la geometría ya calculada."""
+    from .diagnostico import diagnosticar
+    f = ifcopenshell.open(ruta)
+    cj = cajas(ruta, f)
+    return diagnosticar(f, cj, estructuras(f, cj), convertido_desde)
+
+
+def info(ruta: str, cj: dict | None = None, avance=None, convertido_desde: str | None = None) -> dict:
     from collections import Counter
     f = ifcopenshell.open(ruta)
     cj = cj if cj is not None else cajas(ruta, f, avance)
@@ -190,7 +201,14 @@ def info(ruta: str, cj: dict | None = None, avance=None) -> dict:
         avance(97, "Buscando estructuras independientes")
     est = estructuras(f, cj)
     zs = zonas(f, est=est)
-    return {"schema": f.schema, "niveles": niveles(f), "ejes": ejes(f), "zonas": zs, "camaras": camaras(f),
+    from .diagnostico import diagnosticar
+    if avance:
+        avance(98, "Revisando el modelo con la guía de modelado")
+    try:
+        diag = diagnosticar(f, cj, est, convertido_desde)
+    except Exception as e:                                   # noqa: BLE001  (el diagnóstico nunca impide leer el modelo)
+        diag = {"error": str(e)}
+    return {"schema": f.schema, "diagnostico": diag, "niveles": niveles(f), "ejes": ejes(f), "zonas": zs, "camaras": camaras(f),
             "estructuras": [{k: v for k, v in z.items() if k != "guids"} for z in est],
             "estructura_de": {g: k for k, z in enumerate(est) for g in z["guids"]},
             "elementos": dict(Counter(e.is_a() for e in f.by_type("IfcElement")).most_common()),

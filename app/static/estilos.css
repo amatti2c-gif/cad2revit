@@ -484,3 +484,27 @@ body.sin-scroll { overflow: hidden; }
 .toast { z-index: 1000; }
 .ev-guia-eje { stroke: #0ea5e9; stroke-width: 0.4; stroke-dasharray: none; }
 .ev-guia-txt { font-size: 3px; fill: #0369a1; font-family: Arial, sans-serif; pointer-events: none; }
+
+/* ---------- diagnóstico del modelo IFC */
+.diag-cab { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; margin-bottom: 10px; }
+.diag-nivel { display: flex; align-items: center; gap: 12px; }
+.diag-num { width: 44px; height: 44px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 22px; font-weight: 700; color: #fff; background: #9aa3ad; flex: none; }
+.diag-nivel.n1 .diag-num { background: #6b7b8c; }
+.diag-nivel.n2 .diag-num { background: #1f5fa8; }
+.diag-nivel.n3 .diag-num { background: #1b7a52; }
+.diag-sig { margin: 0; font-size: 13.5px; flex: 1; min-width: 260px; }
+.diag-grupos { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.diag-grupo { border: 1px solid var(--borde); border-radius: var(--radio); padding: 8px 10px; }
+.diag-grupo > summary { cursor: pointer; padding: 2px 0 6px; }
+.diag-it { display: flex; gap: 10px; padding: 7px 0; border-top: 1px solid var(--borde); font-size: 13px; }
+.diag-ico { width: 20px; height: 20px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: #fff; margin-top: 1px; }
+.diag-it.ok .diag-ico { background: #1b7f3a; }
+.diag-it.aviso .diag-ico { background: #c27c0e; }
+.diag-it.falta .diag-ico { background: #c62828; }
+.diag-it.info .diag-ico { background: #5b6b7d; }
+.diag-txt { min-width: 0; display: grid; gap: 2px; }
+.diag-punto { font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--tenue); margin-right: 6px; }
+.diag-ej summary { cursor: pointer; color: var(--acento); font-size: 12px; }
+.diag-ej ul { margin: 4px 0 0; padding-left: 18px; font-size: 12px; }

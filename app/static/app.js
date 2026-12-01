@@ -4880,6 +4880,7 @@ function pifcPintarTodo() {
       onchange: ev => { pifc.cfg.opciones = { ...(pifc.cfg.opciones || {}), [k]: ev.target.checked }; pifcGuardar(); } }), " " + t)));
   pifcCampos();
   pifcLaminas();
+  pifcDiagnostico();
   pifcPreliminar();
   const pdf = $("#lnk-pifc-pdf");
   pdf.classList.toggle("oculto", !e?.pdf);
@@ -4900,6 +4901,56 @@ function pifcGuardar() {
   clearTimeout(pifc.tGuardar);
   pifc.tGuardar = setTimeout(() => intentar(() => api("PUT", P("/ifc/config"), pifc.cfg)), 500);
 }
+
+// --- diagnóstico del modelo según la guía de modelado IFC (niveles 1 básico, 2 recomendado, 3 completo)
+const PIFC_NIVELES = { 1: "Básico", 2: "Recomendado", 3: "Completo" };
+const PIFC_ICONO = { ok: "✓", aviso: "!", falta: "✕", info: "i" };
+function pifcDiagnostico() {
+  const caja = $("#pifc-diag"), d = pifc.estado?.info?.diagnostico;
+  if (!pifc.estado?.info) { caja.replaceChildren(h("p", { class: "tenue" }, "Sube un IFC: aquí verás en qué nivel de la guía de modelado está y qué le falta.")); return; }
+  if (!d || d.error) {
+    caja.replaceChildren(h("p", { class: "tenue" }, d?.error ? `No se pudo revisar el modelo: ${d.error}` :
+      "Este modelo se cargó antes de que existiera el diagnóstico: usa «Volver a revisar»."));
+    return;
+  }
+  const solo = $("#pifc-diag-solo").checked;
+  const sig = d.nivel < 3 ? d.nivel + 1 : null;
+  const faltanSig = (d.revisiones || []).filter(r => r.nivel === sig && r.estado === "falta");
+  const cab = h("div", { class: "diag-cab" },
+    h("div", { class: `diag-nivel n${d.nivel}` }, h("span", { class: "diag-num" }, String(d.nivel || 0)),
+      h("div", {}, h("strong", {}, d.nivel ? `Nivel ${d.nivel} · ${d.nombre}` : "No alcanza el nivel 1"),
+        h("div", { class: "tenue" }, `${d.resumen.ok} cumplen · ${d.resumen.aviso} por revisar · ${d.resumen.falta} faltan`))),
+    sig ? h("p", { class: "diag-sig" }, `Para llegar al nivel ${sig} (${PIFC_NIVELES[sig]}) falta: `,
+      ...faltanSig.flatMap((r, i) => [i ? ", " : "", h("strong", {}, `${r.punto} ${r.titulo}`)]), ".")
+      : h("p", { class: "diag-sig ev-bien" }, "El modelo tiene todo lo que la app usa hoy."));
+  const niveles = [1, 2, 3].map(n => {
+    const rs = (d.revisiones || []).filter(r => r.nivel === n);
+    const vis = solo ? rs.filter(r => r.estado === "aviso" || r.estado === "falta") : rs;
+    const cnt = d.por_nivel?.[String(n)] || {};
+    return h("details", { class: "diag-grupo", open: vis.length ? true : null },
+      h("summary", {}, h("strong", {}, `Nivel ${n} · ${PIFC_NIVELES[n]}`),
+        h("span", { class: "tenue" }, ` · ${cnt.ok || 0} ✓` + (cnt.aviso ? ` · ${cnt.aviso} por revisar` : "") + (cnt.falta ? ` · ${cnt.falta} faltan` : ""))),
+      vis.length ? h("div", {}, ...vis.map(r => h("div", { class: `diag-it ${r.estado}` },
+        h("span", { class: "diag-ico", title: { ok: "Cumple", aviso: "Por revisar", falta: "Falta", info: "Dato" }[r.estado] }, PIFC_ICONO[r.estado]),
+        h("div", { class: "diag-txt" },
+          h("div", {}, h("span", { class: "diag-punto" }, r.punto), h("strong", {}, r.titulo)),
+          h("div", { class: "tenue" }, r.detalle),
+          r.ejemplos?.length ? h("details", { class: "diag-ej" }, h("summary", {}, `Ver ${r.ejemplos.length === 1 ? "el elemento" : "ejemplos"}`),
+            h("ul", {}, ...r.ejemplos.map(x => h("li", {}, x)))) : null))))
+        : h("p", { class: "tenue" }, "Todo en orden en este nivel."));
+  });
+  caja.replaceChildren(cab, h("div", { class: "diag-grupos" }, ...niveles),
+    h("p", { class: "tenue" }, "Los números corresponden a los puntos de la «Guía de modelado IFC». Hay puntos que no se pueden revisar en el archivo " +
+      "(geometría cerrada, una pieza por elemento, posición real): revísalos a mano."));
+}
+$("#pifc-diag-solo")?.addEventListener("change", pifcDiagnostico);
+$("#btn-pifc-diag")?.addEventListener("click", () => intentar(async () => {
+  $("#pifc-diag").replaceChildren(h("p", { class: "tenue" }, "Revisando el modelo…"));
+  const d = await api("POST", P("/ifc/diagnostico"));
+  if (pifc.estado?.info) pifc.estado.info.diagnostico = d;
+  pifcDiagnostico();
+  toast(`Modelo revisado: nivel ${d.nivel} · ${d.nombre}`);
+}));
 
 // --- vista preliminar 3D y estructuras independientes detectadas
 async function pifcPreliminar() {

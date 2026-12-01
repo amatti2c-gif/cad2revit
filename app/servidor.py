@@ -2900,6 +2900,15 @@ def ifc_estado(pid: str):
     return _planos_ifc().estado(_proyecto(pid))
 
 
+@app.post("/api/proyectos/{pid}/ifc/diagnostico")
+def ifc_diagnostico(pid: str):
+    """Vuelve a revisar el modelo IFC con la guía de modelado (nivel alcanzado y lo que falta)."""
+    try:
+        return _planos_ifc().rediagnosticar(_proyecto(pid))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
 @app.get("/api/proyectos/{pid}/ifc/malla")
 def ifc_malla(pid: str):
     """Malla liviana del modelo (sin armaduras ni pernos) para la vista preliminar 3D: binario comprimido con gzip."""
