@@ -877,11 +877,11 @@
     <!-- ======================= PLANOS DESDE IFC (Bonsai) ======================= -->
     <section id="tab-planosifc" class="tab">
       <div class="panel">
-        <div class="panel-tit"><span>Modelo IFC (Bonsai / BlenderBIM)</span>
+        <div class="panel-tit"><span>Modelo IFC (Revit, Bonsai u otro programa BIM)</span>
           <span class="acciones"><label class="link">Subir IFC<input id="inp-pifc" type="file" accept=".ifc" hidden></label></span></div>
         <p class="tenue">Láminas A1 de estructuras dibujadas desde el modelo IFC con ifcopenshell (sin Blender ni Revit): plantas de
           niveles, elevaciones, cortes por eje, vista 3D y detalles en planta y en sección, con ejes y sus burbujas, cotas encadenadas
-          y totales, niveles y etiquetas de los perfiles. Si el IFC trae cámaras de Bonsai, se proponen sus láminas; puedes agregar o
+          y totales, niveles y etiquetas de los perfiles. Las láminas se proponen por cada estructura del modelo (y con sus dibujos, si el IFC viene de Bonsai); puedes agregar o
           quitar vistas y láminas. El rótulo usa el logo y los datos de la empresa (pestaña 9).</p>
         <div id="pifc-info" class="tenue">Sin modelo IFC.</div>
         <div id="pifc-avance" class="sap-avance oculto"><div class="sap-avance-barra"><div id="pifc-avance-relleno" class="relleno-avance"></div></div>
@@ -960,7 +960,7 @@
               <option value="corte">Corte / elevación de eje</option><option value="3d">Vista 3D</option>
               <option value="detalle_planta">Detalle en planta</option><option value="detalle_seccion">Detalle en sección</option>
               <option value="armadura">Detalle de armaduras (pestaña 7)</option>
-              <option value="bonsai">Cámara de Bonsai</option></select></label>
+              <option value="bonsai">Vista de Bonsai (del IFC)</option></select></label>
             <div id="pifc-n-campos" class="sap-form"></div>
             <label>Nombre <input id="pifc-n-nombre" placeholder="automático"></label>
             <label>Escala 1: <input id="pifc-n-escala" type="number" min="1" step="1" placeholder="automática"></label>

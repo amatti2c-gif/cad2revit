@@ -56,6 +56,23 @@ def _pl(n: int, uno: str, varios: str) -> str:
     return f"{n} {uno if n == 1 else varios}"
 
 
+def origen_modelo(f) -> dict:
+    """Programas que hicieron o editaron el IFC (Revit, Bonsai…), del encabezado y de IfcApplication."""
+    progs = []
+    for a in f.by_type("IfcApplication"):
+        n = (a.ApplicationFullName or a.ApplicationIdentifier or "").strip()
+        if n and n not in progs:
+            progs.append(n)
+    try:
+        sis = (f.header.file_name.originating_system or "").strip()
+    except Exception:                                         # noqa: BLE001
+        sis = ""
+    if sis and not any(sis.split()[0].lower() in p.lower() for p in progs):
+        progs.append(sis)
+    txt = " ".join(progs).lower()
+    return {"programas": progs, "revit": "revit" in txt, "bonsai": "bonsai" in txt or "blenderbim" in txt}
+
+
 def diagnosticar(f, cj: dict, est: list, convertido_desde: str | None = None) -> dict:
     """f: IFC abierto (en metros); cj: cajas por GlobalId; est: estructuras detectadas (motor.estructuras)."""
     out = []
@@ -270,11 +287,17 @@ def diagnosticar(f, cj: dict, est: list, convertido_desde: str | None = None) ->
 
     # ------------------------------------------------------------------ NIVEL 3
     camaras = [a for a in f.by_type("IfcAnnotation") if a.ObjectType == "DRAWING"]
+    origen = origen_modelo(f)
+    # los dibujos de Bonsai son opcionales: sin ellos la app arma las vistas con niveles, ejes y estructuras
     if not camaras:
-        out.append(_r("3.1", 3, "Dibujos de Bonsai", "falta",
-                      "El modelo no trae dibujos de Bonsai: la app creará sus propias vistas con los niveles y ejes.", requerido=True))
+        txt = ("Revit no exporta sus vistas al IFC, así que aquí no aplica: la app arma las vistas con los niveles, ejes y "
+               "estructuras, y tú las eliges y ajustas en el navegador de proyecto y el editor de láminas. (Opcional: abrir el IFC "
+               "en Bonsai y agregarle dibujos.)") if origen["revit"] and not origen["bonsai"] else \
+              ("El modelo no trae dibujos de Bonsai (opcional): la app arma las vistas con los niveles, ejes y estructuras.")
+        out.append(_r("3.1", 3, "Vistas guardadas en el modelo (dibujos de Bonsai)", "info", txt))
     else:
-        out.append(_r("3.1", 3, "Dibujos de Bonsai", "ok", f"{_pl(len(camaras), 'dibujo', 'dibujos')} de Bonsai.", requerido=True))
+        out.append(_r("3.1", 3, "Vistas guardadas en el modelo (dibujos de Bonsai)", "ok",
+                      f"{_pl(len(camaras), 'dibujo', 'dibujos')} de Bonsai: se usan para proponer las láminas de cada módulo."))
         sin_mod = [a.Name or "(sin nombre)" for a in camaras if "MOD." not in (a.Name or "")]
         out.append(_r("3.2", 3, "Nombres «… MOD. X»", "ok" if not sin_mod else "aviso",
                       "Todos los dibujos indican su módulo." if not sin_mod else
@@ -313,7 +336,7 @@ def diagnosticar(f, cj: dict, est: list, convertido_desde: str | None = None) ->
     placas, pernos, barras = f.by_type("IfcPlate"), f.by_type("IfcMechanicalFastener"), f.by_type("IfcReinforcingBar")
     out.append(_r("3.6", 3, "Placas base", "ok" if placas else "falta",
                   f"{_pl(len(placas), 'placa', 'placas')} en el modelo." if placas else "No hay placas (IfcPlate): los detalles de unión salen sin placa base.",
-                  requerido=False))
+                  requerido=True))
     out.append(_r("3.7", 3, "Pernos y anclajes", "ok" if pernos else "falta",
                   f"{_pl(len(pernos), 'perno', 'pernos')} en el modelo." if pernos else "No hay pernos (IfcMechanicalFastener): los detalles salen sin pernos."))
     out.append(_r("3.8", 3, "Armaduras modeladas", "ok" if barras else "info",
@@ -322,7 +345,7 @@ def diagnosticar(f, cj: dict, est: list, convertido_desde: str | None = None) ->
     zap = f.by_type("IfcFooting")
     out.append(_r("3.9", 3, "Fundaciones como piezas separadas", "ok" if zap else "falta",
                   f"{_pl(len(zap), 'fundación modelada', 'fundaciones modeladas')} como pieza propia." if zap else
-                  "No hay fundaciones (IfcFooting) en el modelo: no habrá detalles de zapatas."))
+                  "No hay fundaciones (IfcFooting) en el modelo: no habrá detalles de zapatas.", requerido=True))
     sin_mat = [e for e in estruct if ue.get_material(e) is None]
     if estruct:
         out.append(_r("3.10", 3, "Materiales asignados", "ok" if not sin_mat else "aviso",
@@ -338,8 +361,8 @@ def diagnosticar(f, cj: dict, est: list, convertido_desde: str | None = None) ->
         nivel = n
     cuenta = Counter((r["nivel"], r["estado"]) for r in out)
     siguiente = nivel + 1 if nivel < 3 else None
-    pendientes = [r["punto"] for r in out if siguiente and r["nivel"] == siguiente and r["estado"] == "falta"]
-    return {"nivel": nivel, "nombre": NIVELES.get(nivel, "No usable"), "revisiones": out,
+    pendientes = [r["punto"] for r in out if siguiente and r["nivel"] == siguiente and r["estado"] == "falta" and r["requerido"]]
+    return {"nivel": nivel, "nombre": NIVELES.get(nivel, "No usable"), "revisiones": out, "origen": origen,
             "resumen": {"ok": sum(1 for r in out if r["estado"] == "ok"), "aviso": sum(1 for r in out if r["estado"] == "aviso"),
                         "falta": sum(1 for r in out if r["estado"] == "falta")},
             "para_siguiente": pendientes, "por_nivel": {str(n): {e: cuenta.get((n, e), 0) for e in ("ok", "aviso", "falta", "info")} for n in (1, 2, 3)}}

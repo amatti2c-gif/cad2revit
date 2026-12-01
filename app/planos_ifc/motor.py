@@ -208,7 +208,7 @@ def info(ruta: str, cj: dict | None = None, avance=None, convertido_desde: str |
         diag = diagnosticar(f, cj, est, convertido_desde)
     except Exception as e:                                   # noqa: BLE001  (el diagnóstico nunca impide leer el modelo)
         diag = {"error": str(e)}
-    return {"schema": f.schema, "diagnostico": diag, "niveles": niveles(f), "ejes": ejes(f), "zonas": zs, "camaras": camaras(f),
+    return {"schema": f.schema, "diagnostico": diag, "origen": (diag or {}).get("origen"), "niveles": niveles(f), "ejes": ejes(f), "zonas": zs, "camaras": camaras(f),
             "estructuras": [{k: v for k, v in z.items() if k != "guids"} for z in est],
             "estructura_de": {g: k for k, z in enumerate(est) for g in z["guids"]},
             "elementos": dict(Counter(e.is_a() for e in f.by_type("IfcElement")).most_common()),

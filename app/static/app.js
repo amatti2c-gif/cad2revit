@@ -4849,7 +4849,7 @@ const PIFC_OPC = [["ejes", "Ejes con burbuja"], ["cotas", "Cotas entre ejes / de
   ["etiquetas", "Etiquetas de elementos"], ["solo_ejes_con_pilares", "Solo ejes principales (con pilares)"],
   ["armaduras", "Armaduras (siempre en detalles)"], ["titulo", "Título y escala de la vista"]];
 const PIFC_TIPO = { planta: "Planta", elevacion: "Elevación", corte: "Corte de eje", "3d": "Vista 3D", detalle_planta: "Detalle en planta",
-  detalle_seccion: "Detalle en sección", bonsai: "Cámara Bonsai", armadura: "Armaduras" };
+  detalle_seccion: "Detalle en sección", bonsai: "Vista de Bonsai", armadura: "Armaduras" };
 
 async function cargarPlanosIfc() {
   if (!estado.proyecto) return;
@@ -4915,11 +4915,13 @@ function pifcDiagnostico() {
   }
   const solo = $("#pifc-diag-solo").checked;
   const sig = d.nivel < 3 ? d.nivel + 1 : null;
-  const faltanSig = (d.revisiones || []).filter(r => r.nivel === sig && r.estado === "falta");
+  const faltanSig = (d.revisiones || []).filter(r => r.nivel === sig && r.estado === "falta" && r.requerido);
+  const prog = d.origen?.programas?.length ? `Hecho en ${d.origen.programas.join(" → ")}` : "";
   const cab = h("div", { class: "diag-cab" },
     h("div", { class: `diag-nivel n${d.nivel}` }, h("span", { class: "diag-num" }, String(d.nivel || 0)),
       h("div", {}, h("strong", {}, d.nivel ? `Nivel ${d.nivel} · ${d.nombre}` : "No alcanza el nivel 1"),
-        h("div", { class: "tenue" }, `${d.resumen.ok} cumplen · ${d.resumen.aviso} por revisar · ${d.resumen.falta} faltan`))),
+        h("div", { class: "tenue" }, `${d.resumen.ok} cumplen · ${d.resumen.aviso} por revisar · ${d.resumen.falta} faltan`),
+        prog ? h("div", { class: "tenue" }, prog) : null)),
     sig ? h("p", { class: "diag-sig" }, `Para llegar al nivel ${sig} (${PIFC_NIVELES[sig]}) falta: `,
       ...faltanSig.flatMap((r, i) => [i ? ", " : "", h("strong", {}, `${r.punto} ${r.titulo}`)]), ".")
       : h("p", { class: "diag-sig ev-bien" }, "El modelo tiene todo lo que la app usa hoy."));
@@ -4988,7 +4990,13 @@ $("#btn-pifc-prev-planta")?.addEventListener("click", () => import("./visor_ifc.
 
 // --- campos del formulario «Agregar vista» según el tipo
 function pifcCampos() {
-  const inf = pifcInfo(), tipo = $("#pifc-n-tipo").value;
+  const inf = pifcInfo();
+  const opBonsai = $('#pifc-n-tipo option[value="bonsai"]');
+  if (opBonsai) {
+    opBonsai.hidden = !(inf.camaras || []).length;
+    if (opBonsai.hidden && $("#pifc-n-tipo").value === "bonsai") $("#pifc-n-tipo").value = "planta";
+  }
+  const tipo = $("#pifc-n-tipo").value;
   const sel = (id, txt, ops) => h("label", {}, txt, h("select", { id }, ...ops.map(([v, t]) => h("option", { value: v }, t))));
   const inp = (id, txt, ph) => h("label", {}, txt, h("input", { id, placeholder: ph || "" }));
   const zonas = inf.zonas.map(z => [z.nombre, z.nombre]);
