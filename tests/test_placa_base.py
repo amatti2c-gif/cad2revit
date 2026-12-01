@@ -77,6 +77,13 @@ def test_endpoints_placas(tmp_path, monkeypatch):
     assert len(res["placas"]) == len({p["seccion"] for p in d["pilares"]})
     assert sum(len(p["pilares"]) for p in res["placas"]) == len(d["pilares"])
     assert [p["tipo"] for p in res["placas"]] == [f"PB-{i + 1}" for i in range(len(res["placas"]))]
+    # condición crítica: combinación, pilar y cargas, y el aporte de cada caso suma la carga mayorada
+    for p in res["placas"]:
+        c = p["critica"]
+        assert c["combinacion"] and c["pilar"] and c["desglose"]
+        for k in ("P", "Vx", "Vy", "Mx", "My"):
+            assert abs(sum(x[k] for x in c["desglose"]) - c["cargas"][k]) < 1e-3, (k, c)
+        assert c["razon"] == max(v["razon"] for v in p["verificaciones"].values() if v.get("cargas"))
     p = res["placas"][0]
     assert p["tipo"].startswith("PB-") and p["geometria"]["t"] > 0 and p["verificaciones"]
     assert cli.get(f"/api/proyectos/{pid}/placas/eje/{nombre}").json()["guardado"]["placas"]
@@ -138,3 +145,18 @@ def test_hormigon_del_grupo():
     assert "N1" in g["desc"] and "N2" in g["desc"] and "N3" in g["desc"]
     uno = _hormigon_grupo([("N1", {"Px": 600, "Py": 400, "alto": 700, "desc": "dado"})])
     assert uno["desc"] == "dado"
+
+
+def test_aplastamiento_con_momento_grande():
+    """Con momento grande la razón de aplastamiento es la de la ec. 4-59: menor que 1 mientras la placa alcance y
+    creciente con el momento."""
+    from app.sap import placa_base as PB
+    col = {"forma": "I", "d": 300.0, "bf": 300.0, "tf": 15.0}
+    par = PB.ParametrosPlaca(N=500, B=500, pedestal_x=900, pedestal_y=900, pedestal_alto=800, diametro="1\"", hef=300)
+    razones = []
+    for M in (60e6, 120e6, 180e6):
+        r = PB.disenar_apoyo([("C", [200e3, 0, 0, 0, M], False)], col, par, "1\"", 300)
+        v = r["verificaciones"]["aplastamiento"]
+        assert v["caso"] == "momento grande"
+        razones.append(v["razon"])
+    assert 0 < razones[0] < razones[1] < razones[2] < 1

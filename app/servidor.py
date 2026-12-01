@@ -3143,6 +3143,8 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
         raise HTTPException(400, f"Parámetros no válidos: {e}")
     sel = set(pedido.seleccion or [])
     grupos: dict = {}
+    terminos = PB.terminos_combos(res.get("combos_lrfd") or {}, es_3d)
+    casos_de = {a["nudo"]: a["casos"] for a in res["apoyos"] if a.get("pilar")}
     for a in res["apoyos"]:
         if not a.get("pilar") or (sel and a["nudo"] not in sel):
             continue
@@ -3164,6 +3166,17 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
         par_g = PB.ParametrosPlaca(**{**PB.a_dict(par), "pedestal_x": float(hc["Px"] or 0), "pedestal_y": float(hc["Py"] or 0),
                                       "pedestal_alto": float(hc["alto"] or par.pedestal_alto)})
         r = PB.disenar(g["cargas"], col, par_g)
+        # combinación y pilar de cada verificación, con el aporte de cada caso de carga; la condición crítica es la
+        # verificación con cargas de mayor razón
+        for v in r["verificaciones"].values():
+            combo, _, nudo = str(v.get("combo") or "").rpartition(" · ")
+            if combo and nudo in casos_de:
+                v["combinacion"], v["pilar"] = combo, nudo
+                v["desglose"] = PB.desglose(casos_de[nudo], terminos.get(combo) or [], es_3d)
+        con_cargas = [(k, v) for k, v in r["verificaciones"].items() if v.get("cargas")]
+        if con_cargas:
+            k, v = max(con_cargas, key=lambda kv: kv[1]["razon"])
+            r["critica"] = {"verificacion": k, **v}
         placas.append({"seccion": g["seccion"], "tipo_apoyo": " / ".join(sorted(x for x in g["apoyos"] if x)),
                        "columna_mm": col, "pilares": g["pilares"],
                        "hormigon": hc, "demandas": PB.envolvente(g["cargas"]), **r})

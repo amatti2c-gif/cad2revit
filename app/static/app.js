@@ -5390,7 +5390,8 @@ async function pbPredim() {
   const g = r.geometria, auto = pbParametros();
   const fila = (t, v, nota = "") => h("tr", {}, h("td", {}, t), h("td", {}, h("strong", {}, v)), h("td", { class: "tenue" }, nota));
   const a = x => (x ? "" : "automático");
-  $("#pb-esquemas").replaceChildren(...pbEsquemas(g, r.columna_mm),
+  const disenada = (pb.res?.placas || []).find(x => x.seccion === r.seccion);
+  $("#pb-esquemas").replaceChildren(...pbEsquemas(g, r.columna_mm, disenada?.critica),
     h("div", { class: "pb-predim" }, h("div", { class: "mc-sub" }, "Predimensionamiento (sin cargas)"),
       h("table", {}, h("tbody", {},
         fila("Placa N × B", `${g.N} × ${g.B} mm`, auto.N && auto.B ? "dada" : `mínimo ${g.N_min} × ${g.B_min} por el pilar y los pernos`),
@@ -5431,8 +5432,50 @@ function pbCota(horizontal, a1, a2, ref1, ref2, lin, texto, p, fs) {
   return g;
 }
 
-// planta y corte de la placa con su pilar, pernos y hormigón; g en mm (como lo devuelve el servidor)
-function pbEsquemas(g, c) {
+// flecha de carga (color de cargas) de (x1, y1) a (x2, y2)
+function pbFlecha(x1, y1, x2, y2, w, color = "#7c3aed") {
+  const L = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L, uy = (y2 - y1) / L, k = w * 4;
+  const g = s("g");
+  g.append(s("line", { x1, y1, x2: x2 - ux * k * 0.8, y2: y2 - uy * k * 0.8, stroke: color, "stroke-width": w }),
+    s("path", { d: `M${x2} ${y2}L${x2 - ux * k - uy * k * 0.5} ${y2 - uy * k + ux * k * 0.5}L${x2 - ux * k + uy * k * 0.5} ${y2 - uy * k - ux * k * 0.5}Z`, fill: color }));
+  return g;
+}
+
+function pbTextoCarga(x, y, t, fs, anchor = "middle", color = "#6d28d9") {
+  const e = s("text", { x, y, "font-size": fs, "text-anchor": anchor, fill: color, "font-weight": 600 });
+  e.textContent = t;
+  return e;
+}
+
+// ejes de referencia en (x0, y0): ejes = [[nombre, ux, uy], ...] en coordenadas del dibujo
+function pbEjes(x0, y0, L, fs, ejes) {
+  const g = s("g");
+  for (const [n, ux, uy] of ejes) {
+    g.append(pbFlecha(x0, y0, x0 + ux * L, y0 + uy * L, fs * 0.12, "#111827"));
+    const t = s("text", { x: x0 + ux * (L + fs * 0.7), y: y0 + uy * (L + fs * 0.7) + fs * 0.35, "font-size": fs, "text-anchor": "middle",
+      fill: "#111827", "font-weight": 700, "font-style": "italic" });
+    t.textContent = n;
+    g.append(t);
+  }
+  return g;
+}
+
+// momento como arco con flecha alrededor de (cx, cy); horario = sentido horario en el dibujo
+function pbArco(cx, cy, r, horario, w, color = "#7c3aed") {
+  const a0 = -150 * Math.PI / 180, a1 = -30 * Math.PI / 180;
+  const [i, j] = horario ? [a0, a1] : [a1, a0];
+  const p0 = [cx + r * Math.cos(i), cy + r * Math.sin(i)], p1 = [cx + r * Math.cos(j), cy + r * Math.sin(j)];
+  const tang = horario ? [-Math.sin(j), Math.cos(j)] : [Math.sin(j), -Math.cos(j)], k = w * 4;
+  const n = [-tang[1], tang[0]];
+  const g = s("g");
+  g.append(s("path", { d: `M${p0[0]} ${p0[1]}A${r} ${r} 0 0 ${horario ? 1 : 0} ${p1[0]} ${p1[1]}`, fill: "none", stroke: color, "stroke-width": w }),
+    s("path", { d: `M${p1[0] + tang[0] * k} ${p1[1] + tang[1] * k}L${p1[0] + n[0] * k * 0.5} ${p1[1] + n[1] * k * 0.5}L${p1[0] - n[0] * k * 0.5} ${p1[1] - n[1] * k * 0.5}Z`, fill: color }));
+  return g;
+}
+
+// planta y corte de la placa con su pilar, pernos y hormigón; g en mm (como lo devuelve el servidor). crit: condición
+// crítica de carga (combinación, pilar y cargas mayoradas): se dibuja como acciones del pilar sobre la placa
+function pbEsquemas(g, c, crit) {
   const PxA = g.Px_apoyo || g.Px, PyA = g.Py_apoyo || g.Py;
   const lim = Math.max(g.N, g.B) * 1.6 + 200, vx = Math.min(PxA, lim), vy = Math.min(PyA, lim);
   const ax = Math.max(vx, g.N) / 2, ay = Math.max(vy, g.B) / 2;         // semiancho del dibujo
@@ -5462,33 +5505,99 @@ function pbEsquemas(g, c) {
     pbCota(H, x1, g.N / 2, yb, g.B / 2, ay + 1.3 * fs, `${g.e_b}`, "borde_perno", fs * 0.85),
     pbCota(H, c.d / 2, x1, 0, yb, ay + 3 * fs, `c = ${g.c_col}`, "", fs * 0.85));
   if (ys.length > 1) pl.append(pbCota(V, ys[0], yb, x1, x1, ax + 1.3 * fs, `sy = ${g.sy}`, "perno", fs));
-  // ---- corte (por x)
-  const t = g.t || Math.max(10, Math.round(g.da * 0.6)), mo = g.mortero || 0, alto = g.alto || 600;
-  const hcol = Math.max(c.d * 0.8, 120), arriba = mo + t + hcol;
-  const fs2 = Math.max(ax, (alto + arriba) / 2) / 11;
-  const co = s("svg", { viewBox: `${-ax - 4.4 * fs2} ${-arriba - 1.5 * fs2} ${2 * ax + 8.8 * fs2} ${alto + arriba + 5 * fs2}` });
-  co.append(s("rect", { x: -vx / 2, y: 0, width: vx, height: alto, fill: "#eceff3", stroke: "#8a94a3", "stroke-width": 2 }));
-  if (mo) co.append(s("rect", { x: -g.N / 2 - 10, y: -mo, width: g.N + 20, height: mo, fill: "#d6d3d1", stroke: "#78716c", "stroke-width": 1 }));
-  co.append(s("rect", { x: -g.N / 2, y: -mo - t, width: g.N, height: t, fill: "#9aa7b8", stroke: "#1f2937", "stroke-width": 2 }));
-  co.append(s("rect", { x: -c.d / 2, y: -arriba, width: c.d, height: hcol, fill: "#c3ccd8", stroke: "#1f2937", "stroke-width": 2 }));
-  for (const x of xs) {
-    co.append(s("line", { x1: x, y1: -mo - t - 30, x2: x, y2: g.hef, stroke: "#b42318", "stroke-width": Math.max(g.da * 0.6, 4) }),
-      s("rect", { x: x - g.golilla / 2, y: -mo - t - 8, width: g.golilla, height: 8, fill: "#6b7280" }),
-      s("rect", { x: x - g.da, y: -mo - t - 26, width: 2 * g.da, height: 18, fill: "#374151" }),
-      s("rect", { x: x - g.da, y: g.hef - 4, width: 2 * g.da, height: 18, fill: "#374151" }));
+  const q = crit?.cargas;
+  if (q) {
+    const w = fs * 0.22, Lf = Math.min(g.N, g.B) * 0.42;
+    // corte: acción del pilar sobre la placa = −reacción (y del modelo hacia arriba en el dibujo)
+    const fx = -q.Vx, fy = -q.Vy, V = Math.hypot(fx, fy);
+    if (V >= 0.005) {
+      const k = Lf / V;
+      // componentes con su sentido (hacia + o − de cada eje) y la resultante punteada
+      if (Math.abs(fx) >= 0.005) pl.append(pbFlecha(0, 0, fx * k, 0, w),
+        pbTextoCarga(fx * k + Math.sign(fx) * fs * 0.3, fs * 1.1, `Vx = ${pbNum(Math.abs(fx))} ${fx > 0 ? "→ +x" : "← −x"}`, fs * 0.8, fx > 0 ? "start" : "end"));
+      if (Math.abs(fy) >= 0.005) pl.append(pbFlecha(0, 0, 0, -fy * k, w),
+        pbTextoCarga(fs * 0.4, -fy * k - Math.sign(fy) * fs * 0.5, `Vy = ${pbNum(Math.abs(fy))} ${fy > 0 ? "↑ +y" : "↓ −y"}`, fs * 0.8, "start"));
+      if (Math.abs(fx) >= 0.005 && Math.abs(fy) >= 0.005) {
+        const r = s("line", { x1: 0, y1: 0, x2: fx * k, y2: -fy * k, stroke: "#7c3aed", "stroke-width": w * 0.6, "stroke-dasharray": `${w * 3} ${w * 2}` });
+        pl.append(r, pbTextoCarga(fx * k + Math.sign(fx) * fs * 0.3, -fy * k - fs * 0.3, `V = ${pbNum(V)} tonf`, fs * 0.8, fx >= 0 ? "start" : "end"));
+      }
+    }
+    // momentos como vectores de doble flecha (regla de la mano derecha)
+    const vec = (M, ex, ey, nom, dy) => {
+      if (Math.abs(M) < 0.005) return;
+      const sg = M > 0 ? 1 : -1, L2 = Lf * 0.8, x0 = -ex * L2 / 2 * sg, y0 = ey * L2 / 2 * sg;
+      pl.append(pbFlecha(x0, y0 + dy, -x0, -y0 + dy, w * 0.8, "#0e7490"), pbFlecha(x0, y0 + dy, -x0 * 0.45, -y0 * 0.45 + dy, w * 0.8, "#0e7490"),
+        ey ? pbTextoCarga(fs * 0.5, -y0 + dy + Math.sign(-y0) * fs * 0.2, `${nom} = ${pbNum(Math.abs(M))} tonf·m`, fs * 0.75, "start", "#0e7490")
+          : pbTextoCarga(0, dy + fs * 1.0, `${nom} = ${pbNum(Math.abs(M))} tonf·m`, fs * 0.75, "middle", "#0e7490"));
+    };
+    vec(-q.Mx, 1, 0, "Mx", -g.B * 0.33);
+    vec(-q.My, 0, 1, "My", 0);
   }
-  co.append(
-    pbCota(V, 0, g.hef, x1, x1, ax + 1.3 * fs2, `hef = ${g.hef}`, "hef", fs2),
-    pbCota(V, 0, alto, vx / 2, vx / 2, ax + 3.2 * fs2, `alto = ${pbNum(alto, 0)}`, "alto", fs2),
-    pbCota(V, -mo - t, -mo, -g.N / 2, -g.N / 2, -ax - 1.3 * fs2, `t = ${g.t ? t : "auto"}`, "t", fs2 * 0.8),
-    pbCota(V, -mo, 0, -g.N / 2, -vx / 2, -ax - 3 * fs2, `${mo}`, "mortero", fs2 * 0.8),
-    pbCota(H, -vx / 2, vx / 2, alto, alto, alto + 1.6 * fs2, `Px = ${sigue(vx, PxA)}`, "Px", fs2));
-  const tx = s("text", { x: 0, y: Math.min(g.hef + (alto - g.hef) / 2, alto - fs2 * 0.5), "font-size": fs2 * 0.8, "text-anchor": "middle",
-    fill: g.hef + 75 <= alto ? "#6b7280" : "#b42318" });
-  tx.textContent = g.hef + 75 <= alto ? `recubrimiento ${pbNum(alto - g.hef, 0)} mm` : "¡el anclaje no cabe en el alto!";
-  co.append(tx);
-  return [h("div", { class: "pb-esq" }, h("div", { class: "tit" }, "Planta"), pl),
-    h("div", { class: "pb-esq" }, h("div", { class: "tit" }, "Corte (en x)"), co)];
+  pl.append(pbEjes(-ax - 2.6 * fs, ay + 3.2 * fs, fs * 2.2, fs * 0.8, [["x", 1, 0], ["y", 0, -1]]));
+  // ---- cortes en x y en y: cada uno con sus cargas (P, el corte y el momento de su plano) y sus ejes
+  const t = g.t || Math.max(10, Math.round(g.da * 0.6)), mo = g.mortero || 0, alto = g.alto || 600;
+  const cortes = [];
+  for (const dir of ["x", "y"]) {
+    const ex = dir === "x";
+    const L = ex ? g.N : g.B, vv = ex ? vx : vy, real = ex ? PxA : PyA, bc = ex ? c.d : c.bf;
+    const pos = [...new Set(g.pernos.map(p => (ex ? p[0] : p[1])))].sort((a, b) => a - b), ult = pos[pos.length - 1];
+    const hcol = Math.max(c.d * 0.8, 120), arriba = mo + t + hcol;
+    const fs2 = Math.max(ax, ay, (alto + arriba) / 2) / 11;
+    const extra = q ? Math.min(hcol * 0.9, fs2 * 4) + fs2 : 0;
+    const co = s("svg", { viewBox: `${-Math.max(ax, ay) - 4.4 * fs2} ${-arriba - 1.5 * fs2 - extra} ${2 * Math.max(ax, ay) + 8.8 * fs2} ${alto + arriba + 5 * fs2 + extra}` });
+    const a2 = Math.max(vv, L) / 2;
+    co.append(s("rect", { x: -vv / 2, y: 0, width: vv, height: alto, fill: "#eceff3", stroke: "#8a94a3", "stroke-width": 2 }));
+    if (mo) co.append(s("rect", { x: -L / 2 - 10, y: -mo, width: L + 20, height: mo, fill: "#d6d3d1", stroke: "#78716c", "stroke-width": 1 }));
+    co.append(s("rect", { x: -L / 2, y: -mo - t, width: L, height: t, fill: "#9aa7b8", stroke: "#1f2937", "stroke-width": 2 }));
+    co.append(s("rect", { x: -bc / 2, y: -arriba, width: bc, height: hcol, fill: "#c3ccd8", stroke: "#1f2937", "stroke-width": 2 }));
+    for (const x of pos) {
+      co.append(s("line", { x1: x, y1: -mo - t - 30, x2: x, y2: g.hef, stroke: "#b42318", "stroke-width": Math.max(g.da * 0.6, 4) }),
+        s("rect", { x: x - g.golilla / 2, y: -mo - t - 8, width: g.golilla, height: 8, fill: "#6b7280" }),
+        s("rect", { x: x - g.da, y: -mo - t - 26, width: 2 * g.da, height: 18, fill: "#374151" }),
+        s("rect", { x: x - g.da, y: g.hef - 4, width: 2 * g.da, height: 18, fill: "#374151" }));
+    }
+    co.append(
+      pbCota(V, 0, g.hef, ult, ult, a2 + 1.3 * fs2, `hef = ${g.hef}`, "hef", fs2),
+      pbCota(V, 0, alto, vv / 2, vv / 2, a2 + 3.2 * fs2, `alto = ${pbNum(alto, 0)}`, "alto", fs2),
+      pbCota(V, -mo - t, -mo, -L / 2, -L / 2, -a2 - 1.3 * fs2, `t = ${g.t ? t : "auto"}`, "t", fs2 * 0.8),
+      pbCota(V, -mo, 0, -L / 2, -vv / 2, -a2 - 3 * fs2, `${mo}`, "mortero", fs2 * 0.8),
+      pbCota(H, -vv / 2, vv / 2, alto, alto, alto + 1.6 * fs2, `${ex ? "Px" : "Py"} = ${sigue(vv, real)}`, ex ? "Px" : "Py", fs2));
+    if (q) {
+      const w = fs2 * 0.22, top = -arriba, Lp = Math.min(hcol * 0.9, fs2 * 4);
+      // P: compresión empuja hacia abajo sobre el pilar; tracción tira hacia arriba
+      if (Math.abs(q.P) >= 0.005) {
+        const comp = q.P > 0;
+        co.append(comp ? pbFlecha(0, top - Lp, 0, top, w) : pbFlecha(0, top, 0, top - Lp, w),
+          pbTextoCarga(fs2 * 0.4, top - Lp * 0.55, comp ? `Pu = ${pbNum(q.P)} tonf ↓ compresión` : `Tu = ${pbNum(-q.P)} tonf ↑ tracción`, fs2 * 0.85, "start"));
+      }
+      // corte del plano: acción del pilar = −reacción
+      const fv = ex ? -q.Vx : -q.Vy;
+      if (Math.abs(fv) >= 0.005) {
+        const sg = fv > 0 ? 1 : -1, yv = top + hcol * 0.45, x0 = -sg * (bc / 2 + fs2 * 3.2);
+        co.append(pbFlecha(x0, yv, -sg * bc / 2, yv, w),
+          pbTextoCarga(x0, yv - fs2 * 0.45, `V${dir} = ${pbNum(Math.abs(fv))} ${sg > 0 ? `→ +${dir}` : `← −${dir}`}`, fs2 * 0.8, sg > 0 ? "start" : "end"));
+      }
+      // momento del plano: en x es My (y entra al dibujo: positivo = horario); en y es Mx (x sale: positivo = antihorario)
+      const M = ex ? -q.My : -q.Mx, horario = ex ? M > 0 : M < 0;
+      if (Math.abs(M) >= 0.005) {
+        co.append(pbArco(0, top + hcol * 0.2, bc / 2 + fs2 * 1.1, horario, w),
+          pbTextoCarga(bc / 2 + fs2 * 1.2, top - fs2 * 0.3, `${ex ? "My" : "Mx"} = ${pbNum(Math.abs(M))} tonf·m ${horario ? "↻" : "↺"}`, fs2 * 0.8, "start"));
+      }
+    }
+    co.append(pbEjes(-a2 - 2.6 * fs2, -arriba + fs2 * 0.5, fs2 * 2.2, fs2 * 0.8, [[dir, 1, 0], ["z", 0, -1]]));
+    const ye = s("text", { x: -a2 - 2.6 * fs2, y: -arriba + fs2 * 1.9, "font-size": fs2 * 0.6, "text-anchor": "middle", fill: "#6b7280" });
+    ye.textContent = ex ? "y ⊗ (entra)" : "x ⊙ (sale)";
+    co.append(ye);
+    const tx = s("text", { x: 0, y: Math.min(g.hef + (alto - g.hef) / 2, alto - fs2 * 0.5), "font-size": fs2 * 0.8, "text-anchor": "middle",
+      fill: g.hef + 75 <= alto ? "#6b7280" : "#b42318" });
+    tx.textContent = g.hef + 75 <= alto ? `recubrimiento ${pbNum(alto - g.hef, 0)} mm` : "¡el anclaje no cabe en el alto!";
+    co.append(tx);
+    cortes.push(h("div", { class: "pb-esq" }, h("div", { class: "tit" }, `Corte en ${dir}`), co));
+  }
+  const leyenda = q ? h("div", { class: "pb-esq-carga" }, "Cargas críticas: ", h("strong", {}, crit.combinacion || crit.combo || ""),
+    crit.pilar ? ` en ${crit.pilar}` : "", " (acciones del pilar sobre la placa, con su sentido respecto a los ejes x, y, z del modelo; ",
+    "los momentos con la regla de la mano derecha: la doble flecha es el eje de giro)") : "";
+  return [h("div", { class: "pb-esq" }, h("div", { class: "tit" }, "Planta"), pl, leyenda), ...cortes];
 }
 $$("[data-pb]").forEach(el => {
   el.addEventListener("focus", () => pbActivar(PB_COTA[el.dataset.pb]));
@@ -5531,7 +5640,9 @@ function pbResultados() {
         h("td", { title: p.pilares.map(x => `${x.nudo} (${x.pilar})`).join(", ") }, `${p.pilares.length}: ${p.pilares.slice(0, 4).map(x => x.nudo).join(", ")}${p.pilares.length > 4 ? "…" : ""}`),
         h("td", {}, `${g.N} × ${g.B} × ${g.t}`), h("td", {}, `${g.n} φ ${g.perno} ${g.grado.replace("ASTM ", "")}`),
         h("td", {}, String(g.hef)), h("td", { title: p.hormigon?.desc || "" }, `${pbNum(g.Px_apoyo ?? g.Px, 0)} × ${pbNum(g.Py_apoyo ?? g.Py, 0)} × ${pbNum(g.alto, 0)}${p.hormigon?.editado ? " *" : ""}`),
-        h("td", {}, h("span", { class: "pb-fu " + (p.cumple ? "ok" : "mal") }, pbNum(p.FU))), h("td", { class: "tenue" }, pbGobierna(p)));
+        h("td", {}, h("span", { class: "pb-fu " + (p.cumple ? "ok" : "mal") }, pbNum(p.FU))),
+        h("td", { class: "tenue" }, pbGobierna(p), p.critica ? h("div", { class: "pb-crit-linea" },
+          `Carga crítica: ${p.critica.combinacion} en ${p.critica.pilar} · ${pbCargasTexto(p.critica.cargas)}`) : ""));
     })));
   const p = r.placas[pb.elegida ?? -1];
   $("#pb-detalle").replaceChildren(p ? pbDetalle(p) : h("p", { class: "tenue" }, "Elige una placa para ver su dibujo y sus verificaciones."));
@@ -5557,6 +5668,34 @@ function pbDibujo(p) {
   return svg;
 }
 
+function pbCargasTexto(c) {
+  if (!c) return "";
+  const P = c.P >= 0 ? `Pu = ${pbNum(c.P)} tonf (compresión)` : `Tu = ${pbNum(-c.P)} tonf (tracción)`;
+  return `${P}, Vu = ${pbNum(Math.hypot(c.Vx, c.Vy))} tonf, Mx = ${pbNum(c.Mx)}, My = ${pbNum(c.My)} tonf·m`;
+}
+
+// recuadro con la verificación que gobierna por cargas: combinación, pilar, cargas mayoradas y el aporte de cada caso
+function pbCritica(p) {
+  const c = p.critica;
+  if (!c) return h("span");
+  const etq = pb.res.etiquetas || {};
+  const col = ["P", "Vx", "Vy", "Mx", "My"];
+  const fila = (t, x, cls = "") => h("tr", { class: cls }, h("td", {}, t), ...col.map(k => h("td", { class: "num" }, pbNum(x[k]))));
+  const nombre = { DEAD: "D (peso propio)", LR: "Lr (sobrecarga de techo)", L: "L (sobrecarga)", EX: "Sismo X", EY: "Sismo Y", EZ: "Sismo vertical" };
+  return h("div", { class: "pb-critica" },
+    h("div", { class: "mc-sub" }, "Condición crítica de carga"),
+    h("p", {}, h("strong", {}, etq[c.verificacion] || c.verificacion), ` · razón ${pbNum(c.razon)}`, h("br"),
+      "Combinación ", h("strong", {}, c.combinacion || c.combo), " en el pilar ", h("strong", {}, c.pilar || ""),
+      c.caso ? ` · ${c.caso}` : ""),
+    h("div", { class: "tabla-wrap" }, h("table", { class: "tabla pb-tabla-crit" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Caso × factor"), h("th", {}, "P (tonf)"), h("th", {}, "Vx (tonf)"), h("th", {}, "Vy (tonf)"),
+        h("th", {}, "Mx (tonf·m)"), h("th", {}, "My (tonf·m)"))),
+      h("tbody", {}, ...(c.desglose || []).map(d => fila(`${pbNum(d.factor, 2)} × ${nombre[d.caso] || d.caso}`, d)),
+        fila("Total mayorado", c.cargas, "total")))),
+    h("p", { class: "tenue" }, "P positivo es compresión sobre la placa y negativo tracción (levantamiento); Mx gira en torno a x " +
+      "(lo resiste el ancho B) y My en torno a y (lo resiste el largo N)."));
+}
+
 function pbDetalle(p) {
   const etq = pb.res.etiquetas || {}, g = p.geometria, rs = p.resistencias || {};
   const filas = Object.entries(p.verificaciones).sort((a, b) => b[1].razon - a[1].razon).map(([k, v]) => h("tr", {},
@@ -5564,7 +5703,8 @@ function pbDetalle(p) {
     h("td", {}, h("span", { class: "pb-barra" + (v.razon > 1 ? " mal" : ""), style: `width:${Math.min(v.razon, 1.5) / 1.5 * 90}px` }),
       h("span", { class: "pb-fu " + (v.razon > 1 ? "mal" : "ok") }, pbNum(v.razon))),
     h("td", { class: "tenue" }, [v.combo || "", v.t_req != null ? ` · t requerido ${pbNum(v.t_req, 1)} mm` : "", v.caso ? ` · ${v.caso}` : "",
-      v.T_kN != null ? ` · T = ${pbNum(v.T_kN, 1)} kN por perno` : "", v.V_kN != null ? ` · V = ${pbNum(v.V_kN, 1)} kN por perno` : ""].join(""))));
+      v.T_kN != null ? ` · T = ${pbNum(v.T_kN, 1)} kN por perno` : "", v.V_kN != null ? ` · V = ${pbNum(v.V_kN, 1)} kN por perno` : ""].join(""),
+      v.cargas ? h("div", { class: "pb-crit-linea" }, pbCargasTexto(v.cargas)) : "")));
   const res = [["φNsa (acero en tracción, por perno)", rs.phiNsa_kN], ["φNpn (extracción, por perno)", rs.phiNpn_kN],
     ["φNcbg (arranque del grupo, todos los pernos)", rs.phiNcb_grupo_kN], ["φVsa (acero en corte, por perno)", rs.phiVsa_kN],
     ["φVcbg hacia el borde en x / y", rs.phiVcb_x_kN != null ? `${pbNum(rs.phiVcb_x_kN, 1)} / ${pbNum(rs.phiVcb_y_kN, 1)}` : null],
@@ -5572,13 +5712,13 @@ function pbDetalle(p) {
     .filter(([, v]) => v != null).map(([t, v]) => h("tr", {}, h("td", {}, t), h("td", {}, typeof v === "string" ? v : pbNum(v, 1)), h("td", { class: "tenue" }, "kN")));
   return h("div", { class: "pb-detalle" },
     h("div", { class: "pb-dibujos" }, h("div", { class: "mc-sub" }, `${p.tipo} · ${p.seccion} · ${p.pilares.length} pilar(es) · ${p.hormigon?.desc || ""}`),
-      ...(g.hueco ? pbEsquemas({ ...g, t: g.t }, p.columna_mm) : [pbDibujo(p)]),
+      ...(g.hueco ? pbEsquemas({ ...g, t: g.t }, p.columna_mm, p.critica) : [pbDibujo(p)]),
       h("p", { class: "tenue" }, `Placa ${g.N} × ${g.B} × ${g.t} mm (t requerido ${pbNum(g.t_req, 1)} mm; m = ${pbNum(g.m, 1)}, n = ${pbNum(g.n_voladizo, 1)} mm). ` +
         `${g.n} pernos φ ${g.perno} ${g.grado}, hef = ${g.hef} mm${g.h_ef_usado < g.hef ? ` (h'ef = ${g.h_ef_usado} mm por los bordes del pedestal)` : ""}. ` +
         `Aplastamiento admisible φ·fp(max) = ${pbNum(g.fp_max, 2)} MPa. Demandas: Pu ${pbNum(p.demandas.P_comp)} tonf, tracción ${pbNum(p.demandas.P_trac)} tonf, ` +
         `Vu ${pbNum(p.demandas.V)} tonf, Mu ${pbNum(p.demandas.M)} tonf·m.`),
       ...(p.sugerencias || []).map(x => h("p", { class: "pb-sug" }, "⚠ " + x))),
-    h("div", {}, h("div", { class: "mc-sub" }, "Verificaciones (la combinación que gobierna cada una)"),
+    h("div", {}, pbCritica(p), h("div", { class: "mc-sub" }, "Verificaciones (la combinación que gobierna cada una)"),
       h("div", { class: "tabla-wrap" }, h("table", { class: "tabla" }, h("tbody", {}, ...filas))),
       h("div", { class: "mc-sub" }, "Resistencias de diseño"),
       h("div", { class: "tabla-wrap" }, h("table", { class: "tabla" }, h("tbody", {}, ...res)))));

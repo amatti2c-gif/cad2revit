@@ -5,7 +5,8 @@ Placa (DG1 4.3.1, 4.3.7, 4.3.8, 4.3.11):
 - Aplastamiento: fp(max) = φc·0,85 f'c √(A2/A1) ≤ φc·1,7 f'c, φc = 0,65 (ec. 4-2, 4-3a).
 - Solo compresión: l = máx(m, n, λn'), tmin = l √(2Pu / (0,9 Fy B N)) (4-10 a 4-15a); λn' solo en perfiles I;
   HSS rectangular con 0,95 d y 0,95 b, tubo circular con 0,8 D.
-- Compresión y flexión: e = M/P, ecrit = N/2 − P/(2 qmax) (4-40). Momento chico: Y = N − 2e, fp = P/(B Y) (4-42, 4-44).
+- Compresión y flexión: e = M/P, ecrit = N/2 − P/(2 qmax) (4-40). Con momento grande el hormigón está en fp(max) por
+  hipótesis; la razón de aplastamiento es la de la condición 4-59 (4-66 con tracción): 2P(e ± f)/qmax ÷ (f + N/2)². Momento chico: Y = N − 2e, fp = P/(B Y) (4-42, 4-44).
   Momento grande: Y de la ec. 4-58, T = qmax Y − P (4-55); si no hay solución real (4-59) la placa es chica.
   Espesor en la interfaz de aplastamiento: tp = 1,49 l √(fp/Fy) si Y ≥ l, o 2,11 √(fp Y (l − Y/2)/Fy) (4-51a, 4-52a),
   con l = máx(m, n); en la interfaz traccionada: tp = 2,11 √(Tu x/(B Fy)), x = f − d/2 + tf/2 (4-61, 4-62a).
@@ -248,9 +249,13 @@ def _direccion(P, M, L, W, f, fp_max, l_cant, x_t, Fy):
             Y = (f + L / 2) - math.sqrt(disc)
             T = qmax * Y - P
             fp, caso = fp_max, "momento grande"
+            # con momento grande el hormigón trabaja a fp(max) por hipótesis: la razón es la de la ec. 4-59
+            # (2 P (e + f) / qmax respecto de (f + N/2)²), que llega a 1 cuando la placa ya no alcanza
+            razon_ap = 2 * P * (e + f) / qmax / (f + L / 2) ** 2
         t_c = 1.49 * l_cant * math.sqrt(fp / Fy) if Y >= l_cant else 2.11 * math.sqrt(max(fp * Y * (l_cant - Y / 2), 0) / Fy)
         t_t = 2.11 * math.sqrt(T * x_t / (W * Fy)) if T > 0 and x_t > 0 else 0.0
-        return {"aplastamiento": fp / fp_max, "T": T, "t": max(t_c, t_t), "placa_chica": False, "caso": caso}
+        return {"aplastamiento": razon_ap if caso == "momento grande" else fp / fp_max, "T": T, "t": max(t_c, t_t),
+                "placa_chica": False, "caso": caso}
     Pt = -P                                                        # tracción
     if Pt <= 0 and M <= 0:
         return {"aplastamiento": 0.0, "T": 0.0, "t": 0.0, "placa_chica": False, "caso": "sin carga"}
@@ -264,7 +269,8 @@ def _direccion(P, M, L, W, f, fp_max, l_cant, x_t, Fy):
         T = Pt + qmax * Y
         t_c = 1.49 * l_cant * math.sqrt(fp_max / Fy) if Y >= l_cant else 2.11 * math.sqrt(max(fp_max * Y * (l_cant - Y / 2), 0) / Fy)
         t_t = 2.11 * math.sqrt(T * x_t / (W * Fy)) if x_t > 0 else 0.0
-        return {"aplastamiento": 1.0, "T": T, "t": max(t_c, t_t), "placa_chica": False, "caso": "tracción y momento grande"}
+        razon_ap = (2 * Pt * (e - f) / qmax if Pt > 0 else 2 * M / qmax) / (f + L / 2) ** 2     # ec. 4-66
+        return {"aplastamiento": razon_ap, "T": T, "t": max(t_c, t_t), "placa_chica": False, "caso": "tracción y momento grande"}
     return {"aplastamiento": 0.0, "T": None, "t": 0.0, "placa_chica": False, "caso": "tracción"}  # e ≤ f: 4-67
 
 
@@ -435,12 +441,17 @@ def disenar_apoyo(cargas: list[tuple[str, list[float], bool]], col: dict, par: P
     peor: dict = {}
     t_req, t_combo, caso_t = 0.0, None, None
 
+    cargas_de: dict = {}
+
     def registrar(clave, razon, combo, extra=None):
         if clave not in peor or razon > peor[clave]["razon"]:
             peor[clave] = {"razon": razon, "combo": combo, **(extra or {})}
+            if combo in cargas_de:
+                peor[clave]["cargas"] = cargas_de[combo]
 
     evals = []
     for combo, (P, Vx, Vy, Mx, My), sismo in cargas:
+        cargas_de[combo] = a_tonf([P, Vx, Vy, Mx, My])
         r = c.evaluar(P, Vx, Vy, Mx, My, sismo)
         evals.append((combo, (P, Vx, Vy, Mx, My), sismo))
         if r["_t_req"] > t_req:
@@ -457,7 +468,8 @@ def disenar_apoyo(cargas: list[tuple[str, list[float], bool]], col: dict, par: P
         registrar("interaccion", r["interaccion"], combo)
         registrar("_interaccion_pernos", r["_interaccion_pernos"], combo)
     t_std = par.t or next((t for t in ESPESORES if t >= t_req), math.ceil(t_req))
-    peor["espesor"] = {"razon": (t_req / t_std) ** 2 if t_std else 9.9, "combo": t_combo, "t_req": round(t_req, 1), "caso": caso_t}
+    peor["espesor"] = {"razon": (t_req / t_std) ** 2 if t_std else 9.9, "combo": t_combo, "t_req": round(t_req, 1), "caso": caso_t,
+                       **({"cargas": cargas_de[t_combo]} if t_combo in cargas_de else {})}
     # flexión biaxial (4-69): combinaciones con momento importante en las dos direcciones
     for combo, (P, Vx, Vy, Mx, My), sismo in evals:
         if abs(Mx) > 1e3 and abs(My) > 1e3 and min(abs(Mx), abs(My)) > 0.05 * max(abs(Mx), abs(My)):
@@ -551,9 +563,43 @@ def disenar(apoyo_cargas: list[tuple[str, list[float], bool]], col: dict, par: P
 
 
 # ------------------------------------------------------------------------------------------- combinaciones
-def combinar(casos: dict, combos: dict, es_3d: bool) -> list[tuple[str, list[float], bool]]:
+CLAVES = ("P", "Vx", "Vy", "Mx", "My")
+
+
+def a_tonf(v: list[float]) -> dict:
+    """[P, Vx, Vy, Mx, My] en N y N·mm → dict en tonf y tonf·m."""
+    return {k: round(x / TONF / (1000 if k[0] == "M" else 1), 4) for k, x in zip(CLAVES, v)}
+
+
+def reaccion(casos: dict, caso: str, es_3d: bool) -> list[float] | None:
+    """Reacción de un caso como [P, Vx, Vy, Mx, My] en tonf y tonf·m (P compresión +)."""
+    r = casos.get(caso)
+    if r is None:
+        return None
+    return [r[2], r[0], r[1], r[3], r[4]] if es_3d else [r[1], r[0], 0.0, 0.0, r[2]]
+
+
+def desglose(casos: dict, terminos: list[tuple[str, float]], es_3d: bool) -> list[dict]:
+    """Aporte de cada caso de carga (factor × reacción) a una combinación, en tonf y tonf·m."""
+    out = []
+    for caso, fac in terminos:
+        v = reaccion(casos, caso, es_3d)
+        if v:
+            out.append({"caso": caso, "factor": fac, **{k: round(x * fac, 4) for k, x in zip(CLAVES, v)}})
+    return out
+
+
+def terminos_combos(combos: dict, es_3d: bool) -> dict:
+    """{nombre de la combinación (como en combinar): [(caso, factor)]}."""
+    out = {}
+    combinar({}, combos, es_3d, out)
+    return out
+
+
+def combinar(casos: dict, combos: dict, es_3d: bool, terminos: dict | None = None) -> list[tuple[str, list[float], bool]]:
     """Cargas del apoyo [P, Vx, Vy, Mx, My] (N, N·mm) por combinación; las con E se expanden en ±EX ±0,3EY ±0,3EZ
-    (y ±0,3EX ±EY) como en las fundaciones. P es compresión (+): la reacción vertical hacia arriba del apoyo."""
+    (y ±0,3EX ±EY) como en las fundaciones. P es compresión (+): la reacción vertical hacia arriba del apoyo.
+    Si se pasa terminos (dict), se llena con los casos y factores de cada combinación."""
     def vec(caso, f):
         r = casos.get(caso)
         if r is None:
@@ -571,8 +617,11 @@ def combinar(casos: dict, combos: dict, es_3d: bool) -> list[tuple[str, list[flo
             v = vec(caso, f)
             if v:
                 base = [a + b for a, b in zip(base, v)]
+        fijos = [(caso, f) for caso, f in fac.items() if caso != "E"]
         if not fe:
             out.append((nombre, base, False))
+            if terminos is not None:
+                terminos[nombre] = fijos
             continue
         dirs = (("EX", "EY"),) if not es_3d else (("EX", "EY"), ("EY", "EX"))
         for d1, d2 in dirs:
@@ -587,6 +636,9 @@ def combinar(casos: dict, combos: dict, es_3d: bool) -> list[tuple[str, list[flo
                         etq = f"{'+' if s1 > 0 else '−'}{d1}" + (f" {'+' if s2 > 0 else '−'}0,3{d2}" if s2 else "") + \
                               f" {'+' if sz > 0 else '−'}0,3EZ"
                         out.append((f"{nombre} [{etq}]", v, True))
+                        if terminos is not None:
+                            terminos[f"{nombre} [{etq}]"] = fijos + [(cs, f) for cs, f in ((d1, fe * s1), (d2, 0.3 * fe * s2),
+                                                                                         ("EZ", 0.3 * fe * sz)) if f]
     return [(n_, [v[0] * TONF, v[1] * TONF, v[2] * TONF, v[3] * TONF * 1000, v[4] * TONF * 1000], s) for n_, v, s in out]
 
 
