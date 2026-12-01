@@ -33,10 +33,11 @@
     <button data-tab="resultado">4 · Resultado</button>
     <button data-tab="historial">5 · Historial</button>
     <button data-tab="sap">6 · Análisis y diseño</button>
-    <button data-tab="fundaciones">7 · Fundaciones</button>
-    <button data-tab="secundarios">8 · Elementos secundarios</button>
-    <button data-tab="memoria">9 · Memoria de cálculo</button>
-    <button data-tab="planosifc">10 · Planos IFC</button>
+    <button data-tab="placas">7 · Placas base</button>
+    <button data-tab="fundaciones">8 · Fundaciones</button>
+    <button data-tab="secundarios">9 · Elementos secundarios</button>
+    <button data-tab="memoria">10 · Memoria de cálculo</button>
+    <button data-tab="planosifc">11 · Planos IFC</button>
     <span id="badge-errores" class="badge oculto" hidden></span>
   </nav>
 
@@ -496,6 +497,61 @@
 
 
     <!-- ======================= FUNDACIONES ======================= -->
+    <!-- ======================= PLACAS BASE Y PERNOS DE ANCLAJE ======================= -->
+    <section id="tab-placas" class="tab">
+      <div class="panel">
+        <div class="panel-tit"><span>Placas base y pernos de anclaje</span>
+          <span class="acciones"><select id="pb-fuente"></select>
+            <button class="sec" id="btn-pb-cargar">Cargar pilares</button></span></div>
+        <p class="tenue">Diseño de las placas base de los pilares y sus pernos de anclaje con las reacciones de los apoyos y las
+          combinaciones del análisis de la pestaña 6, según la <strong>AISC Design Guide 1, 3.ª edición</strong> (capítulo 4:
+          aplastamiento, placa con momento chico o grande, tracción y flexión, flexión biaxial, corte) y el
+          <strong>ACI 318-19, capítulo 17</strong> (acero de los pernos, arranque del hormigón, extracción, desprendimiento lateral,
+          corte hacia el borde, pryout e interacción). Las combinaciones con sismo se expanden en ±EX ±0,3EY ±0,3EZ y reducen a
+          0,75 las resistencias del hormigón en tracción (ACI 17.10.5.4). Lo que se deja en 0 se dimensiona solo.</p>
+        <div id="pb-estado" class="tenue"></div>
+      </div>
+      <div class="sap-cols">
+        <div class="panel"><div class="panel-tit"><span>Pilares del modelo</span>
+            <span class="acciones"><button class="sec" id="btn-pb-todos">Todos</button>
+              <button class="sec" id="btn-pb-ninguno">Ninguno</button></span></div>
+          <div class="tabla-wrap pb-tabla-pilares"><table class="tabla" id="pb-pilares"></table></div>
+        </div>
+        <div class="panel"><div class="panel-tit"><span>Parámetros</span></div>
+          <div class="sap-form pb-form">
+            <div class="mc-sub">Hormigón y pedestal</div>
+            <label>f'c (MPa) <input data-pb="fc" type="number" step="1"></label>
+            <label>Hormigón agrietado <select data-pb="agrietado"><option value="true">sí (ψc = 1,0)</option><option value="false">no</option></select></label>
+            <label>Pedestal, lado en el alto del perfil (mm; 0 = placa + 300) <input data-pb="pedestal_x" type="number" step="10"></label>
+            <label>Pedestal, otro lado (mm; 0 = placa + 300) <input data-pb="pedestal_y" type="number" step="10"></label>
+            <label>Alto del pedestal (mm) <input data-pb="pedestal_alto" type="number" step="10"></label>
+            <label>Mortero de nivelación (mm; 0 = sin mortero) <input data-pb="mortero" type="number" step="5"></label>
+            <div class="mc-sub">Placa</div>
+            <label>Fy de la placa (MPa) <select data-pb="fy_placa"><option value="250">A36 (250)</option><option value="270">A270ES (270)</option><option value="345">A572 Gr.50 (345)</option></select></label>
+            <label>Largo N, en el alto del perfil (mm; 0 = auto) <input data-pb="N" type="number" step="10"></label>
+            <label>Ancho B (mm; 0 = auto) <input data-pb="B" type="number" step="10"></label>
+            <label>Espesor t (mm; 0 = auto) <input data-pb="t" type="number" step="1"></label>
+            <label>Centro del perno al borde de la placa (mm; 0 = auto) <input data-pb="borde_perno" type="number" step="5"></label>
+            <div class="mc-sub">Pernos de anclaje</div>
+            <label>Cantidad <select data-pb="n_pernos"><option value="4">4</option><option value="6">6</option><option value="8">8</option><option value="2">2</option></select></label>
+            <label>Diámetro <select data-pb="diametro" id="pb-diametro"></select></label>
+            <label>Material <select data-pb="grado" id="pb-grado"></select></label>
+            <label>Largo de anclaje hef (mm; 0 = auto) <input data-pb="hef" type="number" step="25"></label>
+            <div class="mc-sub">Corte y sismo</div>
+            <label>Corte en los pernos <select data-pb="corte_todos"><option value="false">solo los del borde (DG1 4.3.3)</option><option value="true">todos (golillas soldadas)</option></select></label>
+            <label>Roce placa-hormigón (DG1 4-30) <select data-pb="roce"><option value="false">no considerar</option><option value="true">considerar (μ = 0,4)</option></select></label>
+            <label>Sismo: hormigón en tracción × 0,75 <select data-pb="sismo_075"><option value="true">sí (ACI 17.10.5.4)</option><option value="false">no</option></select></label>
+            <label>Agrupar <select id="pb-agrupar"><option value="seccion">una placa por sección y tipo de apoyo</option><option value="pilar">una placa por pilar</option></select></label>
+          </div>
+          <div class="fila-sap"><button class="pri" id="btn-pb-disenar">▶ Diseñar placas</button></div>
+        </div>
+      </div>
+      <div class="panel"><div class="panel-tit"><span>Placas base</span><span class="tenue" id="pb-norma"></span></div>
+        <div class="tabla-wrap"><table class="tabla" id="pb-resultados"></table></div>
+        <div id="pb-detalle"></div>
+      </div>
+    </section>
+
     <section id="tab-fundaciones" class="tab">
       <div class="panel">
         <div class="panel-tit"><span>Fundación corrida del eje</span>

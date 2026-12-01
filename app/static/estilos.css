@@ -393,6 +393,22 @@ tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
 /* leyenda de la planta: muestra del achurado de levantamiento (rojo sobre blanco, como en la planta) */
 .fun-levanta { background: repeating-linear-gradient(45deg, #fff 0 3px, #b00020 3px 4.5px) !important; border: 1px solid #b00020 !important; }
 
+/* ---------- pestaña 7: placas base */
+.pb-form input, .pb-form select { width: 150px; }
+.pb-tabla-pilares { max-height: 520px; overflow: auto; }
+#pb-resultados tr.pb-fila { cursor: pointer; }
+#pb-resultados tr.pb-fila:hover { background: #f1f4f8; }
+#pb-resultados tr.sel { background: #fff4e0; }
+.pb-fu { font-weight: 600; padding: 1px 6px; border-radius: 4px; }
+.pb-fu.ok { background: #e3f3e8; color: #1b6b37; }
+.pb-fu.mal { background: #fde2e1; color: #b42318; }
+.pb-detalle { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.3fr); gap: 16px; margin-top: 14px; }
+@media (max-width: 900px) { .pb-detalle { grid-template-columns: 1fr; } }
+.pb-dibujos svg { width: 100%; height: auto; border: 1px solid var(--borde); border-radius: var(--radio); background: #fff; }
+.pb-barra { display: inline-block; height: 8px; border-radius: 4px; background: #2d6cdf; vertical-align: middle; margin-right: 6px; }
+.pb-barra.mal { background: #c62828; }
+.pb-sug { color: #8a5a00; font-size: 13px; }
+
 /* ---------- pestaña 10: planos desde IFC */
 .pifc-form input, .pifc-form select { width: 220px; }
 #pifc-notas-acero, #pifc-notas-hormigon { width: 100%; font-size: 12px; }

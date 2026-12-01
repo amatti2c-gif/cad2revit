@@ -2895,6 +2895,153 @@ def resultado_costaneras(pid: str, nombre: str):
     return json.loads(r.read_text(encoding="utf-8"))
 
 
+# ------------------------------------------------------------------ placas base y pernos de anclaje (pestaña 7)
+_CACHE_SECC: dict = {}
+
+
+def _fuente_placas(d: Path, tipo: str, nombre: str) -> tuple[Path, dict, bool]:
+    """Modelo analizado de la pestaña 6: (archivo del modelo, resultado, es_3d)."""
+    if tipo == "m3d":
+        f = _modelo3d_f(d, nombre)
+        rf = _hermano3d(f, ".resultado.json")
+        es_3d = True
+    elif tipo == "eje":
+        f = _eje_sap(d, nombre)
+        rf = f.with_name(nombre + ".resultado.json")
+        es_3d = False
+    else:
+        raise HTTPException(404, "Fuente desconocida")
+    if not rf.is_file():
+        raise HTTPException(409, "Ese modelo aún no está analizado (pestaña 6)")
+    res = json.loads(rf.read_text(encoding="utf-8"))
+    if not res.get("apoyos"):
+        raise HTTPException(409, "El análisis es de una versión anterior: vuelve a analizarlo en la pestaña 6")
+    return f, res, es_3d
+
+
+def _secciones_pilares(d: Path, tipo: str, nombre: str, f: Path) -> dict:
+    """Sección (forma y medidas en m) de cada pilar por su id de Revit, desde el modelo armado de la pestaña 6."""
+    clave = (str(f), f.stat().st_mtime_ns)
+    if clave in _CACHE_SECC:
+        return _CACHE_SECC[clave]
+    datos = json.loads(f.read_text(encoding="utf-8"))
+    if tipo == "m3d":
+        aj = _hermano3d(f, ".ajustes.json")
+        aj_ = AjustesEje(**json.loads(aj.read_text(encoding="utf-8"))) if aj.is_file() else AjustesEje()
+        mod, _, _ = _armar3d(datos, aj_)
+    else:
+        mod, _, _ = _modelo_eje(datos, AjustesEje(**_ajustes_eje(f)))
+    out = {}
+    for b, _a, _c, sec in mod.barras:
+        if mod.roles.get(b) == "pilar":
+            orig = str(mod.origen.get(b))
+            out.setdefault(orig, {"seccion": sec, **(mod.secciones.get(sec) or {})})
+    _CACHE_SECC[clave] = out
+    return out
+
+
+def _placas_archivo(d: Path, tipo: str, nombre: str) -> Path:
+    c = d / "placas"
+    c.mkdir(exist_ok=True)
+    return c / f"{tipo}-{nombre}.placas.json"
+
+
+@app.get("/api/proyectos/{pid}/placas")
+def placas_fuentes(pid: str):
+    """Modelos analizados de la pestaña 6 (3D y ejes) que pueden dar las cargas de las placas base."""
+    from app.memoria import nombre_modelo3d
+    d = _proyecto(pid)
+    out = []
+    if (d / "modelos3d").is_dir():
+        for f in sorted((d / "modelos3d").glob("*.modelo3d.json")):
+            n = f.name[: -len(".modelo3d.json")]
+            out.append({"tipo": "m3d", "nombre": n, "titulo": f"Modelo 3D {nombre_modelo3d(n)}",
+                        "analizado": _hermano3d(f, ".resultado.json").is_file(),
+                        "guardado": _placas_archivo(d, "m3d", n).is_file()})
+    for f in sorted((d / "sap").glob("*.sap.json")) if (d / "sap").is_dir() else []:
+        n = f.name[: -len(".sap.json")]
+        out.append({"tipo": "eje", "nombre": n, "titulo": n.replace("eje-", "Eje "),
+                    "analizado": f.with_name(n + ".resultado.json").is_file(),
+                    "guardado": _placas_archivo(d, "eje", n).is_file()})
+    return out
+
+
+@app.get("/api/proyectos/{pid}/placas/{tipo}/{nombre}")
+def placas_pilares(pid: str, tipo: str, nombre: str):
+    """Pilares con apoyo del modelo, con su sección, tipo de apoyo y demandas máximas; y el último diseño guardado."""
+    from app.sap import placa_base as PB
+    d = _proyecto(pid)
+    f, res, es_3d = _fuente_placas(d, tipo, nombre)
+    secs = _secciones_pilares(d, tipo, nombre, f)
+    pilares = []
+    for a in res["apoyos"]:
+        if not a.get("pilar"):
+            continue
+        sec = secs.get(str(a["pilar"])) or {}
+        cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d)
+        pilares.append({"nudo": a["nudo"], "pilar": str(a["pilar"]), "tipo_apoyo": a.get("tipo"),
+                        "xyz": a.get("xyz") or [a.get("x"), 0, a.get("z")], "seccion": sec.get("seccion") or "?",
+                        "forma": sec.get("forma"), "dims_mm": PB.dims_columna(sec) if sec else None,
+                        "demandas": PB.envolvente(cargas)})
+    g = _placas_archivo(d, tipo, nombre)
+    guardado = json.loads(g.read_text(encoding="utf-8")) if g.is_file() else None
+    return {"pilares": pilares, "combos": len(res.get("combos_lrfd") or {}), "es_3d": es_3d, "guardado": guardado,
+            "opciones": {"pernos": list(PB.PERNOS), "grados": list(PB.GRADOS), "espesores": PB.ESPESORES},
+            "parametros_defecto": PB.a_dict(PB.ParametrosPlaca())}
+
+
+class PedidoPlacas(BaseModel):
+    parametros: dict = {}
+    seleccion: list[str] = []         # nudos; vacío = todos los pilares con apoyo
+    agrupar: str = "seccion"          # "seccion": una placa por sección y tipo de apoyo (envolvente); "pilar": una por pilar
+
+
+@app.post("/api/proyectos/{pid}/placas/{tipo}/{nombre}")
+def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
+    """Diseño de las placas base y sus pernos de anclaje (AISC Design Guide 1, 3.ª ed., y ACI 318-19 cap. 17) con las
+    reacciones de los apoyos y las combinaciones del análisis de la pestaña 6."""
+    from app.sap import placa_base as PB
+    d = _proyecto(pid)
+    f, res, es_3d = _fuente_placas(d, tipo, nombre)
+    secs = _secciones_pilares(d, tipo, nombre, f)
+    try:
+        par = PB.parametros(pedido.parametros)
+    except (TypeError, ValueError) as e:
+        raise HTTPException(400, f"Parámetros no válidos: {e}")
+    sel = set(pedido.seleccion or [])
+    grupos: dict = {}
+    for a in res["apoyos"]:
+        if not a.get("pilar") or (sel and a["nudo"] not in sel):
+            continue
+        sec = secs.get(str(a["pilar"])) or {}
+        cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d)
+        clave = (sec.get("seccion") or "?", a.get("tipo")) if pedido.agrupar == "seccion" else (a["nudo"],)
+        g = grupos.setdefault(clave, {"seccion": sec.get("seccion") or "?", "sec": sec, "tipo_apoyo": a.get("tipo"),
+                                      "pilares": [], "cargas": []})
+        g["pilares"].append({"nudo": a["nudo"], "pilar": str(a["pilar"])})
+        g["cargas"] += [(f"{c[0]} · {a['nudo']}" if pedido.agrupar == "seccion" else c[0], c[1], c[2]) for c in cargas]
+    if not grupos:
+        raise HTTPException(400, "No hay pilares con apoyo en la selección")
+    placas = []
+    for g in grupos.values():
+        col = PB.dims_columna(g["sec"])
+        r = PB.disenar(g["cargas"], col, par)
+        placas.append({"seccion": g["seccion"], "tipo_apoyo": g["tipo_apoyo"], "columna_mm": col, "pilares": g["pilares"],
+                       "demandas": PB.envolvente(g["cargas"]), **r})
+    # tipos de placa: diseños iguales (placa, espesor, pernos y largo) llevan el mismo nombre PB-1, PB-2…
+    tipos: dict = {}
+    for p in sorted(placas, key=lambda p: (-len(p["pilares"]), p["seccion"])):
+        g = p["geometria"]
+        k = (g["N"], g["B"], g["t"], g["n"], g["perno"], g["hef"])
+        tipos.setdefault(k, f"PB-{len(tipos) + 1}")
+        p["tipo"] = tipos[k]
+    placas.sort(key=lambda p: int(p["tipo"].split("-")[1]))
+    salida = {"fecha": _ahora(), "parametros": PB.a_dict(par), "agrupar": pedido.agrupar, "seleccion": sorted(sel),
+              "placas": placas, "etiquetas": PB.ETIQUETAS, "norma": "AISC Design Guide 1, 3.ª ed. (2024) · ACI 318-19 cap. 17"}
+    _escribir(_placas_archivo(d, tipo, nombre), json.dumps(salida, ensure_ascii=False))
+    return salida
+
+
 # ------------------------------------------------------------------ empresa: logo y firma (comunes a todos los proyectos)
 def _empresa_dir() -> Path:
     d = _datos() / "empresa"
