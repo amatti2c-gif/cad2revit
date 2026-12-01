@@ -508,23 +508,27 @@
           aplastamiento, placa con momento chico o grande, tracción y flexión, flexión biaxial, corte) y el
           <strong>ACI 318-19, capítulo 17</strong> (acero de los pernos, arranque del hormigón, extracción, desprendimiento lateral,
           corte hacia el borde, pryout e interacción). Las combinaciones con sismo se expanden en ±EX ±0,3EY ±0,3EZ y reducen a
-          0,75 las resistencias del hormigón en tracción (ACI 17.10.5.4). Lo que se deja en 0 se dimensiona solo.</p>
+          0,75 las resistencias del hormigón en tracción (ACI 17.10.5.4). Lo que se deja en 0 se dimensiona solo.
+          El hormigón bajo cada pilar (dado, pedestal, zapata o viga de fundación) se lee de la pestaña 8 y se puede
+          cambiar en la tabla: con él la placa se predimensiona para que quepa (50 mm libres al borde) y el anclaje para su alto.</p>
         <div id="pb-estado" class="tenue"></div>
       </div>
       <div class="sap-cols">
         <div class="panel"><div class="panel-tit"><span>Pilares del modelo</span>
             <span class="acciones"><button class="sec" id="btn-pb-todos">Todos</button>
               <button class="sec" id="btn-pb-ninguno">Ninguno</button></span></div>
+          <p class="tenue pb-nota">Clic en un pilar para verlo en los esquemas. Px va en la dirección x del modelo (el largo
+            N de la placa) y Py en y; los valores en <em>cursiva</em> vienen de la fundación y los que cambies quedan en negrita.</p>
           <div class="tabla-wrap pb-tabla-pilares"><table class="tabla" id="pb-pilares"></table></div>
         </div>
         <div class="panel"><div class="panel-tit"><span>Parámetros</span></div>
           <div class="sap-form pb-form">
-            <div class="mc-sub">Hormigón y pedestal</div>
+            <div class="mc-sub">Hormigón</div>
             <label>f'c (MPa) <input data-pb="fc" type="number" step="1"></label>
             <label>Hormigón agrietado <select data-pb="agrietado"><option value="true">sí (ψc = 1,0)</option><option value="false">no</option></select></label>
-            <label>Pedestal, lado en el alto del perfil (mm; 0 = placa + 300) <input data-pb="pedestal_x" type="number" step="10"></label>
-            <label>Pedestal, otro lado (mm; 0 = placa + 300) <input data-pb="pedestal_y" type="number" step="10"></label>
-            <label>Alto del pedestal (mm) <input data-pb="pedestal_alto" type="number" step="10"></label>
+            <label title="Solo para los pilares sin fundación en la pestaña 8">Sin fundación: hormigón Px (mm; 0 = placa + 300) <input data-pb="pedestal_x" type="number" step="10"></label>
+            <label title="Solo para los pilares sin fundación en la pestaña 8">Sin fundación: hormigón Py (mm; 0 = placa + 300) <input data-pb="pedestal_y" type="number" step="10"></label>
+            <label title="Solo para los pilares sin fundación en la pestaña 8">Sin fundación: alto del hormigón (mm) <input data-pb="pedestal_alto" type="number" step="10"></label>
             <label>Mortero de nivelación (mm; 0 = sin mortero) <input data-pb="mortero" type="number" step="5"></label>
             <div class="mc-sub">Placa</div>
             <label>Fy de la placa (MPa) <select data-pb="fy_placa"><option value="250">A36 (250)</option><option value="270">A270ES (270)</option><option value="345">A572 Gr.50 (345)</option></select></label>
@@ -545,6 +549,12 @@
           </div>
           <div class="fila-sap"><button class="pri" id="btn-pb-disenar">▶ Diseñar placas</button></div>
         </div>
+      </div>
+      <div class="panel"><div class="panel-tit"><span>Esquemas y predimensionamiento</span><span class="tenue" id="pb-ref"></span></div>
+        <p class="tenue">Cada cota está enlazada a su parámetro: al escribir en un campo se marca su cota y el esquema se
+          actualiza; con un clic en una cota se va a su campo. Disposición según DG1 4.5.3 y tabla 4-3: perno a la cara del
+          pilar con holgura para la golilla y la soldadura, y 50 mm libres desde la perforación al borde de la placa.</p>
+        <div id="pb-esquemas" class="pb-esquemas"></div>
       </div>
       <div class="panel"><div class="panel-tit"><span>Placas base</span><span class="tenue" id="pb-norma"></span></div>
         <div class="tabla-wrap"><table class="tabla" id="pb-resultados"></table></div>

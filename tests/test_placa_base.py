@@ -78,3 +78,43 @@ def test_endpoints_placas(tmp_path, monkeypatch):
     assert p["tipo"].startswith("PB-") and p["geometria"]["t"] > 0 and p["verificaciones"]
     assert cli.get(f"/api/proyectos/{pid}/placas/eje/{nombre}").json()["guardado"]["placas"]
     assert cli.post(f"/api/proyectos/{pid}/placas/eje/{nombre}", json={"parametros": {"fc": "x"}}).status_code == 400
+
+
+def test_placa_en_el_hormigon_y_predimension(tmp_path, monkeypatch):
+    """El hormigón bajo el pilar sale de la fundación del eje (pestaña 8) o de lo que escribe el usuario; la placa
+    debe caber con 50 mm libres y el anclaje en el alto; la disposición sigue la tabla 4-3 de DG1."""
+    import io
+    import json
+    monkeypatch.setenv("CAD2REVIT_DATOS", str(tmp_path))
+    from fastapi.testclient import TestClient
+    from app.servidor import app
+    from tests.test_sap_pynite import EJE
+    cli = TestClient(app)
+    pid = cli.post("/api/proyectos", json={"nombre": "prueba placas 2"}).json()["id"]
+    arch = {"archivo": ("eje.sap.json", io.BytesIO(json.dumps(EJE).encode()), "application/json")}
+    nombre = cli.post(f"/api/proyectos/{pid}/sap", files=arch).json()["nombre"]
+    assert cli.post(f"/api/proyectos/{pid}/sap/{nombre}/analizar", json={"parametros": {"cargas": {"modos": 6}}, "opciones": {}}).status_code == 200
+    r = cli.post(f"/api/proyectos/{pid}/sap/{nombre}/fundacion", json={"parametros": {}})
+    assert r.status_code == 200, r.text
+    u = f"/api/proyectos/{pid}/placas/eje/{nombre}"
+    d = cli.get(u).json()
+    assert d["con_fundacion"]
+    p0 = d["pilares"][0]
+    hc = p0["hormigon"]
+    assert hc["origen"] in ("pedestal", "fundación corrida") and hc["Py"] > 0 and hc["alto"] > 0
+    # predimensionamiento: 3/4" → perforación 1 5/16", 50 mm libres al borde de la placa
+    pr = cli.post(u + "/predimension", json={"parametros": {}, "nudo": p0["nudo"],
+                                            "hormigon": {p0["nudo"]: {"Px": 900, "Py": 900, "alto": 700}}}).json()
+    g = pr["geometria"]
+    assert pr["hormigon"]["editado"] and g["Px_apoyo"] == 900 and g["alto"] == 700
+    assert abs(g["hueco"] - 33.3) < 0.1 and g["e_b"] >= g["hueco"] / 2 + 50 and g["N_max"] == 800
+    assert g["hef"] <= 700 - 75
+    # diseño con el hormigón cambiado para ese pilar: queda en su propio tipo y la placa cabe
+    res = cli.post(u, json={"parametros": {}, "seleccion": [p0["nudo"]], "hormigon": {p0["nudo"]: {"Px": 900, "Py": 900, "alto": 700}}}).json()
+    p = res["placas"][0]
+    assert p["hormigon"]["Px"] == 900 and p["verificaciones"]["placa_en_apoyo"]["razon"] <= 1
+    assert p["verificaciones"]["largo_anclaje"]["razon"] <= 1
+    # un pedestal angosto: la placa no cabe y se avisa
+    res = cli.post(u, json={"parametros": {}, "seleccion": [p0["nudo"]], "hormigon": {p0["nudo"]: {"Px": 250, "Py": 250}}}).json()
+    p = res["placas"][0]
+    assert p["verificaciones"]["placa_en_apoyo"]["razon"] > 1 and not p["cumple"] and p["sugerencias"]

@@ -23,6 +23,12 @@ Pernos (DG1 4.3.2, 4.3.3 y ACI 318-19 cap. 17):
   holguras de las perforaciones); con golillas soldadas, todos. El roce es opcional: φ μ Pu, μ = 0,4, φ = 0,65, con
   φVn ≤ mín(φ 0,2 f'c Ac, φ 5,5 MPa Ac), φ = 0,75 (4-30); en algunos casos sísmicos no se permite.
 
+Disposición (DG1 4.5.3, tabla 4-3): perforación y golilla según el diámetro del perno; perno a la cara del pilar con
+holgura para la golilla y la soldadura; perno al borde de la placa con 2 in (50 mm) libres desde el borde de la
+perforación. La placa debe caber en el pedestal o fundación donde apoya el pilar (50 mm libres a cada lado, para la
+tolerancia de montaje) y el anclaje dentro de su alto (hef + 75 mm de recubrimiento). Se recomienda 6 da del perno al
+borde del hormigón (ACI 17.9.2, pernos con torque).
+
 Unidades internas: N, mm, MPa. Las reacciones vienen en tonf y tonf·m (como el análisis)."""
 
 from __future__ import annotations
@@ -42,6 +48,26 @@ PERNOS = {                                           # nombre: (diámetro mm, As
     "M16": (16.0, 157.0, None), "M20": (20.0, 245.0, None), "M22": (22.0, 303.0, None), "M24": (24.0, 353.0, None),
     "M27": (27.0, 459.0, None), "M30": (30.0, 561.0, None),
 }
+# DG1 tabla 4-3 (AISC Manual tabla 14-2): perforación de la placa, ancho y espesor mínimos de la golilla (mm), F1554 Gr.36
+IN = 25.4
+TABLA_43 = {
+    15.9: (1.1875 * IN, 2.0 * IN, 0.25 * IN), 19.1: (1.3125 * IN, 2.0 * IN, 0.25 * IN),
+    22.2: (1.5625 * IN, 2.5 * IN, 0.3125 * IN), 25.4: (1.8125 * IN, 3.0 * IN, 0.375 * IN),
+    28.6: (1.9375 * IN, 3.0 * IN, 0.5 * IN), 31.8: (2.0625 * IN, 3.5 * IN, 0.5 * IN),
+    38.1: (2.3125 * IN, 4.0 * IN, 0.5 * IN), 44.5: (2.75 * IN, 4.5 * IN, 0.625 * IN),
+    50.8: (3.25 * IN, 5.0 * IN, 0.75 * IN),
+}
+BORDE_APOYO = 50.0                                   # mm libres de la placa al borde del pedestal (tolerancia de montaje)
+RECUB_ANCLAJE = 75.0                                 # mm de hormigón bajo la cabeza del perno
+
+
+def perforacion(da: float) -> dict:
+    """Perforación y golilla de la tabla 4-3 (el perno métrico toma la fila del diámetro en pulgadas igual o mayor)."""
+    k = min((x for x in TABLA_43 if x >= da - 0.3), default=max(TABLA_43))
+    h, w, t = TABLA_43[k]
+    return {"hueco": round(h, 1), "golilla": round(w, 1), "golilla_t": round(t, 1)}
+
+
 ORDEN_AUTO = ["3/4\"", "7/8\"", "1\"", "1 1/8\"", "1 1/4\"", "1 1/2\"", "1 3/4\"", "2\""]   # 3/4" mínimo (DG1 4.2, OSHA)
 GRADOS = {                                           # fya, futa (MPa)
     "ASTM F1554 Gr.36": (248.0, 400.0), "ASTM F1554 Gr.55": (380.0, 517.0), "ASTM F1554 Gr.105": (724.0, 862.0),
@@ -66,9 +92,9 @@ class ParametrosPlaca:
     t: float = 0.0                    # mm; 0 = automático
     borde_perno: float = 0.0          # mm del centro del perno al borde de la placa; 0 = automático (≥ 1,75 d, 40 mm)
     mortero: float = 25.0             # mm (0 = sin mortero)
-    pedestal_x: float = 0.0           # mm; 0 = placa + 2 × 150
+    pedestal_x: float = 0.0           # mm, hormigón bajo la placa en x (si el pilar no tiene fundación); 0 = placa + 300
     pedestal_y: float = 0.0
-    pedestal_alto: float = 600.0      # mm (para el corte hacia el borde, ψh)
+    pedestal_alto: float = 600.0      # mm, alto del hormigón (ψh del corte y largo máximo del anclaje)
     roce: bool = False                # roce placa-hormigón (DG1 4-30); no se permite en algunos casos sísmicos
     corte_todos: bool = False         # todos los pernos toman corte (golillas soldadas); si no, solo los del borde
     sismo_075: bool = True            # ACI 17.10.5.4
@@ -86,9 +112,12 @@ def dims_columna(sec: dict | None) -> dict:
 
 
 def geometria(col: dict, par: ParametrosPlaca, da: float) -> dict:
-    """Placa, pernos (posiciones respecto al centro; x en el largo N, en el alto del perfil) y pedestal."""
-    e_b = par.borde_perno or max(1.75 * da, 40.0)             # centro del perno al borde de la placa
-    c_col = max(1.5 * da + 10, 40.0)                          # centro del perno a la cara del pilar (llave, tuerca)
+    """Placa, pernos (posiciones respecto al centro; x en el largo N, en el alto del perfil) y pedestal.
+    Automático (DG1 4.5.3): perno al borde de la placa = media perforación + 50 mm libres; perno a la cara del pilar =
+    media golilla + 10 mm de soldadura y holgura (al menos 1,5 da + 10 mm para la llave)."""
+    pf = perforacion(da)
+    e_b = par.borde_perno or math.ceil(max(pf["hueco"] / 2 + 50.0, 1.75 * da) / 5) * 5
+    c_col = math.ceil(max(pf["golilla"] / 2 + 10.0, 1.5 * da + 10, 40.0) / 5) * 5
     n = par.n_pernos if par.n_pernos in (2, 4, 6, 8) else 4
     N = par.N or math.ceil((col["d"] + 2 * (c_col + e_b)) / 10) * 10
     if n == 2:
@@ -105,9 +134,44 @@ def geometria(col: dict, par: ParametrosPlaca, da: float) -> dict:
     else:
         pernos = [(x, y) for x in (-sx / 2, sx / 2) for y in (-sy / 2, sy / 2)] + \
                  [(-sx / 2, 0.0), (sx / 2, 0.0), (0.0, -sy / 2), (0.0, sy / 2)]
-    Px = max(par.pedestal_x or N + 300, N)
-    Py = max(par.pedestal_y or B + 300, B)
-    return {"N": N, "B": B, "e_b": e_b, "sx": sx, "sy": sy, "pernos": pernos, "Px": Px, "Py": Py, "n": n}
+    Px = max(par.pedestal_x or N + 300, 1.0)
+    Py = max(par.pedestal_y or B + 300, 1.0)
+    N_min = math.ceil((col["d"] + 2 * (c_col + e_b)) / 10) * 10
+    B_min = math.ceil(((col["bf"] + 2 * (c_col + e_b)) if n != 2 else max(col["bf"] + 50, 2 * e_b + 2 * da)) / 10) * 10
+    # Px, Py: hormigón para el cálculo (al menos la placa); Px_apoyo, Py_apoyo: el real, para ver si la placa cabe
+    return {"N": N, "B": B, "e_b": e_b, "c_col": c_col, "sx": sx, "sy": sy, "pernos": pernos, "Px": max(Px, N),
+            "Py": max(Py, B), "Px_apoyo": Px, "Py_apoyo": Py, "n": n,
+            **pf, "N_min": N_min, "B_min": B_min,
+            "N_max": max(Px - 2 * BORDE_APOYO, 0.0), "B_max": max(Py - 2 * BORDE_APOYO, 0.0),
+            "borde_placa": min((Px - N) / 2, (Py - B) / 2),
+            "borde_pernos": min(min(p[0] + Px / 2, Px / 2 - p[0], p[1] + Py / 2, Py / 2 - p[1]) for p in pernos)}
+
+
+def hef_maximo(par: ParametrosPlaca) -> float:
+    return max(par.pedestal_alto - RECUB_ANCLAJE, 0.0)
+
+
+def predimensionar(col: dict, par: ParametrosPlaca) -> dict:
+    """Placa y disposición de pernos sin cargas (para los esquemas): con diámetro automático parte en 3/4"; con hef
+    automático, el menor de la serie que cabe en el alto del hormigón."""
+    da_nombre = par.diametro if par.diametro in PERNOS else ORDEN_AUTO[0]
+    da = PERNOS[da_nombre][0]
+    g = geometria(col, par, da)
+    h_max = hef_maximo(par)
+    hef = par.hef or next((h for h in HEF_AUTO if h <= h_max), HEF_AUTO[0])
+    avisos = []
+    if g["N"] > g["N_max"] + 1e-6 or g["B"] > g["B_max"] + 1e-6:
+        avisos.append(f"La placa {g['N']:.0f} × {g['B']:.0f} mm no cabe en el hormigón {g['Px_apoyo']:.0f} × {g['Py_apoyo']:.0f} mm con "
+                      f"{BORDE_APOYO:.0f} mm libres a cada lado (máximo {g['N_max']:.0f} × {g['B_max']:.0f}): agranda el pedestal "
+                      "o usa un pilar o pernos más chicos.")
+    if g["borde_pernos"] < 6 * da:
+        avisos.append(f"Pernos a {g['borde_pernos']:.0f} mm del borde del hormigón: se recomienda ≥ 6 da = {6 * da:.0f} mm "
+                      "(ACI 17.9.2) y reduce el arranque del hormigón.")
+    if hef + RECUB_ANCLAJE > par.pedestal_alto + 1e-6:
+        avisos.append(f"El anclaje hef = {hef:.0f} mm no cabe en el alto del hormigón ({par.pedestal_alto:.0f} mm, con "
+                      f"{RECUB_ANCLAJE:.0f} mm de recubrimiento): máximo {h_max:.0f} mm.")
+    return {"geometria": {**g, "da": da, "perno": da_nombre, "hef": hef, "hef_max": h_max, "mortero": par.mortero,
+                          "alto": par.pedestal_alto, "t": par.t or None}, "columna_mm": col, "avisos": avisos}
 
 
 # ------------------------------------------------------------------------------------------- hormigón de los pernos
@@ -361,6 +425,8 @@ ETIQUETAS = {
     "arranque_corte": "Arranque del hormigón por corte hacia el borde (ACI 17.7.2)",
     "pryout": "Pryout (ACI 17.7.3)",
     "interaccion": "Interacción tracción-corte (ACI 17.8)",
+    "placa_en_apoyo": "La placa cabe en el pedestal o fundación (50 mm libres al borde)",
+    "largo_anclaje": "El anclaje cabe en el alto del hormigón (hef + 75 mm)",
 }
 
 
@@ -401,8 +467,15 @@ def disenar_apoyo(cargas: list[tuple[str, list[float], bool]], col: dict, par: P
             registrar("biaxial", min(val, 9.9), combo, {"Mcx_kNm": Mcx / 1e6, "Mcy_kNm": Mcy / 1e6})
     internas = {k: peor.pop(k) for k in list(peor) if k.startswith("_")}
     g = c.g
+    peor["placa_en_apoyo"] = {"razon": max((g["N"] + 2 * BORDE_APOYO) / g["Px_apoyo"], (g["B"] + 2 * BORDE_APOYO) / g["Py_apoyo"]),
+                              "combo": "", "caso": f"hormigón {g['Px_apoyo']:.0f} × {g['Py_apoyo']:.0f} mm"}
+    peor["largo_anclaje"] = {"razon": (hef + RECUB_ANCLAJE) / max(par.pedestal_alto, 1.0), "combo": "",
+                             "caso": f"alto del hormigón {par.pedestal_alto:.0f} mm"}
     return {"_internas": internas,
-            "geometria": {**{k: g[k] for k in ("N", "B", "e_b", "sx", "sy", "Px", "Py", "n")}, "pernos": g["pernos"],
+            "geometria": {**{k: g[k] for k in ("N", "B", "e_b", "c_col", "sx", "sy", "Px", "Py", "n", "hueco", "golilla",
+                                               "golilla_t", "N_min", "B_min", "N_max", "B_max", "borde_placa", "Px_apoyo", "Py_apoyo",
+                                               "borde_pernos")},
+                          "pernos": g["pernos"], "alto": par.pedestal_alto, "mortero": par.mortero,
                           "t": t_std, "t_req": round(t_req, 1), "da": c.da, "perno": da_nombre, "hef": hef, "grado": par.grado,
                           "h_ef_usado": round(c.h_usado, 0), "fp_max": round(c.fp_max, 2), "m": round(c.m, 1),
                           "n_voladizo": round(c.nn, 1), "x_traccion": round(c.x_tx, 1)},
@@ -413,7 +486,7 @@ def disenar_apoyo(cargas: list[tuple[str, list[float], bool]], col: dict, par: P
                              "phiNsb_kN": c.phiNsb / 1000 if c.phiNsb else None, "fp_max_MPa": c.fp_max}}
 
 
-NO_DIMENSIONA = ("arranque_corte", "interaccion", "aplastamiento", "espesor", "biaxial")
+NO_DIMENSIONA = ("arranque_corte", "interaccion", "aplastamiento", "espesor", "biaxial", "placa_en_apoyo", "largo_anclaje")
 
 
 def _fu_pernos(r: dict) -> float:
@@ -427,7 +500,8 @@ def disenar(apoyo_cargas: list[tuple[str, list[float], bool]], col: dict, par: P
     las verificaciones de los pernos que dependen de ellos; si la placa queda chica (aplastamiento o biaxial) y su
     tamaño es automático, se agranda de a 50 mm. El corte hacia el borde depende del pedestal: si no cumple, se avisa."""
     diametros = [par.diametro] if par.diametro in PERNOS else ORDEN_AUTO
-    hefs = [par.hef] if par.hef else HEF_AUTO
+    h_max = hef_maximo(par)
+    hefs = [par.hef] if par.hef else ([h for h in HEF_AUTO if h <= h_max] or [HEF_AUTO[0]])
     par_i = par
     r = None
     for _ in range(12):
@@ -445,9 +519,9 @@ def disenar(apoyo_cargas: list[tuple[str, list[float], bool]], col: dict, par: P
         r = elegido or mejor
         ap = r["verificaciones"].get("aplastamiento", {}).get("razon", 0)
         bi = r["verificaciones"].get("biaxial", {}).get("razon", 0)
-        if (ap <= 1.0 and bi <= 1.0) or (par.N and par.B):
-            break
         g = r["geometria"]
+        if (ap <= 1.0 and bi <= 1.0) or (par.N and par.B) or g["N"] + 50 > g["N_max"] or g["B"] + 50 > g["B_max"]:
+            break
         par_i = ParametrosPlaca(**{**asdict(par_i), "N": g["N"] + 50, "B": g["B"] + 50})
     sug = []
     v = r["verificaciones"]
@@ -460,6 +534,17 @@ def disenar(apoyo_cargas: list[tuple[str, list[float], bool]], col: dict, par: P
     if v.get("arranque_traccion", {}).get("razon", 0) > 1:
         sug.append("El arranque del hormigón en tracción no cumple: más largo de anclaje (hef), más separación entre pernos o "
                    "un pedestal mayor; o refuerzo de anclaje (ACI 17.5.2.1, DG1 4.4).")
+    g = r["geometria"]
+    if v.get("placa_en_apoyo", {}).get("razon", 0) > 1:
+        sug.append(f"La placa {g['N']:.0f} × {g['B']:.0f} mm no cabe en el hormigón {g['Px_apoyo']:.0f} × {g['Py_apoyo']:.0f} mm con "
+                   f"{BORDE_APOYO:.0f} mm libres a cada lado: agranda el pedestal (dado) bajo el pilar, o usa pernos más chicos "
+                   "o 2 pernos en el ancho disponible.")
+    if v.get("largo_anclaje", {}).get("razon", 0) > 1:
+        sug.append(f"El anclaje no cabe en el alto del hormigón ({g['alto']:.0f} mm): aumenta el alto del pedestal o usa un "
+                   "hef menor con más pernos (DG1 4.5.3: el perno no debe pasar del fondo del pedestal a la zapata).")
+    if g["borde_pernos"] < 6 * g["da"]:
+        sug.append(f"Pernos a {g['borde_pernos']:.0f} mm del borde del hormigón: se recomienda ≥ 6 da = {6 * g['da']:.0f} mm "
+                   "(ACI 17.9.2).")
     if v.get("biaxial", {}).get("razon", 0) > 1:
         sug.append("La flexión biaxial no cumple (DG1 4-69): agranda la placa o los pernos.")
     return {**{k: x for k, x in r.items() if k != "_internas"}, "cumple": r["FU"] <= 1.0, "sugerencias": sug}

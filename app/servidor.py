@@ -2940,6 +2940,90 @@ def _secciones_pilares(d: Path, tipo: str, nombre: str, f: Path) -> dict:
     return out
 
 
+def _rect_linea(t: float, L: float, ancho: float, dir_xy, aislada: bool) -> tuple[float, float]:
+    """Hormigón (mm, en X y en Y globales) bajo un pilar a t m del inicio de una fundación de largo L y ancho dado: a lo
+    largo, el doble de la distancia al extremo más cercano (la placa se toma centrada; tope 3 m); a lo ancho, el ancho."""
+    largo = L * 1000 if aislada else min(2 * max(min(t, L - t), 0.0) * 1000, 3000.0)
+    ancho = ancho * 1000
+    return (largo, ancho) if abs(dir_xy[0]) >= abs(dir_xy[1]) else (ancho, largo)
+
+
+def _hormigon_pilares(d: Path, tipo: str, nombre: str, f: Path, res: dict) -> dict:
+    """Pedestal o fundación donde apoya cada pilar (por nudo), desde las fundaciones de la pestaña 8: un dado de Revit
+    bajo el pilar; si no, la zapata aislada; si no, la fundación corrida (su pedestal, o la zapata si no tiene) o la viga
+    de fundación. Devuelve {nudo: {origen, desc, Px, Py, alto (mm)}}; los pilares sin fundación no aparecen."""
+    out: dict = {}
+    ff = _hermano3d(f, ".fundacion.json") if tipo == "m3d" else f.with_name(nombre + ".fundacion.json")
+    if not ff.is_file():
+        return out
+    try:
+        fu = json.loads(ff.read_text(encoding="utf-8"))
+    except ValueError:
+        return out
+
+    def poner(nudo, cand):
+        prio = {"dado": 0, "zapata aislada": 1, "pedestal": 2, "fundación corrida": 3, "viga de fundación": 4}
+        act = out.get(nudo)
+        if act is None or (prio[cand["origen"]], -cand["Px"] * cand["Py"]) < (prio[act["origen"]], -act["Px"] * act["Py"]):
+            out[nudo] = cand
+
+    def de_seccion(g, t, L, dir_xy, aislada, nombre_f, es_viga):
+        con_ped = (g.get("h_pedestal") or 0) > 0.02 and not es_viga
+        ancho = g.get("b_pedestal") if con_ped else g.get("b_zapata")
+        Px, Py = _rect_linea(t, L, float(ancho or 0.2), dir_xy, aislada)
+        alto = ((g.get("h_pedestal") or 0) + (g.get("h_zapata") or 0)) * 1000
+        origen = "zapata aislada" if aislada else ("viga de fundación" if es_viga else ("pedestal" if con_ped else "fundación corrida"))
+        return {"origen": origen, "desc": f"{origen} {nombre_f}".strip(), "Px": round(Px), "Py": round(Py), "alto": round(alto)}
+
+    if tipo == "eje":
+        g = fu.get("seccion") or {}
+        x0, x1 = float(fu.get("x0") or 0), float(fu.get("x1") or fu.get("L") or 0)
+        for a in fu.get("apoyos") or []:
+            if a.get("pilar"):
+                poner(a["nudo"], de_seccion(g, float(a["x"]) - x0, x1 - x0, (1, 0), False, "del eje", False))
+        return out
+    for l_ in fu.get("lineas") or []:
+        r = l_.get("resultado") or {}
+        g = l_.get("geometria") or r.get("seccion") or {}
+        x0, L = float(r.get("x0") or 0), float(r.get("L") or 0)
+        es_viga = "viga de fundación" in str(l_.get("nombre", ""))
+        corto = str(l_.get("nombre", "")).split(":")[0]
+        for a in r.get("apoyos") or []:
+            if a.get("pilar"):
+                poner(a["nudo"], de_seccion(g, float(a["x"]) - x0, L, l_.get("dir") or (1, 0), bool(l_.get("aislada")),
+                                            corto, es_viga))
+    # dados de Revit bajo los pilares (son su pedestal)
+    if fu.get("geometria"):
+        try:
+            from app.sap.modelo3d import preparar_fundaciones_revit
+            fund = json.loads(_fund_revit(d, fu["geometria"]).read_text(encoding="utf-8"))
+            dados = preparar_fundaciones_revit(fund)[2]["dados"]
+        except (HTTPException, ValueError, KeyError):
+            dados = []
+        ox, oy = res.get("origen_xy") or (0.0, 0.0)
+        for a in res.get("apoyos") or []:
+            if not a.get("pilar") or not a.get("xyz"):
+                continue
+            for dd in dados:
+                ax, ay = dd["a"][0] - ox, dd["a"][1] - oy
+                bx, by = dd["b"][0] - ox, dd["b"][1] - oy
+                L = math.hypot(bx - ax, by - ay) or 1e-9
+                ux, uy = (bx - ax) / L, (by - ay) / L
+                px, py = a["xyz"][0] - ax, a["xyz"][1] - ay
+                t, n = px * ux + py * uy, abs(-px * uy + py * ux)
+                if -0.05 <= t <= L + 0.05 and n <= dd["ancho"] / 2 + 0.05:
+                    largo, ancho = dd["largo"] * 1000, dd["ancho"] * 1000
+                    Px, Py = (largo, ancho) if abs(ux) >= abs(uy) else (ancho, largo)
+                    alto = (dd["z_sup"] - dd["z_inf"]) * 1000
+                    base = out.get(a["nudo"])
+                    if base:                                   # el dado apoya en la fundación: el anclaje puede seguir
+                        alto += base["alto"]
+                    out[a["nudo"]] = {"origen": "dado", "desc": f"dado Revit {dd['id']} ({dd.get('tipo', '')})".strip(),
+                                      "Px": round(Px), "Py": round(Py), "alto": round(alto)}
+                    break
+    return out
+
+
 def _placas_archivo(d: Path, tipo: str, nombre: str) -> Path:
     c = d / "placas"
     c.mkdir(exist_ok=True)
@@ -2973,6 +3057,7 @@ def placas_pilares(pid: str, tipo: str, nombre: str):
     d = _proyecto(pid)
     f, res, es_3d = _fuente_placas(d, tipo, nombre)
     secs = _secciones_pilares(d, tipo, nombre, f)
+    horm = _hormigon_pilares(d, tipo, nombre, f, res)
     pilares = []
     for a in res["apoyos"]:
         if not a.get("pilar"):
@@ -2981,11 +3066,12 @@ def placas_pilares(pid: str, tipo: str, nombre: str):
         cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d)
         pilares.append({"nudo": a["nudo"], "pilar": str(a["pilar"]), "tipo_apoyo": a.get("tipo"),
                         "xyz": a.get("xyz") or [a.get("x"), 0, a.get("z")], "seccion": sec.get("seccion") or "?",
-                        "forma": sec.get("forma"), "dims_mm": PB.dims_columna(sec) if sec else None,
-                        "demandas": PB.envolvente(cargas)})
+                        "forma": sec.get("forma"), "dims_mm": PB.dims_columna(sec) if sec else PB.dims_columna(None),
+                        "hormigon": horm.get(a["nudo"]), "demandas": PB.envolvente(cargas)})
     g = _placas_archivo(d, tipo, nombre)
     guardado = json.loads(g.read_text(encoding="utf-8")) if g.is_file() else None
     return {"pilares": pilares, "combos": len(res.get("combos_lrfd") or {}), "es_3d": es_3d, "guardado": guardado,
+            "con_fundacion": bool(horm),
             "opciones": {"pernos": list(PB.PERNOS), "grados": list(PB.GRADOS), "espesores": PB.ESPESORES},
             "parametros_defecto": PB.a_dict(PB.ParametrosPlaca())}
 
@@ -2993,7 +3079,24 @@ def placas_pilares(pid: str, tipo: str, nombre: str):
 class PedidoPlacas(BaseModel):
     parametros: dict = {}
     seleccion: list[str] = []         # nudos; vacío = todos los pilares con apoyo
-    agrupar: str = "seccion"          # "seccion": una placa por sección y tipo de apoyo (envolvente); "pilar": una por pilar
+    agrupar: str = "seccion"          # "seccion": una placa por sección, tipo de apoyo y hormigón (envolvente); "pilar": una por pilar
+    hormigon: dict = {}               # {nudo: {Px, Py, alto}} en mm: lo que el usuario cambió del pedestal o fundación
+
+
+def _hormigon_de(a: dict, horm: dict, cambios: dict, par) -> dict:
+    """Hormigón bajo un pilar: lo cambiado por el usuario, o el de la fundación (pestaña 8), o el de los parámetros."""
+    base = horm.get(a["nudo"]) or {"origen": "parámetros", "desc": "sin fundación: parámetros generales",
+                                   "Px": par.pedestal_x, "Py": par.pedestal_y, "alto": par.pedestal_alto}
+    c = cambios.get(a["nudo"]) or {}
+    out = dict(base)
+    for k in ("Px", "Py", "alto"):
+        if c.get(k) not in (None, ""):
+            v = float(c[k])
+            if v < 0:
+                raise HTTPException(400, f"{a['nudo']}: {k} no puede ser negativo")
+            if abs(v - float(base.get(k) or 0)) > 0.5:
+                out[k], out["editado"] = v, True
+    return out
 
 
 @app.post("/api/proyectos/{pid}/placas/{tipo}/{nombre}")
@@ -3004,8 +3107,14 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
     d = _proyecto(pid)
     f, res, es_3d = _fuente_placas(d, tipo, nombre)
     secs = _secciones_pilares(d, tipo, nombre, f)
+    horm = _hormigon_pilares(d, tipo, nombre, f, res)
     try:
         par = PB.parametros(pedido.parametros)
+        cambios = {k: v for k, v in (pedido.hormigon or {}).items() if isinstance(v, dict)}
+        for v in cambios.values():
+            for k in ("Px", "Py", "alto"):
+                if v.get(k) not in (None, ""):
+                    float(v[k])
     except (TypeError, ValueError) as e:
         raise HTTPException(400, f"Parámetros no válidos: {e}")
     sel = set(pedido.seleccion or [])
@@ -3015,9 +3124,11 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
             continue
         sec = secs.get(str(a["pilar"])) or {}
         cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d)
-        clave = (sec.get("seccion") or "?", a.get("tipo")) if pedido.agrupar == "seccion" else (a["nudo"],)
+        hc = _hormigon_de(a, horm, cambios, par)
+        clave = (sec.get("seccion") or "?", a.get("tipo"), round(float(hc["Px"] or 0)), round(float(hc["Py"] or 0)),
+                 round(float(hc["alto"] or 0))) if pedido.agrupar == "seccion" else (a["nudo"],)
         g = grupos.setdefault(clave, {"seccion": sec.get("seccion") or "?", "sec": sec, "tipo_apoyo": a.get("tipo"),
-                                      "pilares": [], "cargas": []})
+                                      "pilares": [], "cargas": [], "hormigon": hc})
         g["pilares"].append({"nudo": a["nudo"], "pilar": str(a["pilar"])})
         g["cargas"] += [(f"{c[0]} · {a['nudo']}" if pedido.agrupar == "seccion" else c[0], c[1], c[2]) for c in cargas]
     if not grupos:
@@ -3025,21 +3136,54 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
     placas = []
     for g in grupos.values():
         col = PB.dims_columna(g["sec"])
-        r = PB.disenar(g["cargas"], col, par)
+        hc = g["hormigon"]
+        par_g = PB.ParametrosPlaca(**{**PB.a_dict(par), "pedestal_x": float(hc["Px"] or 0), "pedestal_y": float(hc["Py"] or 0),
+                                      "pedestal_alto": float(hc["alto"] or par.pedestal_alto)})
+        r = PB.disenar(g["cargas"], col, par_g)
         placas.append({"seccion": g["seccion"], "tipo_apoyo": g["tipo_apoyo"], "columna_mm": col, "pilares": g["pilares"],
-                       "demandas": PB.envolvente(g["cargas"]), **r})
+                       "hormigon": hc, "demandas": PB.envolvente(g["cargas"]), **r})
     # tipos de placa: diseños iguales (placa, espesor, pernos y largo) llevan el mismo nombre PB-1, PB-2…
     tipos: dict = {}
     for p in sorted(placas, key=lambda p: (-len(p["pilares"]), p["seccion"])):
         g = p["geometria"]
-        k = (g["N"], g["B"], g["t"], g["n"], g["perno"], g["hef"])
+        k = (g["N"], g["B"], g["t"], g["n"], g["perno"], g["hef"], g["sx"], g["sy"], g.get("Px_apoyo"), g.get("Py_apoyo"), g.get("alto"))
         tipos.setdefault(k, f"PB-{len(tipos) + 1}")
         p["tipo"] = tipos[k]
     placas.sort(key=lambda p: int(p["tipo"].split("-")[1]))
     salida = {"fecha": _ahora(), "parametros": PB.a_dict(par), "agrupar": pedido.agrupar, "seleccion": sorted(sel),
+              "hormigon": cambios,
               "placas": placas, "etiquetas": PB.ETIQUETAS, "norma": "AISC Design Guide 1, 3.ª ed. (2024) · ACI 318-19 cap. 17"}
     _escribir(_placas_archivo(d, tipo, nombre), json.dumps(salida, ensure_ascii=False))
     return salida
+
+
+class PedidoPredim(BaseModel):
+    parametros: dict = {}
+    nudo: str | None = None           # pilar de referencia (su sección y su hormigón)
+    hormigon: dict = {}
+
+
+@app.post("/api/proyectos/{pid}/placas/{tipo}/{nombre}/predimension")
+def placas_predimension(pid: str, tipo: str, nombre: str, pedido: PedidoPredim):
+    """Placa y disposición de los pernos sin cargas, para los esquemas de la pestaña (DG1 4.5.3, tabla 4-3)."""
+    from app.sap import placa_base as PB
+    d = _proyecto(pid)
+    f, res, _ = _fuente_placas(d, tipo, nombre)
+    secs = _secciones_pilares(d, tipo, nombre, f)
+    horm = _hormigon_pilares(d, tipo, nombre, f, res)
+    try:
+        par = PB.parametros(pedido.parametros)
+    except (TypeError, ValueError) as e:
+        raise HTTPException(400, f"Parámetros no válidos: {e}")
+    pil = [a for a in res["apoyos"] if a.get("pilar")]
+    a = next((x for x in pil if x["nudo"] == pedido.nudo), pil[0] if pil else None)
+    if a is None:
+        raise HTTPException(400, "El modelo no tiene pilares con apoyo")
+    sec = secs.get(str(a["pilar"])) or {}
+    hc = _hormigon_de(a, horm, {a["nudo"]: (pedido.hormigon or {}).get(a["nudo"]) or {}}, par)
+    par_g = PB.ParametrosPlaca(**{**PB.a_dict(par), "pedestal_x": float(hc["Px"] or 0), "pedestal_y": float(hc["Py"] or 0),
+                                  "pedestal_alto": float(hc["alto"] or par.pedestal_alto)})
+    return {"nudo": a["nudo"], "seccion": sec.get("seccion") or "?", "hormigon": hc, **PB.predimensionar(PB.dims_columna(sec), par_g)}
 
 
 # ------------------------------------------------------------------ empresa: logo y firma (comunes a todos los proyectos)

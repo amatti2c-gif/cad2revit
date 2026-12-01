@@ -5240,7 +5240,7 @@ $("#inp-pifc")?.addEventListener("change", ev => intentar(async () => {
 
 
 // ------------------------------------------------------------------ pestaña 7: placas base y pernos de anclaje
-const pb = { fuentes: [], datos: null, res: null, sel: new Set(), elegida: null };
+const pb = { fuentes: [], datos: null, res: null, sel: new Set(), elegida: null, horm: {}, ref: null, activa: null, t: null };
 const pbKey = f => `${f.tipo}/${encodeURIComponent(f.nombre)}`;
 const pbNum = (x, d = 2) => (x == null ? "—" : Number(x).toFixed(d).replace(".", ","));
 
@@ -5272,23 +5272,201 @@ async function pbCargarPilares() {
   $$("[data-pb]").forEach(el => { const v = par[el.dataset.pb]; el.value = typeof v === "boolean" ? String(v) : (v ?? ""); });
   $("#pb-agrupar").value = d.guardado?.agrupar || "seccion";
   pb.sel = new Set(d.guardado?.seleccion?.length ? d.guardado.seleccion : d.pilares.map(p => p.nudo));
+  pb.horm = JSON.parse(JSON.stringify(d.guardado?.hormigon || {}));
+  pb.ref = d.pilares[0]?.nudo || null;
+  if (!d.con_fundacion) $("#pb-estado").textContent += " · sin fundaciones en la pestaña 8: el hormigón sale de los parámetros (o escríbelo en la tabla)";
   pbTablaPilares();
+  pbPredim();
   pb.res = d.guardado;
   pb.elegida = null;
   pbResultados();
 }
 
+function pbHormBase(p) {
+  const par = pbParametros();
+  return p.hormigon || { origen: "parámetros", desc: "sin fundación: parámetros", Px: par.pedestal_x || "", Py: par.pedestal_y || "", alto: par.pedestal_alto };
+}
+
 function pbTablaPilares() {
   const d = pb.datos;
+  const celdaH = (p, k) => {
+    const base = pbHormBase(p), v = pb.horm[p.nudo]?.[k];
+    const inp = h("input", { type: "number", step: 10, class: "pb-h" + (v != null && v !== "" ? " editado" : ""),
+      value: v != null && v !== "" ? v : (base[k] ?? ""), placeholder: k === "alto" ? "" : "auto",
+      title: `${k === "alto" ? "Alto del hormigón bajo la placa" : `Hormigón en ${k === "Px" ? "x" : "y"}`} (mm) · ${base.desc}`,
+      onclick: ev => ev.stopPropagation(),
+      onfocus: () => { pb.ref = p.nudo; pbMarcarRef(); pbActivar(k); pbPredim(); },
+      oninput: ev => {
+        const x = ev.target.value;
+        pb.horm[p.nudo] = { ...(pb.horm[p.nudo] || {}) };
+        if (x === "" || Math.abs(+x - (+base[k] || 0)) < 0.5) delete pb.horm[p.nudo][k]; else pb.horm[p.nudo][k] = +x;
+        ev.target.classList.toggle("editado", pb.horm[p.nudo][k] != null);
+        pbPredimPronto();
+      } });
+    inp.dataset.p = k;
+    return h("td", {}, inp);
+  };
   $("#pb-pilares").replaceChildren(
     h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Nudo"), h("th", {}, "Pilar (Revit)"), h("th", {}, "Sección"), h("th", {}, "Apoyo"),
+      h("th", {}, "Hormigón bajo el pilar"), h("th", {}, "Px (mm)"), h("th", {}, "Py (mm)"), h("th", {}, "Alto (mm)"),
       h("th", {}, "Pu máx (tonf)"), h("th", {}, "Tracción (tonf)"), h("th", {}, "Vu (tonf)"), h("th", {}, "Mu (tonf·m)"))),
-    h("tbody", {}, ...d.pilares.map(p => h("tr", {},
-      h("td", {}, h("input", { type: "checkbox", checked: pb.sel.has(p.nudo),
+    h("tbody", {}, ...d.pilares.map(p => h("tr", { "data-nudo": p.nudo, class: pb.ref === p.nudo ? "ref" : "",
+        onclick: () => { pb.ref = p.nudo; pbMarcarRef(); pbPredim(); } },
+      h("td", {}, h("input", { type: "checkbox", checked: pb.sel.has(p.nudo), onclick: ev => ev.stopPropagation(),
         onchange: ev => { ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo); } })),
       h("td", {}, p.nudo), h("td", {}, p.pilar), h("td", {}, p.seccion), h("td", {}, p.tipo_apoyo === "rotula" ? "rótula" : (p.tipo_apoyo || "")),
+      h("td", { class: "tenue" }, pbHormBase(p).desc), celdaH(p, "Px"), celdaH(p, "Py"), celdaH(p, "alto"),
       h("td", {}, pbNum(p.demandas.P_comp)), h("td", {}, pbNum(p.demandas.P_trac)), h("td", {}, pbNum(p.demandas.V)), h("td", {}, pbNum(p.demandas.M))))));
 }
+
+function pbMarcarRef() {
+  $$("#pb-pilares tbody tr").forEach(tr => tr.classList.toggle("ref", tr.dataset.nudo === pb.ref));
+}
+
+function pbParametros() {
+  const par = {};
+  $$("[data-pb]").forEach(el => {
+    const k = el.dataset.pb, v = el.value;
+    par[k] = v === "true" ? true : v === "false" ? false : (el.type === "number" || /^(n_pernos|fy_placa)$/.test(k)) ? Number(v || 0) : v;
+  });
+  return par;
+}
+
+// ---- esquemas enlazados a los parámetros
+const PB_COTA = { N: "N", B: "B", t: "t", borde_perno: "borde_perno", hef: "hef", mortero: "mortero",
+  pedestal_x: "Px", pedestal_y: "Py", pedestal_alto: "alto", diametro: "perno", n_pernos: "perno", grado: "perno" };
+
+function pbActivar(p) {
+  pb.activa = p;
+  $$("#pb-esquemas .pb-cota").forEach(g => g.classList.toggle("activa", g.dataset.p === p));
+  $$(".pb-form label").forEach(l => { const el = l.querySelector("[data-pb]"); l.classList.toggle("activa", !!el && PB_COTA[el.dataset.pb] === p); });
+}
+
+function pbIrACampo(p) {
+  if (["Px", "Py", "alto"].includes(p) && pb.ref) {
+    const inp = $(`#pb-pilares tr[data-nudo="${pb.ref}"] input[data-p="${p}"]`);
+    if (inp) { inp.scrollIntoView({ block: "center" }); inp.focus(); inp.select(); return; }
+  }
+  const k = Object.keys(PB_COTA).find(k => PB_COTA[k] === p && $(`[data-pb="${k}"]`));
+  const el = k && $(`[data-pb="${k}"]`);
+  if (el) { el.scrollIntoView({ block: "center" }); el.focus(); el.select?.(); }
+}
+
+function pbPredimPronto() { clearTimeout(pb.t); pb.t = setTimeout(() => intentar(pbPredim), 250); }
+
+async function pbPredim() {
+  const f = pb.fuentes[+$("#pb-fuente").value];
+  if (!f || !pb.datos?.pilares.length) { $("#pb-esquemas").replaceChildren(); return; }
+  const r = await api("POST", P(`/placas/${pbKey(f)}/predimension`), { parametros: pbParametros(), nudo: pb.ref, hormigon: pb.horm });
+  $("#pb-ref").textContent = `pilar ${r.nudo} · ${r.seccion} · ${r.hormigon.desc}`;
+  const g = r.geometria, auto = pbParametros();
+  const fila = (t, v, nota = "") => h("tr", {}, h("td", {}, t), h("td", {}, h("strong", {}, v)), h("td", { class: "tenue" }, nota));
+  const a = x => (x ? "" : "automático");
+  $("#pb-esquemas").replaceChildren(...pbEsquemas(g, r.columna_mm),
+    h("div", { class: "pb-predim" }, h("div", { class: "mc-sub" }, "Predimensionamiento (sin cargas)"),
+      h("table", {}, h("tbody", {},
+        fila("Placa N × B", `${g.N} × ${g.B} mm`, auto.N && auto.B ? "dada" : `mínimo ${g.N_min} × ${g.B_min} por el pilar y los pernos`),
+        fila("Máximo en el hormigón", `${Math.max(g.N_max, 0)} × ${Math.max(g.B_max, 0)} mm`, `${pbNum(g.Px_apoyo, 0)} × ${pbNum(g.Py_apoyo, 0)} − 2 × 50 mm`),
+        fila("Pernos", `${g.n} φ ${g.perno}`, a(auto.diametro !== "auto") && "automático: parte en 3/4\" (DG1 4.5.3)"),
+        fila("Separación sx × sy", `${g.sx} × ${g.sy} mm`, "entre centros de pernos"),
+        fila("Perno a borde de placa", `${g.e_b} mm`, auto.borde_perno ? "dado" : "½ perforación + 50 mm (DG1 4.5.3)"),
+        fila("Perno a cara del pilar", `${g.c_col} mm`, "½ golilla + 10 mm"),
+        fila("Perno a borde del hormigón", `${pbNum(g.borde_pernos, 0)} mm`, `recomendado ≥ 6 da = ${pbNum(6 * g.da, 0)} mm`),
+        fila("Perforación / golilla", `⌀ ${pbNum(g.hueco, 1)} / ${pbNum(g.golilla, 1)} × ${pbNum(g.golilla_t, 1)} mm`, "DG1 tabla 4-3"),
+        fila("Anclaje hef", `${g.hef} mm`, `máximo ${pbNum(g.hef_max, 0)} mm (alto ${pbNum(g.alto, 0)} − 75)`))),
+      ...r.avisos.map(x => h("p", { class: "aviso" }, "⚠ " + x))));
+  pbActivar(pb.activa);
+}
+
+// cota enlazada al parámetro p: de (xa, ya) a (xb, yb) medida sobre una línea horizontal (y = lin) o vertical (x = lin)
+function pbCota(horizontal, a1, a2, ref1, ref2, lin, texto, p, fs) {
+  const P1 = horizontal ? [a1, lin] : [lin, a1], P2 = horizontal ? [a2, lin] : [lin, a2];
+  const R1 = horizontal ? [a1, ref1] : [ref1, a1], R2 = horizontal ? [a2, ref2] : [ref2, a2];
+  const g = s("g", { class: "pb-cota", "data-p": p || "" });
+  const sig = v => (v >= 0 ? 1 : -1);
+  const ext = (R, Pp) => {                       // línea de referencia que pasa un poco la línea de cota
+    const dx = Pp[0] - R[0], dy = Pp[1] - R[1];
+    return s("line", { x1: R[0], y1: R[1], x2: Pp[0] + (horizontal ? 0 : sig(dx) * fs * 0.3), y2: Pp[1] + (horizontal ? sig(dy) * fs * 0.3 : 0), "stroke-width": 0.8 });
+  };
+  const k = fs * 0.4, d = Math.sign(a2 - a1) || 1;
+  const fl = (Pp, dir) => horizontal ? `M${Pp[0]} ${Pp[1]}l${dir * k} ${-k * 0.35}M${Pp[0]} ${Pp[1]}l${dir * k} ${k * 0.35}`
+    : `M${Pp[0]} ${Pp[1]}l${-k * 0.35} ${dir * k}M${Pp[0]} ${Pp[1]}l${k * 0.35} ${dir * k}`;
+  g.append(ext(R1, P1), ext(R2, P2), s("line", { x1: P1[0], y1: P1[1], x2: P2[0], y2: P2[1], "stroke-width": 1.3 }),
+    s("path", { d: fl(P1, d) + fl(P2, -d), "stroke-width": 1.3, fill: "none" }));
+  const mx = (P1[0] + P2[0]) / 2, my = (P1[1] + P2[1]) / 2;
+  const t = s("text", { x: horizontal ? mx : mx - fs * 0.35, y: horizontal ? my - fs * 0.35 : my, "font-size": fs, "text-anchor": "middle",
+    transform: horizontal ? "" : `rotate(-90 ${mx - fs * 0.35} ${my})` });
+  t.textContent = texto;
+  // fondo blanco del texto para que se lea sobre el dibujo
+  g.append(t);
+  if (p) g.addEventListener("click", () => { pbActivar(p); pbIrACampo(p); });
+  return g;
+}
+
+// planta y corte de la placa con su pilar, pernos y hormigón; g en mm (como lo devuelve el servidor)
+function pbEsquemas(g, c) {
+  const PxA = g.Px_apoyo || g.Px, PyA = g.Py_apoyo || g.Py;
+  const lim = Math.max(g.N, g.B) * 1.6 + 200, vx = Math.min(PxA, lim), vy = Math.min(PyA, lim);
+  const ax = Math.max(vx, g.N) / 2, ay = Math.max(vy, g.B) / 2;         // semiancho del dibujo
+  const fs = Math.max(ax, ay) / 11;
+  const rect = (x, y, w, hh, at) => s("rect", { x: x - w / 2, y: y - hh / 2, width: w, height: hh, ...at });
+  const sigue = (v, real) => `${pbNum(real, 0)}${real > v + 1 ? " (sigue)" : ""}`;
+  // ---- planta (y hacia arriba en el modelo = hacia arriba en el dibujo)
+  const pl = s("svg", { viewBox: `${-ax - 4 * fs} ${-ay - 4.2 * fs} ${2 * ax + 8 * fs} ${2 * ay + 8.6 * fs}` });
+  pl.append(rect(0, 0, vx, vy, { fill: "#eceff3", stroke: "#8a94a3", "stroke-width": 2, "stroke-dasharray": PxA > vx + 1 || PyA > vy + 1 ? "14 7" : "0" }));
+  pl.append(rect(0, 0, g.N, g.B, { fill: "#dfe6f1", stroke: "#1f2937", "stroke-width": 3 }));
+  if (c.forma === "Pipe") pl.append(s("circle", { cx: 0, cy: 0, r: c.d / 2, fill: "#9aa7b8", stroke: "#1f2937", "stroke-width": 2 }));
+  else if (c.forma === "I") {
+    const tf = Math.max(c.tf, 6), tw = Math.max(c.tf * 0.6, 5);
+    pl.append(s("path", { d: `M${-c.d / 2} ${-c.bf / 2}h${tf}v${c.bf}h${-tf}z M${c.d / 2 - tf} ${-c.bf / 2}h${tf}v${c.bf}h${-tf}z M${-c.d / 2} ${-tw / 2}h${c.d}v${tw}h${-c.d}z`, fill: "#9aa7b8", stroke: "#1f2937", "stroke-width": 1.5 }));
+  } else pl.append(rect(0, 0, c.d, c.bf, { fill: "#9aa7b8", stroke: "#1f2937", "stroke-width": 2 }), rect(0, 0, c.d - 2 * c.tf, c.bf - 2 * c.tf, { fill: "#dfe6f1", stroke: "#1f2937", "stroke-width": 1 }));
+  for (const [x, y] of g.pernos) pl.append(rect(x, -y, g.golilla, g.golilla, { fill: "none", stroke: "#6b7280", "stroke-width": 1.2, "stroke-dasharray": "5 4" }),
+    s("circle", { cx: x, cy: -y, r: g.hueco / 2, fill: "#fff", stroke: "#b42318", "stroke-width": 2.5 }), s("circle", { cx: x, cy: -y, r: g.da / 2, fill: "#b42318" }));
+  const xs = [...new Set(g.pernos.map(p => p[0]))].sort((a, b) => a - b), ys = [...new Set(g.pernos.map(p => -p[1]))].sort((a, b) => a - b);
+  const x1 = xs[xs.length - 1], yb = ys[ys.length - 1];
+  const H = true, V = false;
+  pl.append(
+    pbCota(H, -g.N / 2, g.N / 2, -g.B / 2, -g.B / 2, -ay - 1.3 * fs, `N = ${g.N}`, "N", fs),
+    pbCota(H, -vx / 2, vx / 2, -vy / 2, -vy / 2, -ay - 3 * fs, `Px = ${sigue(vx, PxA)}`, "Px", fs),
+    pbCota(V, -g.B / 2, g.B / 2, -g.N / 2, -g.N / 2, -ax - 1.3 * fs, `B = ${g.B}`, "B", fs),
+    pbCota(V, -vy / 2, vy / 2, vx / 2, vx / 2, ax + 3 * fs, `Py = ${sigue(vy, PyA)}`, "Py", fs),
+    pbCota(H, xs[0], x1, yb, yb, ay + 1.3 * fs, `sx = ${g.sx}`, "perno", fs),
+    pbCota(H, x1, g.N / 2, yb, g.B / 2, ay + 1.3 * fs, `${g.e_b}`, "borde_perno", fs * 0.85),
+    pbCota(H, c.d / 2, x1, 0, yb, ay + 3 * fs, `c = ${g.c_col}`, "", fs * 0.85));
+  if (ys.length > 1) pl.append(pbCota(V, ys[0], yb, x1, x1, ax + 1.3 * fs, `sy = ${g.sy}`, "perno", fs));
+  // ---- corte (por x)
+  const t = g.t || Math.max(10, Math.round(g.da * 0.6)), mo = g.mortero || 0, alto = g.alto || 600;
+  const hcol = Math.max(c.d * 0.8, 120), arriba = mo + t + hcol;
+  const fs2 = Math.max(ax, (alto + arriba) / 2) / 11;
+  const co = s("svg", { viewBox: `${-ax - 4.4 * fs2} ${-arriba - 1.5 * fs2} ${2 * ax + 8.8 * fs2} ${alto + arriba + 5 * fs2}` });
+  co.append(s("rect", { x: -vx / 2, y: 0, width: vx, height: alto, fill: "#eceff3", stroke: "#8a94a3", "stroke-width": 2 }));
+  if (mo) co.append(s("rect", { x: -g.N / 2 - 10, y: -mo, width: g.N + 20, height: mo, fill: "#d6d3d1", stroke: "#78716c", "stroke-width": 1 }));
+  co.append(s("rect", { x: -g.N / 2, y: -mo - t, width: g.N, height: t, fill: "#9aa7b8", stroke: "#1f2937", "stroke-width": 2 }));
+  co.append(s("rect", { x: -c.d / 2, y: -arriba, width: c.d, height: hcol, fill: "#c3ccd8", stroke: "#1f2937", "stroke-width": 2 }));
+  for (const x of xs) {
+    co.append(s("line", { x1: x, y1: -mo - t - 30, x2: x, y2: g.hef, stroke: "#b42318", "stroke-width": Math.max(g.da * 0.6, 4) }),
+      s("rect", { x: x - g.golilla / 2, y: -mo - t - 8, width: g.golilla, height: 8, fill: "#6b7280" }),
+      s("rect", { x: x - g.da, y: -mo - t - 26, width: 2 * g.da, height: 18, fill: "#374151" }),
+      s("rect", { x: x - g.da, y: g.hef - 4, width: 2 * g.da, height: 18, fill: "#374151" }));
+  }
+  co.append(
+    pbCota(V, 0, g.hef, x1, x1, ax + 1.3 * fs2, `hef = ${g.hef}`, "hef", fs2),
+    pbCota(V, 0, alto, vx / 2, vx / 2, ax + 3.2 * fs2, `alto = ${pbNum(alto, 0)}`, "alto", fs2),
+    pbCota(V, -mo - t, -mo, -g.N / 2, -g.N / 2, -ax - 1.3 * fs2, `t = ${g.t ? t : "auto"}`, "t", fs2 * 0.8),
+    pbCota(V, -mo, 0, -g.N / 2, -vx / 2, -ax - 3 * fs2, `${mo}`, "mortero", fs2 * 0.8),
+    pbCota(H, -vx / 2, vx / 2, alto, alto, alto + 1.6 * fs2, `Px = ${sigue(vx, PxA)}`, "Px", fs2));
+  const tx = s("text", { x: 0, y: Math.min(g.hef + (alto - g.hef) / 2, alto - fs2 * 0.5), "font-size": fs2 * 0.8, "text-anchor": "middle",
+    fill: g.hef + 75 <= alto ? "#6b7280" : "#b42318" });
+  tx.textContent = g.hef + 75 <= alto ? `recubrimiento ${pbNum(alto - g.hef, 0)} mm` : "¡el anclaje no cabe en el alto!";
+  co.append(tx);
+  return [h("div", { class: "pb-esq" }, h("div", { class: "tit" }, "Planta"), pl),
+    h("div", { class: "pb-esq" }, h("div", { class: "tit" }, "Corte (en x)"), co)];
+}
+$$("[data-pb]").forEach(el => {
+  el.addEventListener("focus", () => pbActivar(PB_COTA[el.dataset.pb]));
+  el.addEventListener("input", () => { pbActivar(PB_COTA[el.dataset.pb]); if (pb.datos) pbPredimPronto(); });
+  el.addEventListener("change", () => { if (pb.datos) { pbPredimPronto(); if (/^pedestal_/.test(el.dataset.pb)) pbTablaPilares(); } });
+});
 $("#btn-pb-todos")?.addEventListener("click", () => { pb.sel = new Set((pb.datos?.pilares || []).map(p => p.nudo)); pbTablaPilares(); });
 $("#btn-pb-ninguno")?.addEventListener("click", () => { pb.sel = new Set(); pbTablaPilares(); });
 
@@ -5296,14 +5474,11 @@ $("#btn-pb-disenar")?.addEventListener("click", () => intentar(async () => {
   const f = pb.fuentes[+$("#pb-fuente").value];
   if (!f || !pb.datos) throw new Error("Elige un modelo analizado");
   if (!pb.sel.size) throw new Error("Marca al menos un pilar");
-  const par = {};
-  $$("[data-pb]").forEach(el => {
-    const k = el.dataset.pb, v = el.value;
-    par[k] = v === "true" ? true : v === "false" ? false : (el.type === "number" || /^(n_pernos|fy_placa)$/.test(k)) ? Number(v || 0) : v;
-  });
+  const par = pbParametros();
   $("#btn-pb-disenar").disabled = true;
   try {
-    pb.res = await api("POST", P(`/placas/${pbKey(f)}`), { parametros: par, seleccion: [...pb.sel], agrupar: $("#pb-agrupar").value });
+    pb.res = await api("POST", P(`/placas/${pbKey(f)}`), { parametros: par, seleccion: [...pb.sel], agrupar: $("#pb-agrupar").value,
+                                                          hormigon: pb.horm });
   } finally { $("#btn-pb-disenar").disabled = false; }
   pb.elegida = 0;
   pbResultados();
@@ -5321,14 +5496,14 @@ function pbResultados() {
   $("#pb-norma").textContent = r ? `${r.norma} · ${new Date(r.fecha).toLocaleString("es-CL")}` : "";
   if (!r) { t.replaceChildren(h("tr", {}, h("td", { class: "tenue" }, "Elige los pilares y los parámetros, y presiona «Diseñar placas»."))); $("#pb-detalle").replaceChildren(); return; }
   t.replaceChildren(
-    h("thead", {}, h("tr", {}, ...["Tipo", "Sección", "Pilares", "Placa N × B × t (mm)", "Pernos", "hef (mm)", "Pedestal (mm)", "FU", "Gobierna"].map(x => h("th", {}, x)))),
+    h("thead", {}, h("tr", {}, ...["Tipo", "Sección", "Pilares", "Placa N × B × t (mm)", "Pernos", "hef (mm)", "Hormigón Px × Py × alto (mm)", "FU", "Gobierna"].map(x => h("th", {}, x)))),
     h("tbody", {}, ...r.placas.map((p, i) => {
       const g = p.geometria;
       return h("tr", { class: "pb-fila" + (pb.elegida === i ? " sel" : ""), onclick: () => { pb.elegida = i; pbResultados(); } },
         h("td", {}, h("strong", {}, p.tipo)), h("td", {}, p.seccion),
         h("td", { title: p.pilares.map(x => `${x.nudo} (${x.pilar})`).join(", ") }, `${p.pilares.length}: ${p.pilares.slice(0, 4).map(x => x.nudo).join(", ")}${p.pilares.length > 4 ? "…" : ""}`),
         h("td", {}, `${g.N} × ${g.B} × ${g.t}`), h("td", {}, `${g.n} φ ${g.perno} ${g.grado.replace("ASTM ", "")}`),
-        h("td", {}, String(g.hef)), h("td", {}, `${g.Px} × ${g.Py}`),
+        h("td", {}, String(g.hef)), h("td", { title: p.hormigon?.desc || "" }, `${pbNum(g.Px_apoyo ?? g.Px, 0)} × ${pbNum(g.Py_apoyo ?? g.Py, 0)} × ${pbNum(g.alto, 0)}${p.hormigon?.editado ? " *" : ""}`),
         h("td", {}, h("span", { class: "pb-fu " + (p.cumple ? "ok" : "mal") }, pbNum(p.FU))), h("td", { class: "tenue" }, pbGobierna(p)));
     })));
   const p = r.placas[pb.elegida ?? -1];
@@ -5369,7 +5544,8 @@ function pbDetalle(p) {
     ["φVcpg (pryout)", rs.phiVcp_kN], ["φNsb (desprendimiento lateral, por perno)", rs.phiNsb_kN]]
     .filter(([, v]) => v != null).map(([t, v]) => h("tr", {}, h("td", {}, t), h("td", {}, typeof v === "string" ? v : pbNum(v, 1)), h("td", { class: "tenue" }, "kN")));
   return h("div", { class: "pb-detalle" },
-    h("div", { class: "pb-dibujos" }, h("div", { class: "mc-sub" }, `${p.tipo} · ${p.seccion} · ${p.pilares.length} pilar(es)`), pbDibujo(p),
+    h("div", { class: "pb-dibujos" }, h("div", { class: "mc-sub" }, `${p.tipo} · ${p.seccion} · ${p.pilares.length} pilar(es) · ${p.hormigon?.desc || ""}`),
+      ...(g.hueco ? pbEsquemas({ ...g, t: g.t }, p.columna_mm) : [pbDibujo(p)]),
       h("p", { class: "tenue" }, `Placa ${g.N} × ${g.B} × ${g.t} mm (t requerido ${pbNum(g.t_req, 1)} mm; m = ${pbNum(g.m, 1)}, n = ${pbNum(g.n_voladizo, 1)} mm). ` +
         `${g.n} pernos φ ${g.perno} ${g.grado}, hef = ${g.hef} mm${g.h_ef_usado < g.hef ? ` (h'ef = ${g.h_ef_usado} mm por los bordes del pedestal)` : ""}. ` +
         `Aplastamiento admisible φ·fp(max) = ${pbNum(g.fp_max, 2)} MPa. Demandas: Pu ${pbNum(p.demandas.P_comp)} tonf, tracción ${pbNum(p.demandas.P_trac)} tonf, ` +

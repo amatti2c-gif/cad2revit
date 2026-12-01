@@ -408,6 +408,23 @@ tr.fun-eliminado td:last-child { text-decoration: none; opacity: 1; }
 .pb-barra { display: inline-block; height: 8px; border-radius: 4px; background: #2d6cdf; vertical-align: middle; margin-right: 6px; }
 .pb-barra.mal { background: #c62828; }
 .pb-sug { color: #8a5a00; font-size: 13px; }
+.pb-nota { margin: 4px 0 8px; font-size: 12.5px; }
+#pb-pilares tbody tr { cursor: pointer; }
+#pb-pilares tbody tr.ref { background: #eef4ff; }
+#pb-pilares input.pb-h { width: 70px; font-style: italic; color: #4b5563; }
+#pb-pilares input.pb-h.editado { font-style: normal; font-weight: 600; color: #111827; border-color: #d97706; }
+.pb-esquemas { display: grid; grid-template-columns: 1fr 1fr minmax(220px, 0.8fr); gap: 14px; align-items: start; }
+@media (max-width: 1000px) { .pb-esquemas { grid-template-columns: 1fr; } }
+.pb-esq svg { width: 100%; height: auto; border: 1px solid var(--borde); border-radius: var(--radio); background: #fff; }
+.pb-esq .tit { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.pb-cota { cursor: pointer; }
+.pb-cota line, .pb-cota path { stroke: #4b5563; }
+.pb-cota text { fill: #374151; }
+.pb-cota:hover line, .pb-cota:hover path, .pb-cota.activa line, .pb-cota.activa path { stroke: #d97706; stroke-width: 2.5; }
+.pb-cota:hover text, .pb-cota.activa text { fill: #b45309; font-weight: 700; }
+.pb-predim table td { padding: 3px 6px; font-size: 13px; }
+.pb-predim .aviso { color: #b42318; font-size: 13px; margin: 6px 0; }
+.pb-form label.activa { color: #b45309; font-weight: 600; }
 
 /* ---------- pestaña 10: planos desde IFC */
 .pifc-form input, .pifc-form select { width: 220px; }
