@@ -31,7 +31,7 @@ BANDA_MIN = 0.5          # m: ancho mínimo de una banda vacía entre dos vistas
 CRUCES_MAX = 2           # líneas que pueden cruzar esa banda (línea de suelo, un eje largo)
 
 
-def _cortes_xy(segs: list, minimo: int = 8) -> list[list]:
+def _cortes_xy(segs: list, minimo: int = 8, cruces: int = CRUCES_MAX) -> list[list]:
     """Corte recursivo en X/Y: separa el dibujo por bandas casi vacías (como se separan
     las vistas de una lámina). Banda: >= BANDA_MIN de ancho y <= CRUCES_MAX líneas cruzándola.
     Una banda vacía separa siempre; una cruzada por líneas (línea de suelo, un eje) solo si a ambos
@@ -58,9 +58,9 @@ def _cortes_xy(segs: list, minimo: int = 8) -> list[list]:
                 cob.append(acc)
             i = 0
             while i < n:
-                if cob[i] <= CRUCES_MAX:
+                if cob[i] <= cruces:
                     j = i
-                    while j < n and cob[j] <= CRUCES_MAX:
+                    while j < n and cob[j] <= cruces:
                         j += 1
                     if i > 0 and j < n and (j - i) * paso >= BANDA_MIN:
                         bandas.append(((max(cob[i:j]) == 0, (j - i) * paso), eje,
@@ -90,15 +90,17 @@ def _cortes_xy(segs: list, minimo: int = 8) -> list[list]:
 
 
 def detectar(dib: DibujoCAD, es_abertura=None, patron_nivel: str | None = None,
-             patron_muros: re.Pattern | None = None, det: dict | None = None) -> list[dict]:
-    """Lista de vistas, de mayor a menor. Si el plano tiene una sola vista, devuelve una sola."""
-    g = SEPARACION
+             patron_muros: re.Pattern | None = None, det: dict | None = None, cruces: int = CRUCES_MAX,
+             separacion: float = SEPARACION) -> list[dict]:
+    """Lista de vistas, de mayor a menor. Si el plano tiene una sola vista, devuelve una sola.
+    cruces y separacion: más tolerantes para separar las vistas dentro de una lámina (ver subvistas)."""
+    g = separacion
     segs = [s for s in dib.segmentos if math.dist(s.a, s.b) <= LARGO_IGNORADO]
     if not segs:
         return []
     # 1) bandas vacías (vistas alineadas en filas/columnas, aunque estén a menos de 1 m)
     region_de = {}
-    for r, hoja in enumerate(_cortes_xy(segs)):
+    for r, hoja in enumerate(_cortes_xy(segs, cruces=cruces)):
         for s in hoja:
             region_de[id(s)] = r
     padre: dict[tuple[int, int], tuple[int, int]] = {}
@@ -273,6 +275,148 @@ def recortar(dib: DibujoCAD, cajas: list[list[float]], margen: float = 0.5) -> D
         textos=[t for t in dib.textos if dentro(t.punto)],
         arcos=[a for a in dib.arcos if dentro(a.centro)],
     )
+
+
+def sin_marco(segs: list, vueltas: int = 3) -> list:
+    """Quita el marco de una lámina (también doble, y aunque esté hecho de tramos): las líneas que van sobre el borde
+    exterior del dibujo. Sin el marco, la planta, las elevaciones y los cortes de la lámina quedan separados."""
+    for _ in range(vueltas):
+        if not segs:
+            return segs
+        x0 = min(min(s.a[0], s.b[0]) for s in segs)
+        x1 = max(max(s.a[0], s.b[0]) for s in segs)
+        y0 = min(min(s.a[1], s.b[1]) for s in segs)
+        y1 = max(max(s.a[1], s.b[1]) for s in segs)
+        tx, ty = 0.004 * (x1 - x0), 0.004 * (y1 - y0)
+
+        def borde(s):
+            return ((abs(s.a[0] - x0) < tx and abs(s.b[0] - x0) < tx) or (abs(s.a[0] - x1) < tx and abs(s.b[0] - x1) < tx)
+                    or (abs(s.a[1] - y0) < ty and abs(s.b[1] - y0) < ty) or (abs(s.a[1] - y1) < ty and abs(s.b[1] - y1) < ty))
+        nuevos = [s for s in segs if not borde(s)]
+        if len(nuevos) == len(segs):
+            break
+        segs = nuevos
+    return segs
+
+
+def subvistas(dib: DibujoCAD, caja: list[float], es_abertura=None, patron_nivel=None, patron_muros=None,
+              det: dict | None = None) -> list[dict]:
+    """Vistas dentro de una lámina (una caja del plano que trae planta, elevaciones y cortes juntos): se quita el marco
+    y se separan con más tolerancia (símbolos de corte del terreno o la línea del rótulo pueden cruzar el espacio entre
+    vistas). Las cajas quedan en las coordenadas del plano."""
+    sub = recortar(dib, [caja], margen=0.01)
+    sub.segmentos = sin_marco(sub.segmentos)
+    utiles = lambda vs: [v for v in vs if v.get("sugerido") != "no"]  # noqa: E731
+    vs = detectar(sub, es_abertura, patron_nivel, patron_muros, det)
+    if len(utiles(vs)) < 2:
+        # vistas muy juntas (símbolos de corte del terreno o la línea del rótulo cruzan el espacio entre ellas)
+        vs = detectar(sub, es_abertura, patron_nivel, patron_muros, det, cruces=5, separacion=1.0)
+    W, H = caja[2] - caja[0], caja[3] - caja[1]
+    for v in vs:
+        c = v["caja"]
+        tit = (v.get("titulo") or "").upper()
+        al_borde = c[0] - caja[0] < 0.08 * W or caja[2] - c[2] < 0.08 * W
+        if "CONTENIDO" in tit or (al_borde and c[2] - c[0] < 0.18 * W and c[3] - c[1] > 0.4 * H):
+            v.update(sugerido="no", tipo="rótulo de la lámina")     # columna del rótulo: no es dibujo del edificio
+    return vs
+
+
+def planta_de_lamina(subs: list[dict]) -> dict | None:
+    """La planta de arquitectura de una lámina: la titulada «PLANTA…» (no de cubierta ni de emplazamiento) o, si no
+    hay título, la planta con más muros."""
+    cand = [v for v in subs if str(v.get("tipo", "")).startswith(("planta", "otra planta")) and v.get("tipo") != "planta de techo"
+            and v.get("sugerido") != "techo"]
+    if not cand:
+        return None
+
+    def puntaje(v):
+        t = (v.get("titulo") or "").upper()
+        titulo = 2 if ("PLANTA" in t and not any(x in t for x in ("CUBIERTA", "TECHO", "EMPLAZAMIENTO", "UBICACI"))) else 0
+        return (titulo, v.get("muros_m", 0), v["ancho"] * v["alto"])
+    return max(cand, key=puntaje)
+
+
+def escalar(dib: DibujoCAD, f: float) -> DibujoCAD:
+    """El dibujo con todas sus coordenadas multiplicadas por f (láminas a escala: 1:50 en una lámina 1:100 → f = 0.5)."""
+    if not f or abs(f - 1) < 1e-9:
+        return dib
+    P = lambda p: tuple(c * f for c in p)  # noqa: E731
+    from dataclasses import replace
+    return DibujoCAD(
+        archivo=dib.archivo, factor=dib.factor * f,
+        segmentos=[replace(s, a=P(s.a), b=P(s.b)) for s in dib.segmentos],
+        polilineas_cerradas=[([P(p) for p in pts], capa) for pts, capa in dib.polilineas_cerradas],
+        inserciones=[replace(i, punto=P(i.punto), extremos=(P(i.extremos[0]), P(i.extremos[1])) if i.extremos else None,
+                             esquinas=[P(p) for p in i.esquinas]) for i in dib.inserciones],
+        textos=[replace(t, punto=P(t.punto)) for t in dib.textos],
+        arcos=[replace(a, centro=P(a.centro), radio=a.radio * f, p0=P(a.p0), p1=P(a.p1)) for a in dib.arcos],
+    )
+
+
+def escala_de(entrada) -> float:
+    """Factor dibujo → realidad guardado con la vista ({archivo, zona, escala}); 1 si no tiene."""
+    return float(entrada.get("escala") or 1.0) if isinstance(entrada, dict) else 1.0
+
+
+def vista(dib: DibujoCAD, entrada) -> DibujoCAD:
+    """Lo que el proyecto usa de un plano: recortado a sus vistas y llevado a tamaño real."""
+    return escalar(recortar(dib, zonas_de(entrada)), escala_de(entrada))
+
+
+def zonas_reales(entrada) -> list[list[float]]:
+    """Las cajas de la vista en las coordenadas del dibujo a tamaño real (las de vista())."""
+    f = escala_de(entrada)
+    return [[c * f for c in z] for z in zonas_de(entrada)]
+
+
+ESCALAS_NORMALES = (1.0, 2.0, 0.5, 4.0, 0.25, 5.0, 0.2, 2.5, 0.4, 10.0, 0.1, 20.0, 0.05)
+
+
+def cotas_del_plano(ruta: str, factor: float) -> list[tuple[float, float, float, str]]:
+    """Cotas (DIMENSION) del plano: (x, y, lo que mide, texto que muestra), en las unidades del dibujo leído."""
+    import ezdxf
+    try:
+        doc = ezdxf.readfile(ruta)
+    except Exception:                                            # noqa: BLE001
+        return []
+    out = []
+    for dm in doc.modelspace().query("DIMENSION"):
+        try:
+            p = dm.dxf.defpoint
+            out.append((p[0] * factor, p[1] * factor, abs(float(dm.get_measurement())) * factor, (dm.dxf.get("text") or "").strip()))
+        except Exception:                                        # noqa: BLE001
+            continue
+    return out
+
+
+def escala_cotas(ruta: str, caja: list[float] | None, factor: float, cotas: list | None = None) -> tuple[float, int]:
+    """Escala real de una vista o lámina, comparando lo que miden sus cotas con el número que muestran: en una lámina
+    de Revit exportada desde el espacio papel, una vista 1:50 en una lámina 1:100 mide el doble (factor 0,5).
+    Devuelve (factor dibujo → realidad, cotas que lo confirman); (1.0, 0) si no hay cotas legibles o no coinciden."""
+    if cotas is None:
+        cotas = cotas_del_plano(ruta, factor)
+    razones = []
+    for x, y, med, txt in cotas:
+        if caja and not (caja[0] <= x <= caja[2] and caja[1] <= y <= caja[3]):
+            continue
+        if med < 1e-6 or txt in ("", "<>"):
+            continue
+        m = re.search(r"\d+(?:[.,]\d+)?", txt.replace(" ", ""))
+        if not m:
+            continue
+        val = float(m.group(0).replace(",", "."))
+        # el texto puede estar en m, cm o mm: la lectura más cercana a una escala normal
+        cands = [val / med, val / med / 100, val / med / 1000]
+        razones.append(min(cands, key=lambda r: min(abs(math.log(max(r, 1e-9) / e)) for e in ESCALAS_NORMALES)))
+    if len(razones) < 3:
+        return 1.0, 0
+    razones.sort()
+    med = razones[len(razones) // 2]
+    norm = min(ESCALAS_NORMALES, key=lambda e: abs(math.log(med / e)))
+    acuerdan = sum(1 for x in razones if abs(x / norm - 1) < 0.04)
+    if acuerdan < 0.6 * len(razones):
+        return 1.0, 0
+    return norm, acuerdan
 
 
 def archivo_de(entrada) -> str:

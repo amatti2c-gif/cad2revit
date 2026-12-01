@@ -884,3 +884,66 @@ def test_subir_plano_con_nombre_raro(cliente, tmp_path):
         assert r.status_code == 201, r.text
         assert r.json()["guardados"] == [limpio]
     assert cliente.post(f"/api/proyectos/{pid}/planos", files=[("archivos", ("#().pdf", contenido))]).status_code == 400
+
+
+def _dxf_lamina(ruta):
+    """Lámina con marco doble en tramos, planta y elevación dibujadas al doble (cotas muestran la mitad) y rótulo."""
+    import ezdxf
+    doc = ezdxf.new(); doc.header["$INSUNITS"] = 6
+    ms = doc.modelspace()
+    # marco en tramos (doble)
+    for o in (0, 1):
+        x0, y0, x1, y1 = o, o, 84 - o, 59 - o
+        for a, b in (((x0, y0), (50, y0)), ((50, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (30, y1)), ((30, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+            ms.add_line(a, b, dxfattribs={"layer": "MARCO"})
+    # planta (dibujada al doble): muros de 0,4 de espesor, 40 x 20
+    for off in (0, 0.4):
+        x0, y0, x1, y1 = 5 + off, 5 + off, 45 - off, 25 - off
+        ms.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs={"layer": "A-MURO"})
+    ms.add_text("PLANTA DE ARQUITECTURA", dxfattribs={"layer": "TEXTO", "height": 0.8}).set_placement((5, 3))
+    for k, (a, b) in enumerate((((5, 2), (45, 2)), ((5, 2), (25, 2)), ((47, 5), (47, 25)))):
+        d = ms.add_linear_dim(base=(a[0], a[1] - 0.5 * k) if a[1] == b[1] else (a[0] - 0.5 * k, a[1]), p1=a, p2=b,
+                              angle=0 if a[1] == b[1] else 90, text=f"{abs((b[0]-a[0]) or (b[1]-a[1])) / 2:.2f}".replace(".", ","))
+        d.render()
+    # elevación: suelo, muros y techo, más arriba en la lámina
+    ms.add_line((3, 33), (47, 33), dxfattribs={"layer": "SUELO"})
+    for x in (5, 45):
+        ms.add_line((x, 33), (x, 38.4), dxfattribs={"layer": "A-MURO"})
+    ms.add_line((4, 38.4), (25, 43), dxfattribs={"layer": "TECHO"}); ms.add_line((25, 43), (46, 38.4), dxfattribs={"layer": "TECHO"})
+    ms.add_text("ELEVACION NORTE", dxfattribs={"layer": "TEXTO", "height": 0.8}).set_placement((5, 30.5))
+    ms.add_text("NPT +2.70", dxfattribs={"layer": "NIVEL", "height": 0.5}).set_placement((47, 38.4))
+    # rótulo
+    for y in (5, 15, 25, 35, 45):
+        ms.add_line((72, y), (82, y), dxfattribs={"layer": "ROTULO"})
+    ms.add_line((72, 2), (72, 57), dxfattribs={"layer": "ROTULO"})
+    ms.add_text("CONTENIDO: PLANTA Y ELEVACION", dxfattribs={"layer": "ROTULO", "height": 0.6}).set_placement((73, 50))
+    doc.saveas(ruta)
+
+
+
+def test_lamina_planta_y_elevaciones_a_escala(cliente, tmp_path):
+    """Una lámina con planta y elevación juntas: se separa en sus vistas, se lee la escala de sus cotas (dibujo al doble)
+    y el modelo se construye a tamaño real con la planta (muros) y la elevación (alturas)."""
+    pid = _crear(cliente, ejemplo=False)
+    ruta = tmp_path / "lamina.dxf"
+    _dxf_lamina(str(ruta))
+    assert cliente.post(f"/api/proyectos/{pid}/planos", files=[("archivos", ("Lámina (1).dxf", ruta.read_bytes()))]).status_code == 201
+    pl = next(p for p in cliente.get(f"/api/proyectos/{pid}/planos").json() if p["nombre"] == "Lamina 1.dxf")
+    assert pl["escala"] == 0.5
+    dist = cliente.get(f"/api/proyectos/{pid}/distribucion").json()
+    n1 = dist["niveles"][0]["nombre"]
+    usos = {k: "no" for k in dist["usos"]}
+    usos["Lamina 1.dxf"] = f"lamina:{n1}"
+    r = cliente.put(f"/api/proyectos/{pid}/distribucion", json={"niveles": dist["niveles"], "usos": usos})
+    assert r.status_code == 200, r.text
+    py = yaml.safe_load(cliente.get(f"/api/proyectos/{pid}/entradas").json()["archivos"]["proyecto.yaml"])
+    planta = py["plantas"][0]
+    assert planta["lamina"] == "plano" and planta["escala"] == 0.5 and len(planta["zonas"]) == 1
+    assert [e["escala"] for e in py["elevaciones"]] == [0.5] and all(e["lamina"] == "plano" for e in py["elevaciones"])
+    assert cliente.get(f"/api/proyectos/{pid}/distribucion").json()["usos"]["Lamina 1.dxf"] == f"lamina:{n1}"
+    corr = cliente.post(f"/api/proyectos/{pid}/corridas", json={"notas": "lámina"}).json()
+    assert corr["ok"], corr
+    modelo = cliente.get(f"/api/proyectos/{pid}/corridas/{corr['n']}/modelo.json").json()
+    xs = [p[0] for m in modelo["muros"] for p in (m.get("inicio"), m.get("fin")) if p]
+    ys = [p[1] for m in modelo["muros"] for p in (m.get("inicio"), m.get("fin")) if p]
+    assert modelo["muros"] and 19 < max(xs) - min(xs) < 21 and 9 < max(ys) - min(ys) < 11      # 20 × 10 m reales

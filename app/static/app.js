@@ -278,23 +278,27 @@ async function cargarPlanos() {
     h("td", {}, pl.vistas.length ? h("div", { class: "aviso-vistas" },
       h("strong", {}, `Este plano trae ${pl.vistas.length} vistas`),
       " de un mismo edificio. La planta genera los muros; los cortes y fachadas dan las alturas (niveles, alero, " +
-      "cumbrera y pendiente) y la planta de techo da la forma de la cubierta. Ninguno crea estructura aparte.",
+      "cumbrera y pendiente) y la planta de techo da la forma de la cubierta. Ninguno crea estructura aparte. " +
+      "Si una vista es una lámina completa (planta, elevaciones y cortes juntos), elige «Lámina: planta de … + elevaciones y cortes».",
       h("div", {}, h("button", { class: "sec", style: "margin-top:6px", onclick: () => intentar(() =>
         guardarVistas(pl, Object.fromEntries(pl.vistas.map(v => [v.k, sugerenciaVista(v)])), "Vistas según la sugerencia"))
       }, "Usar la sugerencia"))) : (() => {
       const sel = h("select", {},
         h("option", { value: "no", selected: pl.uso === "no" }, "No usar"),
         ...dist.niveles.map(n => h("option", { value: `planta:${n.nombre}`, selected: pl.uso === `planta:${n.nombre}` }, `Planta de ${n.nombre}`)),
-        h("option", { value: "elevacion", selected: pl.uso === "elevacion" }, "Elevación / corte (cotas)"));
+        h("option", { value: "elevacion", selected: pl.uso === "elevacion" }, "Elevación / corte (cotas)"),
+        ...dist.niveles.map(n => h("option", { value: `lamina:${n.nombre}`, selected: pl.uso === `lamina:${n.nombre}` },
+          `Lámina: planta de ${n.nombre} + elevaciones y cortes`)));
       sel.addEventListener("change", () => intentar(async () => {
         // un nivel tiene una sola planta: si otro plano la tenía, pasa a "No usar"
-        if (sel.value.startsWith("planta:"))
-          for (const [k, v] of Object.entries(dist.usos)) if (v === sel.value && k !== pl.nombre) dist.usos[k] = "no";
+        if (/^(planta|lamina):/.test(sel.value))
+          for (const [k, v] of Object.entries(dist.usos)) if (nivelDeUso(v) === nivelDeUso(sel.value) && k !== pl.nombre) dist.usos[k] = "no";
         dist.usos[pl.nombre] = sel.value;
         await guardarDistribucion(`${pl.nombre}: ${sel.options[sel.selectedIndex].text}`);
       }));
       return h("div", {}, sel, pl.uso === "no" && pl.parece_elevacion
-        ? h("div", { class: "tenue" }, "Tiene textos de nivel (NPT): parece una elevación") : null);
+        ? h("div", { class: "tenue" }, "Tiene textos de nivel (NPT): parece una elevación") : null,
+        textoEscala(pl.escala, null, "plano"));
     })()),
     h("td", {}, h("div", { class: "chips" }, pl.capas.map(c => h("span", { class: "chip" }, c)))),
     h("td", {}, h("div", { class: "chips" }, pl.bloques.map(c => h("span", { class: "chip" }, c)))),
@@ -312,6 +316,13 @@ async function cargarPlanos() {
 }
 
 // ---- vistas dentro de un plano (planta y fachadas lado a lado)
+const nivelDeUso = u => (/^(planta|lamina):/.test(u || "") ? u.slice(7) : null);
+function textoEscala(f, n, origen) {
+  if (!f || Math.abs(f - 1) < 1e-6) return null;
+  const x = String(Math.round(f * 1000) / 1000).replace(".", ",");
+  return h("div", { class: "aviso-escala" }, `Dibujo a escala: las medidas se multiplican por ${x}`,
+    h("span", { class: "tenue" }, origen === "vista" && n ? ` (de ${n} cotas de esta vista)` : origen === "plano" ? " (de las cotas del plano)" : " (de las cotas)"));
+}
 function sugerenciaVista(v) {
   if (v.sugerido === "planta") return `planta:${dist.niveles[0]?.nombre ?? "N1"}`;
   return ["elevacion", "techo"].includes(v.sugerido) ? v.sugerido : "no";
@@ -321,9 +332,9 @@ async function guardarVistas(pl, nuevos, nota) {
   delete dist.usos[pl.nombre];
   for (const v of pl.vistas) dist.usos[`${pl.nombre}#${v.k}`] = nuevos[v.k] ?? v.uso;
   // un nivel tiene planta de un solo plano: si otro plano la tenía, pasa a "No usar"
-  const plantas = new Set(Object.values(nuevos).filter(u => u.startsWith("planta:")));
+  const plantas = new Set(Object.values(nuevos).map(nivelDeUso).filter(Boolean));
   for (const [k, u] of Object.entries(dist.usos))
-    if (plantas.has(u) && k.split("#")[0] !== pl.nombre) dist.usos[k] = "no";
+    if (plantas.has(nivelDeUso(u)) && k.split("#")[0] !== pl.nombre) dist.usos[k] = "no";
   await guardarDistribucion(nota);
 }
 
@@ -349,15 +360,25 @@ function filaVistas(pl) {
       h("option", { value: "no", selected: v.uso === "no" }, "No usar"),
       ...dist.niveles.map(n => h("option", { value: `planta:${n.nombre}`, selected: v.uso === `planta:${n.nombre}` }, `Planta de ${n.nombre}`)),
       h("option", { value: "elevacion", selected: v.uso === "elevacion" }, "Corte / fachada (alturas)"),
-      h("option", { value: "techo", selected: v.uso === "techo" }, "Planta de techo (cubierta)"));
+      h("option", { value: "techo", selected: v.uso === "techo" }, "Planta de techo (cubierta)"),
+      ...(v.contenido?.plantas && (v.contenido.elevaciones || v.contenido.techo) ? dist.niveles.map(n => h("option",
+        { value: `lamina:${n.nombre}`, selected: v.uso === `lamina:${n.nombre}` }, `Lámina: planta de ${n.nombre} + elevaciones y cortes`)) : []));
     sel.addEventListener("change", () => intentar(() =>
       guardarVistas(pl, { [v.k]: sel.value }, `Vista ${v.k + 1}: ${sel.options[sel.selectedIndex].text}`)));
-    const datos = [`${v.ancho} × ${v.alto} m`, v.aberturas ? `${v.aberturas} puertas/ventanas` : null,
+    const f = v.escala || 1;
+    const real = Math.abs(f - 1) > 1e-6 ? ` (a tamaño real ${Math.round(v.ancho * f * 10) / 10} × ${Math.round(v.alto * f * 10) / 10} m)` : "";
+    const datos = [`${v.ancho} × ${v.alto} m${real}`, v.aberturas ? `${v.aberturas} puertas/ventanas` : null,
       v.muros_m ? `${v.muros_m} m de muros` : null, v.textos_nivel ? `${v.textos_nivel} cotas de nivel` : null].filter(Boolean);
     return h("div", { class: "tarjeta-vista" + (v.uso !== "no" ? " usada" : "") }, svg,
       h("div", {}, h("strong", {}, v.titulo ? `${v.k + 1} · ${v.titulo}` : `Vista ${v.k + 1}`), " ",
         h("span", { class: "tenue" }, `parece ${v.tipo ?? NOMBRE_SUGERENCIA[v.sugerido]}`)),
-      h("div", { class: "tenue" }, datos.join(" · ")), sel);
+      h("div", { class: "tenue" }, datos.join(" · ")),
+      v.contenido?.plantas && (v.contenido.elevaciones || v.contenido.techo)
+        ? h("div", { class: "contenido-lamina" }, "Lámina con ",
+            h("strong", {}, v.contenido.planta ? `planta «${v.contenido.planta}»` : "planta"),
+            v.contenido.elevaciones ? ` + ${v.contenido.elevaciones} ${v.contenido.elevaciones === 1 ? "elevación o corte" : "elevaciones o cortes"}` : "",
+            v.contenido.techo ? " + planta de cubierta" : "") : null,
+      textoEscala(v.escala, v.escala_cotas, v.escala_origen), sel);
   });
   return h("tr", { class: "fila-vistas" }, h("td", { colspan: 5 }, h("div", { class: "vistas" }, tarjetas)));
 }

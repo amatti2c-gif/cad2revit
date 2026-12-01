@@ -888,17 +888,17 @@ def construir_modelo(cfg: Configuracion) -> dict:
     det = cfg.deteccion
 
     # Niveles
-    elevaciones = [vistas_mod.recortar(leer(cfg.ruta(vistas_mod.archivo_de(e)), unidades), vistas_mod.zonas_de(e))
+    elevaciones = [vistas_mod.vista(leer(cfg.ruta(vistas_mod.archivo_de(e)), unidades), e)
                    for e in cfg.proyecto.get("elevaciones") or []]
     patron_nivel = cfg.capas_cad.get("patron_nivel", r"([+-]?\d+[.,]\d+)")
     vistas_altura = []          # cortes y fachadas: alero, cumbrera, pendiente, y letra del corte
     for e, dib_e in zip(cfg.proyecto.get("elevaciones") or [], elevaciones):
-        zonas = vistas_mod.zonas_de(e)
+        zonas, zonas_dib = vistas_mod.zonas_reales(e), vistas_mod.zonas_de(e)
         caja = zonas[0] if zonas else _caja(dib_e)
         if caja is None:
             continue
         pf = cortes_mod.perfil(dib_e, caja, patron_nivel)
-        tit = cortes_mod.titulos(leer(cfg.ruta(vistas_mod.archivo_de(e)), unidades), [caja]).get(0)
+        tit = cortes_mod.titulos(leer(cfg.ruta(vistas_mod.archivo_de(e)), unidades), [zonas_dib[0] if zonas_dib else caja]).get(0)
         if pf:
             vistas_altura.append(dict(pf, titulo=tit[2] if tit else Path(vistas_mod.archivo_de(e)).name,
                                       tipo=tit[0] if tit else "elevacion", letra=tit[1] if tit else None,
@@ -907,8 +907,7 @@ def construir_modelo(cfg: Configuracion) -> dict:
     techo_cad = None
     if cfg.proyecto.get("techo"):
         t = cfg.proyecto["techo"]
-        techo_cad = cortes_mod.techo(vistas_mod.recortar(leer(cfg.ruta(vistas_mod.archivo_de(t)), unidades),
-                                                         vistas_mod.zonas_de(t)))
+        techo_cad = cortes_mod.techo(vistas_mod.vista(leer(cfg.ruta(vistas_mod.archivo_de(t)), unidades), t))
         if techo_cad is None:
             adv.append("Planta de techo: no se pudo leer el contorno de la cubierta; se usa el de la planta")
     cotas = leer_cotas(elevaciones, cfg.capas_cad.get("patron_nivel", r"([+-]?\d+[.,]\d+)"), cfg.capa("niveles"))
@@ -971,7 +970,7 @@ def construir_modelo(cfg: Configuracion) -> dict:
         nivel = planta["nivel"]
         sup = siguiente(nivel)
         pref = nivel
-        dib = vistas_mod.recortar(leer(cfg.ruta(planta["archivo"]), unidades), vistas_mod.zonas_de(planta))
+        dib = vistas_mod.vista(leer(cfg.ruta(planta["archivo"]), unidades), planta)
         if reaj:
             if idx == 0:
                 reaj.agrupar(dib)                 # las caras de cada muro se mueven juntas (no cambian espesores)

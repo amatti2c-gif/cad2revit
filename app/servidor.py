@@ -37,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
+from collections import Counter
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -1081,6 +1082,88 @@ def _vistas_de(d: Path, nombre: str) -> list[dict]:
     return _CACHE_VISTAS[clave]
 
 
+_CACHE_SUB: dict = {}
+_CACHE_ESCALA: dict = {}
+_CACHE_COTAS: dict = {}
+
+
+def _clave_archivo(d: Path, nombre: str) -> tuple | None:
+    f = d / "planos" / nombre
+    if not f.exists():
+        return None
+    st = f.stat()
+    return (str(f), st.st_size, st.st_mtime_ns)
+
+
+def _caja_de(d: Path, nombre: str, k) -> list[float] | None:
+    """Caja de la vista k del plano; None = el plano completo."""
+    if k in (None, "", "plano"):
+        return None
+    v = next((x for x in _vistas_de(d, nombre) if str(x["k"]) == str(k)), None)
+    return v["caja"] if v else None
+
+
+def _subvistas_de(d: Path, nombre: str, caja: list[float] | None) -> list[dict]:
+    """Vistas dentro de una lámina (planta, elevaciones y cortes dibujados juntos dentro de un marco)."""
+    from cad2revit import vistas as vistas_mod
+    from cad2revit.aberturas import clasificar_inserciones
+    base = _clave_archivo(d, nombre)
+    if base is None:
+        return []
+    clave = base + (json.dumps(caja),)
+    if clave not in _CACHE_SUB:
+        dib = leer(str(d / "planos" / nombre))
+        try:
+            cfg = cargar(d / "entradas" / "proyecto.yaml")
+        except Exception:
+            cfg = None
+        if caja is None:
+            xs = [c for s in dib.segmentos for c in (s.a[0], s.b[0])]
+            ys = [c for s in dib.segmentos for c in (s.a[1], s.b[1])]
+            caja = [min(xs), min(ys), max(xs), max(ys)] if xs else [0, 0, 0, 0]
+        if cfg:
+            es_ab = lambda i: bool(clasificar_inserciones([i], cfg)[0])  # noqa: E731
+            _CACHE_SUB[clave] = vistas_mod.subvistas(dib, caja, es_ab, cfg.capas_cad.get("patron_nivel"), cfg.capa("muros"), cfg.deteccion)
+        else:
+            _CACHE_SUB[clave] = vistas_mod.subvistas(dib, caja)
+    return _CACHE_SUB[clave]
+
+
+def _escala_vista(d: Path, nombre: str, caja: list[float] | None) -> tuple[float, int, str]:
+    """Factor dibujo → realidad de una vista, de sus cotas (si la vista no tiene cotas, el del plano entero).
+    Devuelve (factor, cotas que lo confirman, origen: "vista" | "plano" | "")."""
+    from cad2revit import vistas as vistas_mod
+    base = _clave_archivo(d, nombre)
+    if base is None:
+        return 1.0, 0, ""
+    clave = base + (json.dumps(caja),)
+    if clave not in _CACHE_ESCALA:
+        ruta = str(d / "planos" / nombre)
+        if base not in _CACHE_COTAS:                          # las cotas del plano se leen una sola vez
+            _CACHE_COTAS[base] = vistas_mod.cotas_del_plano(ruta, leer(ruta).factor)
+        f, n = vistas_mod.escala_cotas(ruta, caja, 1.0, _CACHE_COTAS[base])
+        origen = "vista" if n else ""
+        if not n and caja is not None:
+            f, n = _escala_vista(d, nombre, None)[:2]
+            origen = "plano" if n else ""
+        _CACHE_ESCALA[clave] = (f, n, origen)
+    return _CACHE_ESCALA[clave]
+
+
+def _con_escala(entrada: dict, f: float) -> dict:
+    if abs(f - 1) > 1e-6:
+        entrada["escala"] = f
+    return entrada
+
+
+def _contenido_lamina(subs: list[dict]) -> dict:
+    from cad2revit.vistas import planta_de_lamina
+    c = Counter(v.get("sugerido") for v in subs)
+    pl = planta_de_lamina(subs)
+    return {"plantas": 1 if pl else 0, "elevaciones": c.get("elevacion", 0), "techo": c.get("techo", 0),
+            "planta": (pl.get("titulo") or "").split("\n")[0] if pl else None}
+
+
 def _k_de_caja(vistas: list[dict], caja) -> int | None:
     for v in vistas:
         if all(abs(a - b) <= 0.05 for a, b in zip(v["caja"], caja)):
@@ -1097,6 +1180,17 @@ def _uso_de_planos(py: dict, d: Path | None = None) -> dict[str, str]:
                ([(py["techo"], "techo")] if py.get("techo") else [])
     for e, u in entradas:
         nombre = Path(archivo_de(e)).name
+        if isinstance(e, dict) and "lamina" in e:          # vista de una lámina (planta + elevaciones juntas)
+            k = e["lamina"]
+            if u.startswith("planta:"):
+                if k == "plano":
+                    uso[nombre] = f"lamina:{u[7:]}"
+                else:
+                    uso[nombre] = "vistas"
+                    uso[f"{nombre}#{k}"] = f"lamina:{u[7:]}"
+            elif k != "plano":
+                uso.setdefault(nombre, "vistas")
+            continue
         zonas = zonas_de(e)
         if not zonas:
             uso[nombre] = u
@@ -1226,18 +1320,51 @@ def _plantas_y_elevaciones(d: Path, usos: dict[str, str], nombres: list[str]) ->
             if v is None:
                 continue
             caja = v["caja"]
-        if uso == "techo":
+        f_esc = _escala_vista(d, archivo, caja)[0]
+        if uso.startswith("lamina:") and uso[7:] in nombres:
+            # una lámina con planta, elevaciones y cortes juntos: la planta da los muros del nivel; elevaciones y
+            # cortes, las alturas; la planta de cubierta, la forma del techo. Todo a tamaño real (escala de las cotas)
+            nivel = uso[7:]
+            from cad2revit.vistas import planta_de_lamina
+            subs = _subvistas_de(d, archivo, caja)
+            pl_l = planta_de_lamina(subs)
+            plantas_l = [pl_l] if pl_l else []
+            if not plantas_l:
+                raise HTTPException(400, f"{clave}: no se encontró una planta dentro de la lámina; elige sus vistas por separado")
+            if ocupados.get(nivel, archivo) != archivo:
+                raise HTTPException(400, f"El nivel {nivel} tiene dos plantas ({ocupados[nivel]} y {archivo}); elige una")
+            ocupados[nivel] = archivo
+            ref = k if k else "plano"
+            p = plantas.setdefault(nivel, {"nivel": nivel, "archivo": f"../planos/{archivo}"})
+            if p.get("escala", 1.0) != _con_escala({}, f_esc).get("escala", 1.0) and p.get("zonas"):
+                raise HTTPException(400, f"El nivel {nivel} junta vistas de escalas distintas; elige una sola lámina")
+            p.setdefault("zonas", []).append(plantas_l[0]["caja"])
+            p["lamina"] = int(ref) if ref != "plano" else "plano"
+            _con_escala(p, f_esc)
+            for v in subs:
+                if v is pl_l:
+                    continue
+                if v["sugerido"] == "elevacion":
+                    elevaciones.append(_con_escala({"archivo": f"../planos/{archivo}", "zona": v["caja"],
+                                                    "lamina": p["lamina"]}, f_esc))
+                elif v["sugerido"] == "techo" and not techo:
+                    techo = _con_escala({"archivo": f"../planos/{archivo}", "zona": v["caja"], "lamina": p["lamina"]}, f_esc)
+        elif uso == "techo":
             if techo:
                 raise HTTPException(400, "Solo puede haber una planta de techo")
-            techo = {"archivo": f"../planos/{archivo}", "zona": caja} if caja else {"archivo": f"../planos/{archivo}"}
+            techo = _con_escala({"archivo": f"../planos/{archivo}", "zona": caja} if caja else {"archivo": f"../planos/{archivo}"}, f_esc)
         elif uso == "elevacion":
-            elevaciones.append({"archivo": f"../planos/{archivo}", "zona": caja} if caja else f"../planos/{archivo}")
+            if caja or abs(f_esc - 1) > 1e-6:
+                elevaciones.append(_con_escala({"archivo": f"../planos/{archivo}", **({"zona": caja} if caja else {})}, f_esc))
+            else:
+                elevaciones.append(f"../planos/{archivo}")
         elif uso.startswith("planta:") and uso[7:] in nombres:
             nivel = uso[7:]
             if ocupados.get(nivel, archivo) != archivo:
                 raise HTTPException(400, f"El nivel {nivel} tiene dos plantas ({ocupados[nivel]} y {archivo}); elige una")
             ocupados[nivel] = archivo
             p = plantas.setdefault(nivel, {"nivel": nivel, "archivo": f"../planos/{archivo}"})
+            _con_escala(p, f_esc)
             if caja:
                 p.setdefault("zonas", []).append(caja)
             elif "zonas" in p:
@@ -1295,6 +1422,7 @@ def listar_planos(pid: str):
                     "uso": uso.get(f.name, "no"),
                     "ejemplo": f.name in PLANOS_EJEMPLO,
                     "vistas": _vistas_con_uso(d, f.name, uso) if not err else [],
+                    "escala": _escala_vista(d, f.name, None)[0] if not err else 1.0,
                     "parece_elevacion": not err and _parece_elevacion(dib, patron_nivel)})
     return out
 
@@ -1351,22 +1479,25 @@ def _separar_vistas(d: Path) -> list[str]:
     revisados = set(datos.get("vistas_revisadas") or [])
     techo = datos.get("techo")
     nombre_de = lambda e: Path(archivo_de(e)).name  # noqa: E731
+    de_lamina = lambda e: isinstance(e, dict) and "lamina" in e  # noqa: E731
     for pl in plantas:
         nombre = Path(pl["archivo"]).name
+        if de_lamina(pl):                                   # elegida como lámina (planta + elevaciones): no se toca
+            continue
         try:
             vistas = _vistas_de(d, nombre)
         except Exception:
             continue
         if len(vistas) < 2:
             continue
-        del_archivo = [pl] + [e for e in elevaciones if nombre_de(e) == nombre] + \
-                      ([techo] if techo and nombre_de(techo) == nombre else [])
+        del_archivo = [pl] + [e for e in elevaciones if nombre_de(e) == nombre and not de_lamina(e)] + \
+                      ([techo] if techo and nombre_de(techo) == nombre and not de_lamina(techo) else [])
         obsoletas = any(_k_de_caja(vistas, z) is None for e in del_archivo for z in zonas_de(e))
         completo = not pl.get("zonas")
         if obsoletas or (completo and nombre not in revisados):
             # reasignar todas las vistas de este plano según la sugerencia
-            elevaciones = [e for e in elevaciones if nombre_de(e) != nombre]
-            if techo and nombre_de(techo) == nombre:
+            elevaciones = [e for e in elevaciones if nombre_de(e) != nombre or de_lamina(e)]
+            if techo and nombre_de(techo) == nombre and not de_lamina(techo):
                 techo = None
             planta = next(v for v in vistas if v["sugerido"] == "planta")
             pl["zonas"] = [planta["caja"]]
@@ -1412,7 +1543,16 @@ def _vistas_con_uso(d: Path, nombre: str, uso: dict) -> list[dict]:
     if len(vistas) < 2:
         return []
     entero = uso.get(nombre, "no")
-    return [dict(v, uso=uso.get(f"{nombre}#{v['k']}", "no" if entero == "vistas" else entero)) for v in vistas]
+    out = []
+    for v in vistas:
+        f, n, origen = _escala_vista(d, nombre, v["caja"])
+        try:
+            cont = _contenido_lamina(_subvistas_de(d, nombre, v["caja"]))
+        except Exception:                                    # noqa: BLE001
+            cont = None
+        out.append(dict(v, uso=uso.get(f"{nombre}#{v['k']}", "no" if entero == "vistas" else entero),
+                        escala=f, escala_cotas=n, escala_origen=origen, contenido=cont))
+    return out
 
 
 PLANOS_EJEMPLO = {"planta_n1.dxf", "planta_n2.dxf", "elevacion_norte.dxf"}

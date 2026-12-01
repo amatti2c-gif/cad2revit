@@ -255,8 +255,7 @@ def para_proyecto(cfg):
     plantas = cfg.proyecto.get("plantas") or []
     if plantas:
         try:
-            dib = vistas_mod.recortar(leer(cfg.ruta(plantas[0]["archivo"]), cfg.capas_cad.get("unidades", "auto")),
-                                      vistas_mod.zonas_de(plantas[0]))
+            dib = vistas_mod.vista(leer(cfg.ruta(plantas[0]["archivo"]), cfg.capas_cad.get("unidades", "auto")), plantas[0])
             reaj.agrupar(dib)
         except Exception:
             pass
