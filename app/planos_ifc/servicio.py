@@ -177,7 +177,7 @@ def guardar_config(d: Path, cfg: dict) -> dict:
 # ------------------------------------------------------------------------------------------- dibujo
 def _clave(d: Path, v: dict, op: dict) -> str:
     st = ruta_ifc(d).stat()
-    txt = json.dumps([v, op, st.st_size, st.st_mtime, 7], sort_keys=True, ensure_ascii=False)
+    txt = json.dumps([v, op, st.st_size, st.st_mtime, 8], sort_keys=True, ensure_ascii=False)
     return hashlib.sha1(txt.encode()).hexdigest()[:20]
 
 

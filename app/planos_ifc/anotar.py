@@ -285,6 +285,11 @@ def anotar(svg_in, svg_out, f, dibujo, titulo=None, escala="1:100", opciones=Non
     # ---------- etiquetas de perfiles (una por tipo, con línea guía)
     if op["etiquetas"]:
         _etiquetas(L, f, P, dibujo, x0, y0, x1, y1, es_detalle, cajas)
+    # ---------- altura de cada nivel en el papel (para calzar elevaciones y cortes entre sí en el editor)
+    if not es_planta and not es_3d:
+        c = P.m4[:3, 3]
+        ejes_pos["n"] = [[str(nombres[0]), round(float(P.a_svg((c[0], c[1], z))[1]), 3)] for z, nombres in niveles(f)
+                         if y0 - 8 <= P.a_svg((c[0], c[1], z))[1] <= y1 + 3]
     # ---------- niveles (solo elevaciones y cortes)
     if not es_planta and op["niveles"]:
         ult = None

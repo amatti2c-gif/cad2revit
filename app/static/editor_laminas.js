@@ -460,17 +460,26 @@ function lineasDe(v, x, y) {
   if (rm) { xs.push(x + rm[0], x + rm[2], x + (rm[0] + rm[2]) / 2); ys.push(y + rm[1], y + rm[3], y + (rm[1] + rm[3]) / 2); }
   return { xs, ys };
 }
-// alineación por ejes con el mismo nombre (eje 1 de la planta con el eje 1 de la elevación): manda sobre los bordes
+// referencias de una vista para calzar: en x sus ejes verticales; en y los ejes horizontales (plantas) y los niveles
+// (elevaciones y cortes: NIVEL TERRENO, NIVEL PILARES…)
+function referencias(ejes, dir) {
+  if (!ejes) return [];
+  if (dir === "v") return ejes.v || [];
+  return (ejes.h || []).map(([t, c]) => [`eje ${t}`, c]).concat((ejes.n || []).map(([t, c]) => [t, c]));
+}
+
+// alineación por ejes o niveles con el mismo nombre (eje 1 de la planta con el eje 1 de la elevación; NIVEL PILARES de una
+// elevación con el de otra): manda sobre los bordes
 function ajusteEjes(v, x, y, tol) {
   const mios = v.ejes, res = { dx: null, dy: null, lx: [], ly: [] };
   if (!mios || E.previas[v.k]) return res;
   for (const [dir, d, pos] of [["v", "dx", "lx"], ["h", "dy", "ly"]]) {
-    const yo = new Map((mios[dir] || []).map(([t, c]) => [t, c]));
+    const yo = new Map(referencias(mios, dir).map(([t, c]) => [t, c]));
     if (!yo.size) continue;
     for (const o of E.datos.vistas) {
       if (o.k === v.k || !o.ejes || E.previas[o.k] || o.escala !== v.escala) continue;
       const go = geo(o), base = dir === "v" ? go.x : go.y, mi = dir === "v" ? x : y;
-      const comunes = (o.ejes[dir] || []).filter(([t]) => yo.has(t));
+      const comunes = referencias(o.ejes, dir).filter(([t]) => yo.has(t));
       if (!comunes.length) continue;
       // desplazamiento que calza cada eje común; se toma el más cercano y se marcan todos los que quedan calzados
       const despl = comunes.map(([t, c]) => [t, base + c - (mi + yo.get(t)), base + c]);
@@ -495,7 +504,7 @@ function ajustarAGuias(v, x, y, libre) {
   }
   for (const [t, c] of ej.ly) {
     E.capaGuias.append(sv("line", { x1: 0, y1: c, x2: 841, y2: c, class: "ev-guia ev-guia-eje" }));
-    const tx = sv("text", { x: E.vb[0] + 2, y: c - 1, class: "ev-guia-txt" }); tx.textContent = `eje ${t}`; E.capaGuias.append(tx);
+    const tx = sv("text", { x: E.vb[0] + 2, y: c - 1, class: "ev-guia-txt" }); tx.textContent = t; E.capaGuias.append(tx);
   }
   if (ej.dx !== null) x += ej.dx;
   if (ej.dy !== null) y += ej.dy;

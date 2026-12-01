@@ -842,3 +842,19 @@ def test_planos_ifc_editor_laminas(cliente, tmp_path):
     _esperar_ifc(cliente, pid)
     hoja = cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0.svg").text
     assert 'x="40.000" y="300.000"' in hoja and 'x="400.000" y="50.000"' in hoja
+
+
+def test_planos_ifc_niveles_para_calzar(tmp_path):
+    """Elevaciones y cortes informan la altura de cada nivel en el papel (el editor calza elevaciones por niveles)."""
+    pytest.importorskip("ifcopenshell")
+    from app.ifc_ejemplo import crear_ifc_ejemplo
+    from app.planos_ifc import motor
+    ruta = crear_ifc_ejemplo(str(tmp_path / "ej.ifc"))
+    motor.a_metros(ruta)
+    el = motor.dibujar(ruta, {"tipo": "elevacion", "direccion": "S", "nombre": "ELEV SUR"}, {})
+    niv = dict(el["ejes"]["n"])
+    assert set(niv) == {"Fundaciones", "Nivel 1", "Cubierta"}
+    assert niv["Cubierta"] < niv["Nivel 1"] < niv["Fundaciones"] and abs((niv["Fundaciones"] - niv["Nivel 1"]) - 30.0) < 0.5
+    assert [t for t, _ in el["ejes"]["v"]] == ["1", "2", "3", "4"]
+    planta = motor.dibujar(ruta, {"tipo": "planta", "nivel": "Nivel 1", "nombre": "P"}, {})
+    assert planta["ejes"]["n"] == []                                   # en planta los niveles no sirven para calzar
