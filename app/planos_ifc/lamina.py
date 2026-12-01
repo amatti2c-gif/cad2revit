@@ -247,31 +247,39 @@ def _cuadro_notas(x0, y0, titulo: str, lineas: list[str]) -> tuple[str, float]:
 
 def notas(d: dict) -> tuple[str, float]:
     """Cuadros de notas generales junto al rótulo; devuelve (svg, ancho ocupado)."""
+    s, w, _ = notas_y_cajas(d)
+    return s, w
+
+
+def notas_y_cajas(d: dict) -> tuple[str, float, list]:
+    """Como notas(), más los rectángulos [x0, y0, x1, y1] de cada cuadro (para los avisos del editor)."""
     if d.get("sin_notas"):
-        return "", 0.0
+        return "", 0.0, []
     acero = NOTAS_ACERO if d.get("notas_acero") is None else _lista(d.get("notas_acero"))
     horm = NOTAS_HORMIGON if d.get("notas_hormigon") is None else _lista(d.get("notas_hormigon"))
     extra = _lista(d.get("notas_extra"))
     if not (acero or horm or extra):
-        return "", 0.0
+        return "", 0.0, []
     x0 = RX0 - 8 - NOTAS_W
     y = MY0 + 6
-    out = []
+    out, cajas = [], []
     for tit, lin in (("NOTAS GENERALES PARA ESTRUCTURAS METÁLICAS", acero), ("NOTAS GENERALES PARA HORMIGÓN", horm)):
         if lin:
             s, h = _cuadro_notas(x0, y, tit, lin)
             out.append(s)
+            cajas.append([x0, y, x0 + NOTAS_W, y + h])
             y += h + 6
     for k, n in enumerate(extra, 1):
         n = re.sub(r"^NOTA\s*\d+\s*:?\s*", "", n, flags=re.I)
         lineas = _cortar(n, 52)
         h = 4 + 4.2 * len(lineas)
         out.append(_caja(x0, y, x0 + NOTAS_W, y + h))
+        cajas.append([x0, y, x0 + NOTAS_W, y + h])
         out.append(_t(x0 + 2.5, y + 5, f"NOTA {k}:", 3.2, negrita=True, subr=True))
         for i, ln in enumerate(lineas):
             out.append(_t(x0 + (19 if i == 0 else 2.5), y + 5 + i * 4.2, ln, 3.2))
         y += h + 5
-    return "\n".join(out), NOTAS_W + 8
+    return "\n".join(out), NOTAS_W + 8, cajas
 
 
 # ------------------------------------------------------------------------------------------- vistas
@@ -294,21 +302,30 @@ def _reescalar(svg: str, fac: float) -> str:
     return re.sub(r"(>)1 : (\d+)(<)", lambda m: f"{m.group(1)}1 : {round(int(m.group(2)) / fac)}{m.group(3)}", svg)
 
 
-def componer(vistas: list[dict], d: dict, empresa: dict | None = None) -> tuple[str, dict]:
-    """vistas: [{svg, ancho_mm, alto_mm, escala}] en el orden de la lámina. Devuelve (svg de la lámina, info)."""
-    empresa = empresa or {}
-    s_notas, w_notas = notas(d)
-    ax0, ay0 = MX0 + 8, MY0 + 8
-    ax = RX0 - 6 - w_notas - ax0
-    ay = MY1 - 8 - ay0
+def area_util(w_notas: float) -> list[float]:
+    """Zona donde van las vistas: dentro del marco, a la izquierda de las notas y del rótulo."""
+    return [MX0 + 8, MY0 + 8, RX0 - 6 - w_notas, MY1 - 8]
+
+
+def geometria(d: dict) -> dict:
+    """Lo fijo de la hoja para el editor: tamaño, zona útil, rótulo y cuadros de notas (mm de papel)."""
+    _, w_notas, cajas = notas_y_cajas(d)
+    return {"W": W, "H": H, "marco": [MX0, MY0, MX1, MY1], "util": area_util(w_notas), "rotulo": [RX0, MY0, MX1, MY1],
+            "notas": cajas}
+
+
+def disponer(tamanos: list[tuple[float, float]], w_notas: float) -> tuple[list[tuple[float, float]], float]:
+    """Acomodo automático: filas centradas, reduciendo todo si no cabe. Devuelve (posición de cada vista, factor)."""
+    ax0, ay0, ax1, ay1 = area_util(w_notas)
+    ax, ay = ax1 - ax0, ay1 - ay0
     fac, filas, alto = 1.0, [], 0.0
     for fac in FACTORES:
-        items = [{"i": i, "w": v["ancho_mm"] * fac, "h": v["alto_mm"] * fac} for i, v in enumerate(vistas)]
+        items = [{"i": i, "w": w * fac, "h": h * fac} for i, (w, h) in enumerate(tamanos)]
         filas = _empaquetar(items, ax)
         alto = sum(fl["h"] for fl in filas) + GAP * (len(filas) - 1)
         if alto <= ay and all(fl["w"] <= ax for fl in filas):
             break
-    cuerpo = []
+    pos: list = [None] * len(tamanos)
     libre = max(ay - alto, 0)
     sep = GAP + libre / (len(filas) + 1)
     y = ay0 + (sep - GAP)
@@ -317,25 +334,75 @@ def componer(vistas: list[dict], d: dict, empresa: dict | None = None) -> tuple[
         esp = GAP + (ax - fl["w"]) / (n + 1)
         x = ax0 + esp - GAP
         for it in fl["items"]:
-            v = vistas[it["i"]]
-            svg = _reescalar(v["svg"], fac).replace(MARCA_NUMERO, str(it["i"] + 1))
-            dom = parseString(svg.encode("utf-8"))
-            s = dom.documentElement
-            s.setAttribute("x", f"{x:.3f}"); s.setAttribute("y", f"{y:.3f}")
-            s.setAttribute("width", f"{it['w']:.3f}"); s.setAttribute("height", f"{it['h']:.3f}")
-            cuerpo.append(s.toxml())
+            pos[it["i"]] = (x, y + (fl["h"] - it["h"]) / 2)
             x += it["w"] + esp
         y += fl["h"] + sep
+    return pos, fac
+
+
+def lugar_libre(ocupados: list, w: float, h: float, util: list) -> tuple[float, float]:
+    """Primer lugar (barrido de arriba a la izquierda, cada 5 mm) donde cabe un rectángulo w × h sin tocar los ocupados."""
+    x0, y0, x1, y1 = util
+    y = y0
+    while y + h <= y1:
+        x = x0
+        while x + w <= x1:
+            if all(x + w + 4 <= a or x >= c + 4 or y + h + 4 <= b or y >= e + 4 for a, b, c, e in ocupados):
+                return x, y
+            x += 5
+        y += 5
+    return x0, y0
+
+
+def posiciones(vistas: list[dict], w_notas: float) -> tuple[list[tuple[float, float]], float]:
+    """Posición de cada vista en la hoja: la guardada en el editor (pos) o, si ninguna la tiene, el acomodo automático.
+    Las que no tienen posición se ponen en el primer lugar libre. Devuelve (posiciones, factor de reducción)."""
+    if not any(v.get("pos") for v in vistas):
+        return disponer([(v["ancho_mm"], v["alto_mm"]) for v in vistas], w_notas)
+    util = area_util(w_notas)
+    pos: list = [None] * len(vistas)
+    ocupados = []
+    for i, v in enumerate(vistas):
+        if v.get("pos"):
+            pos[i] = (float(v["pos"]["x"]), float(v["pos"]["y"]))
+            ocupados.append([pos[i][0], pos[i][1], pos[i][0] + v["ancho_mm"], pos[i][1] + v["alto_mm"]])
+    for i, v in enumerate(vistas):
+        if pos[i] is None:
+            pos[i] = lugar_libre(ocupados, v["ancho_mm"], v["alto_mm"], util)
+            ocupados.append([pos[i][0], pos[i][1], pos[i][0] + v["ancho_mm"], pos[i][1] + v["alto_mm"]])
+    return pos, 1.0
+
+
+def componer(vistas: list[dict], d: dict, empresa: dict | None = None) -> tuple[str, dict]:
+    """vistas: [{svg, ancho_mm, alto_mm, escala, pos?}] en el orden de la lámina. Con pos ({x, y} en mm, esquina superior
+    izquierda) la vista va exactamente ahí (editor de láminas); sin pos, acomodo automático. Devuelve (svg, info)."""
+    empresa = empresa or {}
+    s_notas, w_notas = notas(d)
+    pos, fac = posiciones(vistas, w_notas)
+    cuerpo = []
+    util = area_util(w_notas)
+    cabe = True
+    for i, v in enumerate(vistas):
+        x, y = pos[i]
+        w, h = v["ancho_mm"] * fac, v["alto_mm"] * fac
+        cabe = cabe and util[0] - 0.5 <= x and util[1] - 0.5 <= y and x + w <= util[2] + 0.5 and y + h <= util[3] + 0.5
+        svg = _reescalar(v["svg"], fac).replace(MARCA_NUMERO, str(i + 1))
+        dom = parseString(svg.encode("utf-8"))
+        s = dom.documentElement
+        s.setAttribute("x", f"{x:.3f}"); s.setAttribute("y", f"{y:.3f}")
+        s.setAttribute("width", f"{w:.3f}"); s.setAttribute("height", f"{h:.3f}")
+        cuerpo.append(s.toxml())
+    filas = []
     escalas = sorted({round(int(re.sub(r"\D", "", v.get("escala", "1:100").split(":")[-1]) or 100) / fac)
                       for v in vistas if not v.get("sin_escala")})
-    escala_txt = f"1 : {escalas[0]}" if len(escalas) == 1 else "Como se indica"
+    escala_txt = f"1 : {escalas[0]}" if len(escalas) == 1 else ("Como se indica" if escalas else "")
     hoja = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
             f'xmlns:ifc="http://www.ifcopenshell.org/ns" width="{W:.0f}mm" height="{H:.0f}mm" viewBox="0 0 {W:.0f} {H:.0f}">\n'
             f"<style>{ESTILO}</style>\n"
             f'<rect width="{W:.0f}" height="{H:.0f}" fill="#fff"/>\n'
             + _caja(MX0, MY0, MX1, MY1, "marco") + "\n"
             + rotulo(d, empresa, escala_txt) + "\n" + s_notas + "\n" + "\n".join(cuerpo) + "\n</svg>")
-    return hoja, {"factor": fac, "escala": escala_txt, "filas": len(filas), "cabe": alto <= ay}
+    return hoja, {"factor": fac, "escala": escala_txt, "filas": len(filas), "cabe": cabe}
 
 
 def a_png(svg: str, ancho: int = 1800) -> bytes:

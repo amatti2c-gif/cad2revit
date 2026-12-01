@@ -238,7 +238,13 @@ def camara_de_vista(f, v: dict, zs: list, nivs: list, ejes_l: list, cj: dict | N
     tipo = v["tipo"]
     esc = int(v.get("escala") or (10 if tipo.startswith("detalle") else 100))
     if tipo == "bonsai":
-        return next(a for a in f.by_type("IfcAnnotation") if a.ObjectType == "DRAWING" and a.Name == v["camara"])
+        cam = next(a for a in f.by_type("IfcAnnotation") if a.ObjectType == "DRAWING" and a.Name == v["camara"])
+        if v.get("escala"):                  # ifcopenshell.draw usa la escala guardada en la cámara: se cambia en memoria
+            ps = ue.get_pset(cam, "EPset_Drawing")
+            if ps and ps.get("id"):
+                ifcopenshell.api.run("pset.edit_pset", f, pset=f.by_id(ps["id"]),
+                                     properties={"Scale": f"1/{esc}", "HumanScale": f"1:{esc}"})
+        return cam
     z = _zona(zs, v.get("zona"))
     mg = float(v.get("margen") or 2.0)
     x0, y0, x1, y1 = z["x0"] - mg, z["y0"] - mg, z["x1"] + mg, z["y1"] + mg

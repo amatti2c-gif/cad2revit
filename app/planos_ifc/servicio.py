@@ -177,7 +177,7 @@ def guardar_config(d: Path, cfg: dict) -> dict:
 # ------------------------------------------------------------------------------------------- dibujo
 def _clave(d: Path, v: dict, op: dict) -> str:
     st = ruta_ifc(d).stat()
-    txt = json.dumps([v, op, st.st_size, st.st_mtime, 4], sort_keys=True, ensure_ascii=False)
+    txt = json.dumps([v, op, st.st_size, st.st_mtime, 5], sort_keys=True, ensure_ascii=False)
     return hashlib.sha1(txt.encode()).hexdigest()[:20]
 
 
@@ -199,6 +199,25 @@ def _detalle_armadura(d: Path, v: dict) -> dict:
                                     marcas=op.get("etiquetas", True))
 
 
+NO_AFECTAN = ("opciones", "pos")                   # no cambian el dibujo de la vista (la posición es de la lámina)
+
+
+def _ruta_cache(d: Path, v: dict, opciones: dict | None) -> Path:
+    op = {**OPCIONES_DEF, **(opciones or {}), **(v.get("opciones") or {})}
+    return carpeta(d) / "vistas" / f"{_clave(d, {k: x for k, x in v.items() if k not in NO_AFECTAN}, op)}.json"
+
+
+def vista_en_cache(d: Path, v: dict, opciones: dict | None = None) -> dict | None:
+    """La vista ya dibujada, sin dibujarla (None si falta). Los detalles de armaduras se calculan al momento."""
+    if v.get("tipo") == "armadura":
+        try:
+            return _detalle_armadura(d, v)
+        except ValueError:
+            return None
+    p = _ruta_cache(d, v, opciones)
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+
+
 def dibujar_vista(d: Path, v: dict, opciones: dict | None = None) -> dict:
     """Vista dibujada (con caché en ifc/vistas): {svg, ancho_mm, alto_mm, escala, info}."""
     if v.get("tipo") == "armadura":                       # no usa el IFC: siempre con los datos vigentes de la pestaña 7
@@ -208,7 +227,7 @@ def dibujar_vista(d: Path, v: dict, opciones: dict | None = None) -> dict:
     op = {**OPCIONES_DEF, **(opciones or {}), **(v.get("opciones") or {})}
     cache = carpeta(d) / "vistas"
     cache.mkdir(exist_ok=True)
-    p = cache / f"{_clave(d, {k: x for k, x in v.items() if k != 'opciones'}, op)}.json"
+    p = _ruta_cache(d, v, opciones)
     if p.is_file():
         return json.loads(p.read_text(encoding="utf-8"))
     r = motor.dibujar(str(ruta_ifc(d)), v, op)
@@ -264,7 +283,7 @@ def generar_en_fondo(d: Path, empresa: dict, indices: list[int] | None = None) -
                     AVANCE[clave] = {"pct": round(100 * hecho / total), "listo": False,
                                      "etapa": f"Lámina {la.get('numero', i + 1)}: dibujando «{v.get('nombre') or v.get('tipo')}»"}
                     with _candado(d):
-                        vs.append(dibujar_vista(d, v, cfg.get("opciones")))
+                        vs.append({**dibujar_vista(d, v, cfg.get("opciones")), "pos": v.get("pos")})
                     hecho += 1
                 AVANCE[clave] = {"pct": round(100 * hecho / total), "listo": False, "etapa": f"Lámina {la.get('numero', i + 1)}: armando A1"}
                 svg, inf = lamina.componer(vs, _datos_lamina(cfg, la), empresa)
@@ -283,6 +302,106 @@ def generar_en_fondo(d: Path, empresa: dict, indices: list[int] | None = None) -
             traceback.print_exc()
             AVANCE[clave] = {"pct": None, "etapa": "", "error": str(e), "listo": True}
     threading.Thread(target=tarea, daemon=True).start()
+
+
+# ------------------------------------------------------------------------------------------- editor de láminas
+EDITOR: dict = {}                     # carpeta → {pct, etapa, listo, error} del dibujo de las vistas de una lámina
+
+
+def editor_estado(d: Path, i: int, empresa: dict | None = None) -> dict:
+    """Lo que necesita el editor de una lámina: geometría de la hoja y, por vista, su tamaño en el papel (si ya está
+    dibujada), su posición (la guardada o la del acomodo automático) y su escala."""
+    cfg = leer_config(d)
+    las = cfg.get("laminas") or []
+    if not 0 <= i < len(las):
+        raise ValueError("No existe la lámina")
+    la = las[i]
+    datos = _datos_lamina(cfg, la)
+    geo = lamina.geometria(datos)
+    w_notas = lamina.RX0 - 6 - geo["util"][2]
+    vs_cfg = la.get("vistas") or []
+    hechas = [vista_en_cache(d, v, cfg.get("opciones")) for v in vs_cfg]
+    out = []
+    listas = [(k, r) for k, r in enumerate(hechas) if r]
+    # posiciones: las guardadas; las que faltan, como las pondría la lámina (solo con las vistas ya dibujadas)
+    if listas:
+        pos, fac = lamina.posiciones([{**r, "pos": vs_cfg[k].get("pos")} for k, r in listas], w_notas)
+        if fac < 1:                          # el acomodo automático las reducía: en el editor van a su escala real
+            ocupados, pos = [], []
+            for _, r in listas:
+                x, y = lamina.lugar_libre(ocupados, r["ancho_mm"], r["alto_mm"], geo["util"])
+                ocupados.append([x, y, x + r["ancho_mm"], y + r["alto_mm"]])
+                pos.append((x, y))
+        pos_de = {k: p for (k, _), p in zip(listas, pos)}
+    else:
+        pos_de, fac = {}, 1.0
+    for k, v in enumerate(vs_cfg):
+        r = hechas[k]
+        out.append({"k": k, "nombre": v.get("nombre") or v.get("tipo"), "tipo": v.get("tipo"), "escala": _escala_de(v, r),
+                    "listo": r is not None, "ancho_mm": r["ancho_mm"] if r else None, "alto_mm": r["alto_mm"] if r else None,
+                    "x": pos_de[k][0] if k in pos_de else None, "y": pos_de[k][1] if k in pos_de else None,
+                    "guardada": bool(v.get("pos")), "sin_escala": bool(r and r.get("sin_escala"))})
+    return {"lamina": {"numero": la.get("numero"), "titulo": la.get("titulo")}, "hoja": geo, "vistas": out,
+            "factor_auto": fac, "avance": EDITOR.get(f"{d}|{i}")}
+
+
+def _escala_de(v: dict, r: dict | None) -> int:
+    if v.get("escala"):
+        return int(v["escala"])
+    if r and r.get("escala"):
+        return int(str(r["escala"]).split(":")[-1])
+    return 10 if str(v.get("tipo", "")).startswith(("detalle", "armadura")) else 100
+
+
+def editor_preparar(d: Path, i: int) -> None:
+    """Dibuja en segundo plano las vistas de la lámina que aún no están en la caché (para el editor)."""
+    clave = f"{d}|{i}"
+    if (EDITOR.get(clave) or {}).get("listo") is False:
+        return
+    cfg = leer_config(d)
+    las = cfg.get("laminas") or []
+    if not 0 <= i < len(las):
+        raise ValueError("No existe la lámina")
+    faltan = [v for v in las[i].get("vistas") or [] if vista_en_cache(d, v, cfg.get("opciones")) is None]
+    if not faltan:
+        EDITOR[clave] = {"pct": 100, "etapa": "Vistas listas", "listo": True}
+        return
+    EDITOR[clave] = {"pct": 0, "etapa": f"Dibujando {len(faltan)} vista(s)", "listo": False}
+
+    def tarea():
+        try:
+            for n, v in enumerate(faltan):
+                EDITOR[clave] = {"pct": round(100 * n / len(faltan)), "listo": False,
+                                 "etapa": f"Dibujando «{v.get('nombre') or v.get('tipo')}» ({n + 1} de {len(faltan)})"}
+                with _candado(d):
+                    dibujar_vista(d, v, cfg.get("opciones"))
+            EDITOR[clave] = {"pct": 100, "etapa": "Vistas listas", "listo": True}
+        except Exception as e:                                 # noqa: BLE001
+            traceback.print_exc()
+            EDITOR[clave] = {"pct": None, "etapa": "", "error": str(e), "listo": True}
+    threading.Thread(target=tarea, daemon=True).start()
+
+
+def editor_vista_svg(d: Path, i: int, k: int, escala: int | None = None) -> str:
+    """SVG de una vista de la lámina tal como va en el papel (con su número de vista). escala: la de una versión ya
+    dibujada (el editor la muestra mientras el servidor redibuja la vista con la escala nueva)."""
+    from .titulos import MARCA_NUMERO
+    cfg = leer_config(d)
+    v = ((cfg.get("laminas") or [])[i].get("vistas") or [])[k]
+    if escala:
+        v = {**v, "escala": int(escala)}
+    r = vista_en_cache(d, v, cfg.get("opciones"))
+    if r is None:
+        raise ValueError("La vista aún no está dibujada")
+    return r["svg"].replace(MARCA_NUMERO, str(k + 1))
+
+
+def editor_fondo_svg(d: Path, i: int, empresa: dict) -> str:
+    """La hoja sin vistas (marco, rótulo y notas) para el fondo del editor."""
+    cfg = leer_config(d)
+    la = (cfg.get("laminas") or [])[i]
+    svg, _ = lamina.componer([], _datos_lamina(cfg, la), empresa)
+    return svg
 
 
 def lamina_archivo(d: Path, i: int, ext: str) -> Path:

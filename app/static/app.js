@@ -5064,6 +5064,7 @@ function pifcLaminas() {
         h("input", { class: "num", value: la.numero || "", onchange: ev => { la.numero = ev.target.value; pifcGuardar(); pifcCampos(); } }),
         h("input", { class: "tit", value: la.titulo || "", onchange: ev => { la.titulo = ev.target.value; pifcGuardar(); pifcCampos(); } }),
         h("label", { class: "tenue" }, h("input", { type: "checkbox", checked: !!la.sin_notas, onchange: ev => { la.sin_notas = ev.target.checked; pifcGuardar(); } }), " sin notas generales"),
+        h("button", { class: "sec", title: "Ver la hoja a escala real, mover las vistas y cambiar sus escalas", onclick: () => pifcEditor(i) }, "✎ Editor"),
         h("button", { class: "pri", onclick: () => pifcGenerar([i]) }, "▶ Generar"),
         hecha ? h("img", { class: "pifc-mini", src: png, alt: `Lámina ${la.numero}`, onclick: () => {
           $("#pifc-previa").replaceChildren(h("img", { src: png, alt: la.numero }));
@@ -5083,6 +5084,14 @@ function pifcLaminas() {
       h("ul", { class: "pifc-vistas" }, ...vistas),
       la.vistas.length ? null : h("p", { class: "tenue" }, "Sin vistas: agrégalas con «Agregar vista»."));
   }) : [h("p", { class: "tenue" }, pifc.estado?.ifc ? "Sin láminas: agrega una o usa la propuesta automática." : "Sube un IFC para empezar.")]));
+}
+
+async function pifcEditor(i) {
+  clearTimeout(pifc.tGuardar);
+  await api("PUT", P("/ifc/config"), pifc.cfg);
+  const m = await import("./editor_laminas.js");
+  await intentar(() => m.abrir({ i, cfg: () => pifc.cfg, guardar: () => api("PUT", P("/ifc/config"), pifc.cfg), api, P, h, toast,
+    generar: k => pifcGenerar([k]), alCerrar: () => { pifcLaminas(); pifcCampos(); } }));
 }
 
 async function pifcGenerar(indices) {

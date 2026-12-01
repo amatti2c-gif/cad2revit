@@ -2990,6 +2990,44 @@ def ifc_lamina(pid: str, i: int, ext: str):
     return FileResponse(p, media_type="image/png" if ext == "png" else "image/svg+xml", headers={"Cache-Control": "no-store"})
 
 
+# ---- editor de láminas (vistas a escala real sobre la hoja A1, para moverlas y cambiar su escala)
+@app.get("/api/proyectos/{pid}/ifc/lamina/{i}/editor")
+def ifc_editor(pid: str, i: int):
+    try:
+        return _planos_ifc().editor_estado(_proyecto(pid), i)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/proyectos/{pid}/ifc/lamina/{i}/preparar", status_code=202)
+def ifc_editor_preparar(pid: str, i: int):
+    """Dibuja en segundo plano las vistas de la lámina que faltan (después de cambiar una escala o agregar una vista)."""
+    d = _proyecto(pid)
+    try:
+        _planos_ifc().editor_preparar(d, i)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    return {"ok": True}
+
+
+@app.get("/api/proyectos/{pid}/ifc/lamina/{i}/vista/{k}.svg")
+def ifc_editor_vista(pid: str, i: int, k: int, escala: int | None = None):
+    try:
+        svg = _planos_ifc().editor_vista_svg(_proyecto(pid), i, k, escala)
+    except (ValueError, IndexError) as e:
+        raise HTTPException(404, str(e) or "No existe la vista")
+    return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/proyectos/{pid}/ifc/lamina/{i}/fondo.svg")
+def ifc_editor_fondo(pid: str, i: int):
+    try:
+        svg = _planos_ifc().editor_fondo_svg(_proyecto(pid), i, _empresa(True))
+    except IndexError:
+        raise HTTPException(404, "No existe la lámina")
+    return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/proyectos/{pid}/ifc/planos.pdf")
 def ifc_pdf(pid: str):
     d = _proyecto(pid)

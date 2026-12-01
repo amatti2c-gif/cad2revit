@@ -783,3 +783,44 @@ def test_planos_ifc_detalle_armaduras_y_rotulo(cliente):
     r = cliente.post(f"/api/proyectos/{pid}/ifc/vista", json={"vista": {"tipo": "armadura", "fuente": "m3d|no-existe#0"}})
     assert r.status_code in (404, 422)
     assert cliente.put("/api/empresa", json={"nombre": "X", "direccion": "D", "telefono": "T", "correo": "C"}).json()["correo"] == "C"
+
+
+def test_planos_ifc_editor_laminas(cliente, tmp_path):
+    """Editor de láminas: estado de la hoja, dibujo de las vistas que faltan, posiciones fijas que respeta el PDF."""
+    pytest.importorskip("ifcopenshell")
+    pytest.importorskip("cairosvg")
+    from app.ifc_ejemplo import crear_ifc_ejemplo
+    pid = _crear(cliente, ejemplo=False)
+    ruta = crear_ifc_ejemplo(str(tmp_path / "ej.ifc"))
+    cliente.post(f"/api/proyectos/{pid}/ifc", files={"archivo": ("ej.ifc", open(ruta, "rb").read())})
+    _esperar_ifc(cliente, pid)
+    cfg = cliente.get(f"/api/proyectos/{pid}/ifc/config").json()
+    cfg["laminas"] = [{"numero": "E-101", "titulo": "PRUEBA", "vistas": [
+        {"tipo": "planta", "nivel": "Nivel 1", "nombre": "PLANTA NIVEL 1"}, {"tipo": "3d", "nombre": "VISTA 3D", "escala": 200}]}]
+    cliente.put(f"/api/proyectos/{pid}/ifc/config", json=cfg)
+    ed = cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/editor").json()
+    assert ed["hoja"]["W"] == 841 and len(ed["hoja"]["util"]) == 4 and not any(v["listo"] for v in ed["vistas"])
+    assert cliente.post(f"/api/proyectos/{pid}/ifc/lamina/0/preparar").status_code == 202
+    import time
+    for _ in range(200):
+        ed = cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/editor").json()
+        if (ed.get("avance") or {}).get("listo"):
+            break
+        time.sleep(0.3)
+    assert all(v["listo"] and v["ancho_mm"] > 0 and v["x"] is not None for v in ed["vistas"]), ed["vistas"]
+    assert ed["vistas"][0]["escala"] == 100 and ed["vistas"][1]["sin_escala"]
+    svg = cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/vista/0.svg").text
+    assert "PLANTA NIVEL 1" in svg and "{{N}}" not in svg
+    assert "E-101" in cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/fondo.svg").text
+    assert cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/vista/9.svg").status_code == 404
+    # posiciones elegidas en el editor: el PDF las respeta tal cual
+    cfg["laminas"][0]["vistas"][0]["pos"] = {"x": 40.0, "y": 300.0}
+    cfg["laminas"][0]["vistas"][1]["pos"] = {"x": 400.0, "y": 50.0}
+    cliente.put(f"/api/proyectos/{pid}/ifc/config", json=cfg)
+    ed = cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/editor").json()
+    assert [(v["x"], v["y"], v["guardada"]) for v in ed["vistas"]] == [(40.0, 300.0, True), (400.0, 50.0, True)]
+    assert all(v["listo"] for v in ed["vistas"])                     # la posición no cambia el dibujo (sigue en caché)
+    cliente.post(f"/api/proyectos/{pid}/ifc/generar", json={})
+    _esperar_ifc(cliente, pid)
+    hoja = cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0.svg").text
+    assert 'x="40.000" y="300.000"' in hoja and 'x="400.000" y="50.000"' in hoja
