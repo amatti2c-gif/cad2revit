@@ -5090,7 +5090,7 @@ async function pifcEditor(i) {
   clearTimeout(pifc.tGuardar);
   await api("PUT", P("/ifc/config"), pifc.cfg);
   const m = await import("./editor_laminas.js");
-  await intentar(() => m.abrir({ i, cfg: () => pifc.cfg, guardar: () => api("PUT", P("/ifc/config"), pifc.cfg), api, P, h, toast,
+  await intentar(() => m.abrir({ i, cfg: () => pifc.cfg, info: () => pifcInfo(), armaduras: () => pifc.armaduras || [], guardar: () => api("PUT", P("/ifc/config"), pifc.cfg), api, P, h, toast,
     generar: k => pifcGenerar([k]), alCerrar: () => { pifcLaminas(); pifcCampos(); } }));
 }
 

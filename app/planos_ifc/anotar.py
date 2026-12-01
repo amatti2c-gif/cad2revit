@@ -192,14 +192,16 @@ def anotar(svg_in, svg_out, f, dibujo, titulo=None, escala="1:100", opciones=Non
     """opciones: ejes, cotas, niveles, etiquetas, solo_ejes_con_pilares (bool). vista: definición de la vista."""
     op = {"ejes": True, "cotas": True, "niveles": True, "etiquetas": False, "solo_ejes_con_pilares": False, **(opciones or {})}
     es_detalle = str((vista or {}).get("tipo", "")).startswith("detalle")
+    con_recorte = bool((vista or {}).get("recorte"))
     es_3d = (vista or {}).get("tipo") == "3d" or "3D" in str((vista or {}).get("nombre", "")).upper()
     if es_3d:                                    # axonométrica: sin ejes, cotas ni niveles
         op.update(ejes=False, cotas=False, niveles=False)
     dom = parse(svg_in)
     g = next(x for x in dom.getElementsByTagName("g") if x.hasAttribute("ifc:plane"))
     P = Proyector(g)
-    if es_detalle:                       # draw no recorta lateralmente al bloque: se recorta aquí
-        recortar(dom, rect_camara(f, dibujo, P))
+    bloque = rect_camara(f, dibujo, P)   # región del modelo (bloque de la cámara) en el papel
+    if es_detalle or con_recorte:        # draw no recorta lateralmente al bloque: se recorta aquí
+        recortar(dom, bloque)
     x0, y0, x1, y1 = extension(dom)
     L = Lienzo(dom)
     vista = (ue.get_pset(dibujo, "EPset_Drawing") or {}).get("TargetView", "")
@@ -308,7 +310,7 @@ def anotar(svg_in, svg_out, f, dibujo, titulo=None, escala="1:100", opciones=Non
     st = dom.createElement("style"); st.appendChild(dom.createCDATASection(ESTILO_ANOT))
     dom.documentElement.appendChild(st)
     open(svg_out, "w", encoding="utf-8").write(dom.toxml())
-    return {"ejes_v": len(vert), "ejes_h": len(hori)}
+    return {"ejes_v": len(vert), "ejes_h": len(hori), "bloque": [round(float(x), 3) for x in bloque]}
 
 
 # ----------------------------------------------------------------------------------- etiquetas y cotas

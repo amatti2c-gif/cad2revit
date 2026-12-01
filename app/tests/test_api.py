@@ -813,6 +813,19 @@ def test_planos_ifc_editor_laminas(cliente, tmp_path):
     assert "PLANTA NIVEL 1" in svg and "{{N}}" not in svg
     assert "E-101" in cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/fondo.svg").text
     assert cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/vista/9.svg").status_code == 404
+    alto0, bloque0 = ed["vistas"][0]["alto_mm"], ed["vistas"][0]["bloque"]
+    assert bloque0 and bloque0[2] > bloque0[0]
+    # recorte (mitad de arriba de la región del modelo): la vista queda más baja, con su nueva región
+    cfg["laminas"][0]["vistas"][0]["recorte"] = [0, 0, 1, 0.5]
+    cliente.put(f"/api/proyectos/{pid}/ifc/config", json=cfg)
+    cliente.post(f"/api/proyectos/{pid}/ifc/lamina/0/preparar")
+    for _ in range(200):
+        ed = cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/editor").json()
+        if (ed.get("avance") or {}).get("listo") and ed["vistas"][0]["listo"]:
+            break
+        time.sleep(0.3)
+    assert ed["vistas"][0]["recorte"] == [0, 0, 1, 0.5] and ed["vistas"][0]["alto_mm"] < alto0 - 10
+    assert ed["vistas"][1]["en_otras"] == []
     # posiciones elegidas en el editor: el PDF las respeta tal cual
     cfg["laminas"][0]["vistas"][0]["pos"] = {"x": 40.0, "y": 300.0}
     cfg["laminas"][0]["vistas"][1]["pos"] = {"x": 400.0, "y": 50.0}

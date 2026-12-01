@@ -314,6 +314,24 @@ def camara_de_vista(f, v: dict, zs: list, nivs: list, ejes_l: list, cj: dict | N
     raise ValueError(f"Tipo de vista desconocido: {tipo}")
 
 
+def aplicar_recorte(f, cam, recorte) -> None:
+    """Recorte de la vista (como la «crop region» de Revit): fracciones [u0, v0, u1, v1] de la región original de la
+    cámara, u hacia la derecha y v hacia abajo en el papel (0..1; se acepta algo más para agrandarla)."""
+    u0, v0, u1, v1 = [float(x) for x in recorte]
+    u0, u1 = sorted((max(-1.0, min(2.0, u0)), max(-1.0, min(2.0, u1))))
+    v0, v1 = sorted((max(-1.0, min(2.0, v0)), max(-1.0, min(2.0, v1))))
+    if u1 - u0 < 0.02 or v1 - v0 < 0.02:
+        return
+    blk = cam.Representation.Representations[0].Items[0].TreeRootExpression
+    px, py, pz = blk.Position.Location.Coordinates
+    XL, YL = blk.XLength, blk.YLength
+    nx0, nx1 = px + u0 * XL, px + u1 * XL
+    arriba = py + YL                                   # en el papel, y crece hacia abajo = −Y local
+    ny0, ny1 = arriba - v1 * YL, arriba - v0 * YL
+    blk.Position = f.createIfcAxis2Placement3D(f.createIfcCartesianPoint((float(nx0), float(ny0), float(pz))), None, None)
+    blk.XLength, blk.YLength = float(nx1 - nx0), float(ny1 - ny0)
+
+
 def caja_elemento(f, el):
     """Caja (mín, máx) del elemento en coordenadas del mundo (m), con su geometría Body."""
     import ifcopenshell.geom
@@ -510,6 +528,8 @@ def dibujar(ruta_ifc: str, v: dict, opciones: dict | None = None, carpeta: str |
     cj = cajas(ruta_ifc, f)
     zs = zonas(f, est=estructuras(f, cj))
     cam = camara_de_vista(f, v, zs, nivs, ej, cj)
+    if v.get("recorte"):
+        aplicar_recorte(f, cam, v["recorte"])
     guid = cam.GlobalId
     for a in list(f.by_type("IfcAnnotation")):                 # solo la cámara de esta vista
         if a.id() != cam.id():
@@ -518,7 +538,7 @@ def dibujar(ruta_ifc: str, v: dict, opciones: dict | None = None, carpeta: str |
     esc = int(v.get("escala") or (10 if v.get("tipo", "").startswith("detalle") else 100))
     s = dr.draw_settings(drawing_guid=guid, auto_floorplan=False, cells=False, exclude_entities=excl, scale=1 / esc,
                          width=2000, height=2000)
-    if v.get("tipo", "").startswith("detalle"):
+    if v.get("tipo", "").startswith("detalle") or v.get("recorte"):     # solo lo que cae en la región: más rápido
         svg = _dibujar_solo(dr, s, f, _cercanos(f, cam, excl, cj) + [cam])
     else:
         svg = dr.main(s, [f])
@@ -527,5 +547,8 @@ def dibujar(ruta_ifc: str, v: dict, opciones: dict | None = None, carpeta: str |
     titulo = v.get("titulo") or v.get("nombre") or ""
     info_a = anotar(raw, raw + ".an.svg", f, cam, titulo=titulo if op["titulo"] else None, escala=f"1:{esc}", opciones=op, vista=v, cajas=cj)
     w, h = postprocesar(raw + ".an.svg", os.path.join(carpeta, "vista.svg"))
-    return {"svg": open(os.path.join(carpeta, "vista.svg"), encoding="utf-8").read(), "ancho_mm": w, "alto_mm": h, "info": info_a,
-            "escala": f"1:{esc}"}
+    final = open(os.path.join(carpeta, "vista.svg"), encoding="utf-8").read()
+    m = re.search(r'viewBox="([-\d.e]+) ([-\d.e]+) ', final)
+    b = info_a.get("bloque")
+    bloque = [b[0] - float(m.group(1)), b[1] - float(m.group(2)), b[2] - float(m.group(1)), b[3] - float(m.group(2))] if (m and b) else None
+    return {"svg": final, "ancho_mm": w, "alto_mm": h, "info": info_a, "escala": f"1:{esc}", "bloque": bloque}

@@ -432,8 +432,8 @@ body.sin-scroll { overflow: hidden; }
 .ev-mal { color: #c62828; }
 .ev-bien { color: #1b7f3a; }
 .ev-estado { font-size: 12.5px; }
-.ev-cuerpo { flex: 1; display: grid; grid-template-columns: 250px minmax(0, 1fr) 270px; min-height: 0; }
-.ev-izq, .ev-der { padding: 10px; overflow: auto; border-right: 1px solid var(--borde); font-size: 13px; }
+.ev-cuerpo { flex: 1; display: grid; grid-template-columns: 290px minmax(0, 1fr) 280px; min-height: 0; }
+.ev-izq, .ev-der { padding: 10px; overflow-y: auto; overflow-x: hidden; border-right: 1px solid var(--borde); font-size: 13px; }
 .ev-der { border-right: none; border-left: 1px solid var(--borde); }
 .ev-tit { font-weight: 600; margin-bottom: 8px; }
 .ev-centro { min-width: 0; min-height: 0; background: #6b7280; }
@@ -460,3 +460,25 @@ body.sin-scroll { overflow: hidden; }
 .ev-fila { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .ev-fila label { flex: 1; }
 @media (max-width: 1000px) { .ev-cuerpo { grid-template-columns: 1fr; grid-template-rows: auto 60vh auto; } .ev-izq, .ev-der { border: none; } }
+.ev-pests { display: flex; gap: 4px; margin-bottom: 8px; }
+.ev-pest { flex: 1; font-size: 12px; padding: 5px 4px; border: 1px solid var(--borde); background: #f4f6f9; border-radius: 6px; cursor: pointer; }
+.ev-pest.activa { background: #fff; border-color: #2563eb; color: #2563eb; font-weight: 600; }
+.ev-x, .ev-mas { border: none; background: none; cursor: pointer; color: var(--tenue); font-size: 13px; padding: 0 4px; }
+.ev-x:hover { color: #c62828; }
+.ev-mas { font-size: 16px; color: #2563eb; font-weight: 700; }
+.ev-nav details { margin: 2px 0; }
+.ev-nav summary { cursor: pointer; font-weight: 600; padding: 3px 0; }
+.ev-nav .ev-sub { margin-left: 10px; }
+.ev-nav .ev-sub summary { font-weight: 500; color: #374151; }
+.ev-navit { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 14px; border-radius: 5px; cursor: grab; font-size: 12.5px; }
+.ev-navit:hover { background: #eef3ff; }
+.ev-mini { font-size: 11.5px; }
+.ev-sub-t { font-weight: 600; margin-top: 12px; }
+.ev-crop { fill: none; stroke: #f97316; stroke-width: 0.5; stroke-dasharray: 3 1.5; pointer-events: none; }
+.ev-manija { fill: #fff; stroke: #f97316; stroke-width: 0.5; cursor: pointer; }
+.ev-manija.m-n, .ev-manija.m-s { cursor: ns-resize; }
+.ev-manija.m-e, .ev-manija.m-o { cursor: ew-resize; }
+.ev-manija.m-no, .ev-manija.m-se { cursor: nwse-resize; }
+.ev-manija.m-ne, .ev-manija.m-so { cursor: nesw-resize; }
+.ev-guia { stroke: #d946ef; stroke-width: 0.35; stroke-dasharray: 2 1; pointer-events: none; }
+.toast { z-index: 1000; }
