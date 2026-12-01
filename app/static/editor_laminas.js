@@ -298,7 +298,7 @@ async function fijarTodas() {
 }
 
 async function mover(v, x, y, guardar = true) {
-  x = Math.round(x * 2) / 2; y = Math.round(y * 2) / 2;
+  x = Math.round(x * 100) / 100; y = Math.round(y * 100) / 100;      // 0,01 mm: los ejes calzados quedan exactos
   if (E.previas[v.k]) Object.assign(E.previas[v.k], { x, y });
   v.x = x; v.y = y;
   await fijarTodas();
@@ -460,10 +460,45 @@ function lineasDe(v, x, y) {
   if (rm) { xs.push(x + rm[0], x + rm[2], x + (rm[0] + rm[2]) / 2); ys.push(y + rm[1], y + rm[3], y + (rm[1] + rm[3]) / 2); }
   return { xs, ys };
 }
+// alineación por ejes con el mismo nombre (eje 1 de la planta con el eje 1 de la elevación): manda sobre los bordes
+function ajusteEjes(v, x, y, tol) {
+  const mios = v.ejes, res = { dx: null, dy: null, lx: [], ly: [] };
+  if (!mios || E.previas[v.k]) return res;
+  for (const [dir, d, pos] of [["v", "dx", "lx"], ["h", "dy", "ly"]]) {
+    const yo = new Map((mios[dir] || []).map(([t, c]) => [t, c]));
+    if (!yo.size) continue;
+    for (const o of E.datos.vistas) {
+      if (o.k === v.k || !o.ejes || E.previas[o.k] || o.escala !== v.escala) continue;
+      const go = geo(o), base = dir === "v" ? go.x : go.y, mi = dir === "v" ? x : y;
+      const comunes = (o.ejes[dir] || []).filter(([t]) => yo.has(t));
+      if (!comunes.length) continue;
+      // desplazamiento que calza cada eje común; se toma el más cercano y se marcan todos los que quedan calzados
+      const despl = comunes.map(([t, c]) => [t, base + c - (mi + yo.get(t)), base + c]);
+      const [, mejor] = despl.reduce((a, b) => (Math.abs(b[1]) < Math.abs(a[1]) ? b : a));
+      if (Math.abs(mejor) < tol && (res[d] === null || Math.abs(mejor) < Math.abs(res[d]))) {
+        res[d] = mejor;
+        res[pos] = despl.filter(([, dd]) => Math.abs(dd - mejor) < 0.3).map(([t, , c]) => [t, c]);
+      }
+    }
+  }
+  return res;
+}
+
 function ajustarAGuias(v, x, y, libre) {
   E.capaGuias.replaceChildren();
   if (libre) return { x, y };
   const tol = Math.max(1.2, E.vb[2] / 180);
+  const ej = ajusteEjes(v, x, y, Math.max(6, tol * 3));
+  for (const [t, c] of ej.lx) {
+    E.capaGuias.append(sv("line", { x1: c, y1: 0, x2: c, y2: 594, class: "ev-guia ev-guia-eje" }));
+    const tx = sv("text", { x: c + 1, y: E.vb[1] + 6, class: "ev-guia-txt" }); tx.textContent = `eje ${t}`; E.capaGuias.append(tx);
+  }
+  for (const [t, c] of ej.ly) {
+    E.capaGuias.append(sv("line", { x1: 0, y1: c, x2: 841, y2: c, class: "ev-guia ev-guia-eje" }));
+    const tx = sv("text", { x: E.vb[0] + 2, y: c - 1, class: "ev-guia-txt" }); tx.textContent = `eje ${t}`; E.capaGuias.append(tx);
+  }
+  if (ej.dx !== null) x += ej.dx;
+  if (ej.dy !== null) y += ej.dy;
   const mias = lineasDe(v, x, y);
   let dx = null, dy = null, gx = null, gy = null;
   for (const o of E.datos.vistas) {
@@ -472,6 +507,8 @@ function ajustarAGuias(v, x, y, libre) {
     for (const a of mias.xs) for (const b of sus.xs) if (Math.abs(b - a) < tol && (dx === null || Math.abs(b - a) < Math.abs(dx))) { dx = b - a; gx = b; }
     for (const a of mias.ys) for (const b of sus.ys) if (Math.abs(b - a) < tol && (dy === null || Math.abs(b - a) < Math.abs(dy))) { dy = b - a; gy = b; }
   }
+  if (ej.dx !== null) dx = gx = null;                   // ya calzada por ejes: no se mueve por bordes
+  if (ej.dy !== null) dy = gy = null;
   if (gx !== null) E.capaGuias.append(sv("line", { x1: gx, y1: 0, x2: gx, y2: 594, class: "ev-guia" }));
   if (gy !== null) E.capaGuias.append(sv("line", { x1: 0, y1: gy, x2: 841, y2: gy, class: "ev-guia" }));
   return { x: x + (dx || 0), y: y + (dy || 0) };

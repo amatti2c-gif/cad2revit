@@ -243,6 +243,8 @@ def anotar(svg_in, svg_out, f, dibujo, titulo=None, escala="1:100", opciones=Non
             out.append((v, t))
         return out
     vert, hori = depurar(vert), depurar(hori)
+    # posición de cada eje en el papel (para alinear vistas por sus ejes en el editor), aunque no se dibujen
+    ejes_pos = {"v": [[str(t), round(float(x), 3)] for x, t in vert], "h": [[str(t), round(float(y), 3)] for y, t in hori]}
     if not op["ejes"]:
         vert, hori = [], []
     top = y0 - 12
@@ -310,7 +312,7 @@ def anotar(svg_in, svg_out, f, dibujo, titulo=None, escala="1:100", opciones=Non
     st = dom.createElement("style"); st.appendChild(dom.createCDATASection(ESTILO_ANOT))
     dom.documentElement.appendChild(st)
     open(svg_out, "w", encoding="utf-8").write(dom.toxml())
-    return {"ejes_v": len(vert), "ejes_h": len(hori), "bloque": [round(float(x), 3) for x in bloque]}
+    return {"ejes_v": len(vert), "ejes_h": len(hori), "bloque": [round(float(x), 3) for x in bloque], "ejes_pos": ejes_pos}
 
 
 # ----------------------------------------------------------------------------------- etiquetas y cotas

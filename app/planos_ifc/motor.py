@@ -551,4 +551,9 @@ def dibujar(ruta_ifc: str, v: dict, opciones: dict | None = None, carpeta: str |
     m = re.search(r'viewBox="([-\d.e]+) ([-\d.e]+) ', final)
     b = info_a.get("bloque")
     bloque = [b[0] - float(m.group(1)), b[1] - float(m.group(2)), b[2] - float(m.group(1)), b[3] - float(m.group(2))] if (m and b) else None
-    return {"svg": final, "ancho_mm": w, "alto_mm": h, "info": info_a, "escala": f"1:{esc}", "bloque": bloque}
+    ejes_vista = None
+    if m and info_a.get("ejes_pos"):                       # en coordenadas de la vista (origen arriba a la izquierda)
+        ox, oy = float(m.group(1)), float(m.group(2))
+        ep = info_a["ejes_pos"]
+        ejes_vista = {"v": [[t, round(x - ox, 3)] for t, x in ep["v"]], "h": [[t, round(y - oy, 3)] for t, y in ep["h"]]}
+    return {"svg": final, "ancho_mm": w, "alto_mm": h, "info": info_a, "escala": f"1:{esc}", "bloque": bloque, "ejes": ejes_vista}

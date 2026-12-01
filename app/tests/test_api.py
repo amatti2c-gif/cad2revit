@@ -814,6 +814,11 @@ def test_planos_ifc_editor_laminas(cliente, tmp_path):
     assert "E-101" in cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/fondo.svg").text
     assert cliente.get(f"/api/proyectos/{pid}/ifc/lamina/0/vista/9.svg").status_code == 404
     alto0, bloque0 = ed["vistas"][0]["alto_mm"], ed["vistas"][0]["bloque"]
+    # ejes de la planta en el papel (para alinear vistas por ejes en el editor): 1..4 en x, A..C en y, en orden
+    ej = ed["vistas"][0]["ejes"]
+    assert [t for t, _ in ej["v"]] == ["1", "2", "3", "4"] and [t for t, _ in ej["h"]][0] in ("A", "C")
+    xs = [x for _, x in ej["v"]]
+    assert xs == sorted(xs) and abs((xs[1] - xs[0]) - 50.0) < 0.5            # 5 m a 1:100 = 50 mm
     assert bloque0 and bloque0[2] > bloque0[0]
     # recorte (mitad de arriba de la región del modelo): la vista queda más baja, con su nueva región
     cfg["laminas"][0]["vistas"][0]["recorte"] = [0, 0, 1, 0.5]

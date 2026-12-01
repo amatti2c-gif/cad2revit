@@ -482,3 +482,5 @@ body.sin-scroll { overflow: hidden; }
 .ev-manija.m-ne, .ev-manija.m-so { cursor: nesw-resize; }
 .ev-guia { stroke: #d946ef; stroke-width: 0.35; stroke-dasharray: 2 1; pointer-events: none; }
 .toast { z-index: 1000; }
+.ev-guia-eje { stroke: #0ea5e9; stroke-width: 0.4; stroke-dasharray: none; }
+.ev-guia-txt { font-size: 3px; fill: #0369a1; font-family: Arial, sans-serif; pointer-events: none; }

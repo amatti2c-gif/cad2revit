@@ -177,7 +177,7 @@ def guardar_config(d: Path, cfg: dict) -> dict:
 # ------------------------------------------------------------------------------------------- dibujo
 def _clave(d: Path, v: dict, op: dict) -> str:
     st = ruta_ifc(d).stat()
-    txt = json.dumps([v, op, st.st_size, st.st_mtime, 6], sort_keys=True, ensure_ascii=False)
+    txt = json.dumps([v, op, st.st_size, st.st_mtime, 7], sort_keys=True, ensure_ascii=False)
     return hashlib.sha1(txt.encode()).hexdigest()[:20]
 
 
@@ -231,7 +231,7 @@ def dibujar_vista(d: Path, v: dict, opciones: dict | None = None) -> dict:
     if p.is_file():
         return json.loads(p.read_text(encoding="utf-8"))
     r = motor.dibujar(str(ruta_ifc(d)), v, op)
-    r = {k: r.get(k) for k in ("svg", "ancho_mm", "alto_mm", "escala", "info", "bloque")}
+    r = {k: r.get(k) for k in ("svg", "ancho_mm", "alto_mm", "escala", "info", "bloque", "ejes")}
     r["sin_escala"] = v.get("tipo") == "3d" or "3D" in (v.get("nombre") or "").upper()
     _escribir(p, json.dumps(r, ensure_ascii=False))
     return r
@@ -341,7 +341,7 @@ def editor_estado(d: Path, i: int, empresa: dict | None = None) -> dict:
                     "listo": r is not None, "ancho_mm": r["ancho_mm"] if r else None, "alto_mm": r["alto_mm"] if r else None,
                     "x": pos_de[k][0] if k in pos_de else None, "y": pos_de[k][1] if k in pos_de else None,
                     "guardada": bool(v.get("pos")), "sin_escala": bool(r and r.get("sin_escala")),
-                    "bloque": (r or {}).get("bloque"), "recorte": v.get("recorte"),
+                    "bloque": (r or {}).get("bloque"), "recorte": v.get("recorte"), "ejes": (r or {}).get("ejes"),
                     "en_otras": [la2.get("numero") for j, la2 in enumerate(las) if j != i
                                  and any(_misma_vista(v, w) for w in la2.get("vistas") or [])]})
     return {"lamina": {"numero": la.get("numero"), "titulo": la.get("titulo")}, "hoja": geo, "vistas": out,
