@@ -868,3 +868,19 @@ def test_planos_ifc_niveles_para_calzar(tmp_path):
     assert [t for t, _ in el["ejes"]["v"]] == ["1", "2", "3", "4"]
     planta = motor.dibujar(ruta, {"tipo": "planta", "nivel": "Nivel 1", "nombre": "P"}, {})
     assert planta["ejes"]["n"] == []                                   # en planta los niveles no sirven para calzar
+
+
+def test_subir_plano_con_nombre_raro(cliente, tmp_path):
+    """Nombres con #, paréntesis, tildes o símbolos se limpian al subir en vez de rechazarse."""
+    import ezdxf
+    pid = _crear(cliente, ejemplo=False)
+    doc = ezdxf.new()
+    doc.modelspace().add_line((0, 0), (5000, 0), dxfattribs={"layer": "A-MURO"})
+    doc.saveas(tmp_path / "p.dxf")
+    contenido = (tmp_path / "p.dxf").read_bytes()
+    for raro, limpio in (("#Cabello - Calculista (1).dxf", "Cabello - Calculista 1.dxf"),
+                         ("Planta N°2, ampliación.DXF", "Planta N2 ampliacion.dxf")):
+        r = cliente.post(f"/api/proyectos/{pid}/planos", files=[("archivos", (raro, contenido))])
+        assert r.status_code == 201, r.text
+        assert r.json()["guardados"] == [limpio]
+    assert cliente.post(f"/api/proyectos/{pid}/planos", files=[("archivos", ("#().pdf", contenido))]).status_code == 400

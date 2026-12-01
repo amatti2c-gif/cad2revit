@@ -142,6 +142,19 @@ def _seguro(nombre: str, que: str = "nombre") -> str:
     return nombre
 
 
+def _nombre_subida(nombre: str) -> str:
+    """Nombre de archivo subido, limpiado para guardarlo: sin tildes ni símbolos (#, paréntesis, comas…), empezando por letra o
+    número. «#Cabello - Calculista (1).dxf» → «Cabello - Calculista 1.dxf»."""
+    import unicodedata
+    p = Path(nombre or "").name
+    base, ext = Path(p).stem, Path(p).suffix.lower()
+    base = unicodedata.normalize("NFKD", base).encode("ascii", "ignore").decode("ascii")
+    base = re.sub(r"[^A-Za-z0-9_.\- ]+", " ", base)
+    base = re.sub(r"\s+", " ", base).strip(" .-_")
+    base = (base or "plano")[: 120 - len(ext)].rstrip(" .-_")
+    return _seguro(base + ext, "nombre de archivo")
+
+
 def _slug(texto: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", texto.lower().translate(str.maketrans("áéíóúñü", "aeiounu"))).strip("-")
     return s[:60] or "proyecto"
@@ -1291,7 +1304,7 @@ async def subir_planos(pid: str, archivos: list[UploadFile] = File(...)):
     d = _proyecto(pid)
     guardados = []
     for up in archivos:
-        nombre = _seguro(Path(up.filename or "").name, "nombre de archivo")
+        nombre = _nombre_subida(up.filename or "")
         ext = Path(nombre).suffix.lower()
         if ext not in (".dxf", ".dwg"):
             raise HTTPException(400, f"{nombre}: solo se aceptan planos .dwg o .dxf")
