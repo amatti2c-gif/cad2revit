@@ -5240,7 +5240,8 @@ $("#inp-pifc")?.addEventListener("change", ev => intentar(async () => {
 
 
 // ------------------------------------------------------------------ pestaña 7: placas base y pernos de anclaje
-const pb = { fuentes: [], datos: null, res: null, sel: new Set(), elegida: null, horm: {}, ref: null, activa: null, t: null };
+const pb = { fuentes: [], datos: null, res: null, sel: new Set(), elegida: null, horm: {}, ref: null, activa: null, t: null,
+  defecto: {}, parSec: {} };
 const pbKey = f => `${f.tipo}/${encodeURIComponent(f.nombre)}`;
 const pbNum = (x, d = 2) => (x == null ? "—" : Number(x).toFixed(d).replace(".", ","));
 
@@ -5268,11 +5269,15 @@ async function pbCargarPilares() {
     (d.es_3d ? " (modelo 3D)" : " (eje 2D: momento en el plano del eje)");
   $("#pb-diametro").replaceChildren(h("option", { value: "auto" }, "automático"), ...d.opciones.pernos.map(x => h("option", { value: x }, x)));
   $("#pb-grado").replaceChildren(...d.opciones.grados.map(x => h("option", { value: x }, x)));
-  const par = { ...d.parametros_defecto, ...(d.guardado?.parametros || {}) };
-  $$("[data-pb]").forEach(el => { const v = par[el.dataset.pb]; el.value = typeof v === "boolean" ? String(v) : (v ?? ""); });
+  // parámetros de cada sección (cada placa): los guardados, o los generales del último diseño, o los por defecto
+  pb.defecto = { ...d.parametros_defecto, ...(d.guardado?.parametros || {}) };
+  pb.parSec = {};
+  for (const sec of new Set(d.pilares.map(p => p.seccion)))
+    pb.parSec[sec] = { ...pb.defecto, ...((d.guardado?.parametros_seccion || {})[sec] || {}) };
   pb.sel = new Set(d.guardado?.seleccion?.length ? d.guardado.seleccion : d.pilares.map(p => p.nudo));
   pb.horm = JSON.parse(JSON.stringify(d.guardado?.hormigon || {}));
-  pb.ref = d.pilares[0]?.nudo || null;
+  pb.ref = pbPorSeccion(d.pilares)[0]?.[1][0]?.nudo || null;
+  pbFormDeSeccion();
   if (!d.con_fundacion) $("#pb-estado").textContent += " · sin fundaciones en la pestaña 8: el hormigón sale de los parámetros (o escríbelo en la tabla)";
   pbTablaPilares();
   pbPredim();
@@ -5282,7 +5287,7 @@ async function pbCargarPilares() {
 }
 
 function pbHormBase(p) {
-  const par = pbParametros();
+  const par = pb.parSec[p.seccion] || pb.defecto;
   return p.hormigon || { origen: "parámetros", desc: "sin fundación: parámetros", Px: par.pedestal_x || "", Py: par.pedestal_y || "", alto: par.pedestal_alto };
 }
 
@@ -5325,7 +5330,7 @@ function pbTablaPilares() {
         placeholder: k === "alto" ? "" : "auto", "data-p": k,
         title: `${k === "alto" ? "Alto del hormigón bajo la placa" : `Hormigón en ${k === "Px" ? "x" : "y"}`} (mm), para los ${ps.length} pilares ${sec}`,
         onclick: ev => ev.stopPropagation(),
-        onfocus: () => { pb.ref = ps[0].nudo; pbMarcarRef(); pbActivar(k); pbPredim(); },
+        onfocus: () => { if (pbSecDe(pb.ref) !== sec) { pb.ref = ps[0].nudo; pbMarcarRef(); pbFormDeSeccion(); } pbActivar(k); pbPredim(); },
         oninput: ev => {
           const x = ev.target.value, igual = x === "" || Math.abs(+x - (+hs[k] || 0)) < 0.5;
           for (const p of ps) {
@@ -5343,17 +5348,18 @@ function pbTablaPilares() {
     chk.indeterminate = nSel > 0 && nSel < ps.length;
     const abierto = pb.abiertos?.has(sec);
     const apoyos = [...new Set(ps.map(p => p.tipo_apoyo === "rotula" ? "rótula" : (p.tipo_apoyo || "")))].join(" / ");
-    filas.push(h("tr", { "data-sec": sec, class: "pb-fila-sec" + (refEs ? " ref" : ""), onclick: () => { pb.ref = ps[0].nudo; pbMarcarRef(); pbPredim(); } },
+    filas.push(h("tr", { "data-sec": sec, class: "pb-fila-sec" + (refEs ? " ref" : ""), onclick: () => { pb.ref = ps[0].nudo; pbMarcarRef(); pbFormDeSeccion(); pbPredim(); } },
       h("td", {}, chk),
       h("td", {}, h("strong", {}, `PB-${i + 1}`)), h("td", {}, sec),
       h("td", {}, h("button", { class: "sec pb-ver", title: "Ver los pilares de esta sección",
         onclick: ev => { ev.stopPropagation(); pb.abiertos = pb.abiertos || new Set(); abierto ? pb.abiertos.delete(sec) : pb.abiertos.add(sec); pbTablaPilares(); } },
         `${abierto ? "▾" : "▸"} ${nSel}/${ps.length}`)),
       h("td", {}, apoyos), h("td", { class: "tenue" }, hs.desc), celdaH("Px"), celdaH("Py"), celdaH("alto"),
+      h("td", { class: "tenue pb-resumen-par" }, pbResumenPar(pb.parSec[sec] || pb.defecto)),
       h("td", {}, pbNum(de.P_comp)), h("td", {}, pbNum(de.P_trac)), h("td", {}, pbNum(de.V)), h("td", {}, pbNum(de.M))));
     if (abierto) {
       // detalle de la sección: cada pilar con su fundación y sus cargas; solo se marca o desmarca
-      filas.push(h("tr", { class: "pb-sub" }, h("td", {}), h("td", { colspan: 12 },
+      filas.push(h("tr", { class: "pb-sub" }, h("td", {}), h("td", { colspan: 13 },
         h("table", { class: "tabla pb-tabla-sub" },
           h("thead", {}, h("tr", {}, ...["", "Nudo", "Pilar (Revit)", "Apoyo", "Hormigón (de la fundación)", "Px × Py × alto (mm)", "Pu", "Tracción", "Vu", "Mu"].map(x => h("th", {}, x)))),
           h("tbody", {}, ...ps.map(p => {
@@ -5370,8 +5376,14 @@ function pbTablaPilares() {
   $("#pb-pilares").replaceChildren(
     h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Placa"), h("th", {}, "Sección"), h("th", {}, "Pilares"), h("th", {}, "Apoyo"),
       h("th", {}, "Hormigón bajo la placa"), h("th", {}, "Px (mm)"), h("th", {}, "Py (mm)"), h("th", {}, "Alto (mm)"),
-      h("th", {}, "Pu máx (tonf)"), h("th", {}, "Tracción máx (tonf)"), h("th", {}, "Vu máx (tonf)"), h("th", {}, "Mu máx (tonf·m)"))),
+      h("th", {}, "Parámetros"), h("th", {}, "Pu máx (tonf)"), h("th", {}, "Tracción máx (tonf)"), h("th", {}, "Vu máx (tonf)"), h("th", {}, "Mu máx (tonf·m)"))),
     h("tbody", {}, ...filas));
+}
+
+function pbResumenPar(p) {
+  const v = x => (x ? x : "auto");
+  return `${p.n_pernos} φ ${p.diametro === "auto" ? "auto" : p.diametro} · ${String(p.grado || "").replace("ASTM ", "")} · ` +
+    `placa ${v(p.N)}×${v(p.B)}×${v(p.t)} · hef ${v(p.hef)} · f'c ${p.fc}`;
 }
 
 // pilares agrupados por sección (una placa por sección), de la sección con más pilares a la con menos
@@ -5384,6 +5396,19 @@ function pbPorSeccion(pilares) {
 function pbMarcarRef() {
   const sec = pbSecDe(pb.ref);
   $$("#pb-pilares tbody tr.pb-fila-sec").forEach(tr => tr.classList.toggle("ref", tr.dataset.sec === sec));
+}
+
+function pbFormDeSeccion() {
+  const sec = pbSecDe(pb.ref), par = pb.parSec[sec] || pb.defecto;
+  $$("[data-pb]").forEach(el => { const v = par[el.dataset.pb]; el.value = typeof v === "boolean" ? String(v) : (v ?? ""); });
+  const i = pbPorSeccion(pb.datos?.pilares || []).findIndex(([x]) => x === sec);
+  const t = $("#pb-par-tit");
+  if (t) t.textContent = sec ? `Parámetros de PB-${i + 1} · ${sec}` : "Parámetros";
+}
+
+function pbLeerForm() {
+  const sec = pbSecDe(pb.ref);
+  if (sec) pb.parSec[sec] = pbParametros();
 }
 
 function pbParametros() {
@@ -5637,8 +5662,23 @@ function pbEsquemas(g, c, crit) {
 }
 $$("[data-pb]").forEach(el => {
   el.addEventListener("focus", () => pbActivar(PB_COTA[el.dataset.pb]));
-  el.addEventListener("input", () => { pbActivar(PB_COTA[el.dataset.pb]); if (pb.datos) pbPredimPronto(); });
-  el.addEventListener("change", () => { if (pb.datos) { pbPredimPronto(); if (/^pedestal_/.test(el.dataset.pb)) pbTablaPilares(); } });
+  el.addEventListener("input", () => { pbActivar(PB_COTA[el.dataset.pb]); if (pb.datos) { pbLeerForm(); pbPredimPronto(); } });
+  el.addEventListener("change", () => {
+    if (!pb.datos) return;
+    pbLeerForm(); pbPredimPronto();
+    // solo el resumen de la fila (redibujar la tabla aquí se come el clic que provocó el cambio de foco)
+    const sec = pbSecDe(pb.ref), td = sec && $(`#pb-pilares tr.pb-fila-sec[data-sec="${CSS.escape(sec)}"] td.pb-resumen-par`);
+    if (td) td.textContent = pbResumenPar(pb.parSec[sec]);
+  });
+});
+$("#btn-pb-copiar")?.addEventListener("click", () => {
+  if (!pb.datos) return;
+  pbLeerForm();
+  const par = pbParametros();
+  for (const sec of Object.keys(pb.parSec)) pb.parSec[sec] = { ...par };
+  pb.defecto = { ...par };
+  pbTablaPilares();
+  toast("Parámetros copiados a todas las secciones");
 });
 $("#btn-pb-todos")?.addEventListener("click", () => { pb.sel = new Set((pb.datos?.pilares || []).map(p => p.nudo)); pbTablaPilares(); });
 $("#btn-pb-ninguno")?.addEventListener("click", () => { pb.sel = new Set(); pbTablaPilares(); });
@@ -5647,10 +5687,11 @@ $("#btn-pb-disenar")?.addEventListener("click", () => intentar(async () => {
   const f = pb.fuentes[+$("#pb-fuente").value];
   if (!f || !pb.datos) throw new Error("Elige un modelo analizado");
   if (!pb.sel.size) throw new Error("Marca al menos un pilar");
-  const par = pbParametros();
+  pbLeerForm();
   $("#btn-pb-disenar").disabled = true;
   try {
-    pb.res = await api("POST", P(`/placas/${pbKey(f)}`), { parametros: par, seleccion: [...pb.sel], hormigon: pb.horm });
+    pb.res = await api("POST", P(`/placas/${pbKey(f)}`), { parametros: pb.defecto, parametros_seccion: pb.parSec,
+                                                          seleccion: [...pb.sel], hormigon: pb.horm });
   } finally { $("#btn-pb-disenar").disabled = false; }
   pb.elegida = 0;
   pbResultados();

@@ -3077,7 +3077,8 @@ def placas_pilares(pid: str, tipo: str, nombre: str):
 
 
 class PedidoPlacas(BaseModel):
-    parametros: dict = {}
+    parametros: dict = {}             # los de las secciones que no tienen los suyos
+    parametros_seccion: dict = {}     # {sección: {parámetro: valor}}: cada placa (sección de pilar) con los suyos
     seleccion: list[str] = []         # nudos; vacío = todos los pilares con apoyo
     hormigon: dict = {}               # {nudo: {Px, Py, alto}} en mm: lo que el usuario cambió del pedestal o fundación
 
@@ -3134,6 +3135,8 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
     horm = _hormigon_pilares(d, tipo, nombre, f, res)
     try:
         par = PB.parametros(pedido.parametros)
+        par_sec = {s_: PB.parametros({**(pedido.parametros or {}), **v}) for s_, v in (pedido.parametros_seccion or {}).items()
+                   if isinstance(v, dict)}
         cambios = {k: v for k, v in (pedido.hormigon or {}).items() if isinstance(v, dict)}
         for v in cambios.values():
             for k in ("Px", "Py", "alto"):
@@ -3150,7 +3153,7 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
             continue
         sec = secs.get(str(a["pilar"])) or {}
         cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d)
-        hc = _hormigon_de(a, horm, cambios, par)
+        hc = _hormigon_de(a, horm, cambios, par_sec.get(sec.get("seccion") or "?", par))
         g = grupos.setdefault(sec.get("seccion") or "?", {"seccion": sec.get("seccion") or "?", "sec": sec, "apoyos": set(),
                                                           "pilares": [], "cargas": [], "hcs": []})
         g["apoyos"].add(a.get("tipo") or "")
@@ -3163,8 +3166,9 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
     for g in grupos.values():
         col = PB.dims_columna(g["sec"])
         hc = _hormigon_grupo(g["hcs"])
-        par_g = PB.ParametrosPlaca(**{**PB.a_dict(par), "pedestal_x": float(hc["Px"] or 0), "pedestal_y": float(hc["Py"] or 0),
-                                      "pedestal_alto": float(hc["alto"] or par.pedestal_alto)})
+        par_s = par_sec.get(g["seccion"], par)
+        par_g = PB.ParametrosPlaca(**{**PB.a_dict(par_s), "pedestal_x": float(hc["Px"] or 0), "pedestal_y": float(hc["Py"] or 0),
+                                      "pedestal_alto": float(hc["alto"] or par_s.pedestal_alto)})
         r = PB.disenar(g["cargas"], col, par_g)
         # combinación y pilar de cada verificación, con el aporte de cada caso de carga; la condición crítica es la
         # verificación con cargas de mayor razón
@@ -3177,7 +3181,7 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
         if con_cargas:
             k, v = max(con_cargas, key=lambda kv: kv[1]["razon"])
             r["critica"] = {"verificacion": k, **v}
-        placas.append({"seccion": g["seccion"], "tipo_apoyo": " / ".join(sorted(x for x in g["apoyos"] if x)),
+        placas.append({"seccion": g["seccion"], "parametros": PB.a_dict(par_s), "tipo_apoyo": " / ".join(sorted(x for x in g["apoyos"] if x)),
                        "columna_mm": col, "pilares": g["pilares"],
                        "hormigon": hc, "demandas": PB.envolvente(g["cargas"]), **r})
     # una placa por sección: PB-1, PB-2… de la sección con más pilares a la con menos
@@ -3185,6 +3189,7 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
     for i, p in enumerate(placas):
         p["tipo"] = f"PB-{i + 1}"
     salida = {"fecha": _ahora(), "parametros": PB.a_dict(par), "seleccion": sorted(sel),
+              "parametros_seccion": {s_: PB.a_dict(p_) for s_, p_ in par_sec.items()},
               "hormigon": cambios,
               "placas": placas, "etiquetas": PB.ETIQUETAS, "norma": "AISC Design Guide 1, 3.ª ed. (2024) · ACI 318-19 cap. 17"}
     _escribir(_placas_archivo(d, tipo, nombre), json.dumps(salida, ensure_ascii=False))
@@ -3192,7 +3197,7 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
 
 
 class PedidoPredim(BaseModel):
-    parametros: dict = {}
+    parametros: dict = {}             # los de la sección del pilar de referencia
     nudo: str | None = None           # pilar de referencia: su sección (la placa es la de toda la sección)
     hormigon: dict = {}
     seleccion: list[str] = []         # pilares marcados: el hormigón es el más chico de los de esa sección

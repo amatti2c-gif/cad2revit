@@ -173,3 +173,30 @@ def test_pernos_chicos():
     r = PB.disenar([("C", [20e3, 2e3, 0, 0, 0], False)], col, PB.ParametrosPlaca(diametro="M12", pedestal_x=600, pedestal_y=600))
     assert r["geometria"]["perno"] == "M12" and abs(r["resistencias"]["phiNsa_kN"] - 0.75 * 84.3 * 400 / 1000) < 0.1
     assert any("3/4" in x for x in r["sugerencias"])
+
+
+def test_parametros_por_seccion(tmp_path, monkeypatch):
+    """Cada sección de pilar (cada placa) se diseña con sus propios parámetros; las demás con los generales."""
+    import io
+    import json
+    monkeypatch.setenv("CAD2REVIT_DATOS", str(tmp_path))
+    from fastapi.testclient import TestClient
+    from app.servidor import app
+    from tests.test_sap_pynite import EJE
+    cli = TestClient(app)
+    pid = cli.post("/api/proyectos", json={"nombre": "prueba placas 3"}).json()["id"]
+    arch = {"archivo": ("eje.sap.json", io.BytesIO(json.dumps(EJE).encode()), "application/json")}
+    nombre = cli.post(f"/api/proyectos/{pid}/sap", files=arch).json()["nombre"]
+    assert cli.post(f"/api/proyectos/{pid}/sap/{nombre}/analizar", json={"parametros": {"cargas": {"modos": 6}}, "opciones": {}}).status_code == 200
+    u = f"/api/proyectos/{pid}/placas/eje/{nombre}"
+    secs = sorted({p["seccion"] for p in cli.get(u).json()["pilares"]})
+    s0 = secs[0]
+    res = cli.post(u, json={"parametros": {"n_pernos": 4}, "parametros_seccion": {s0: {"n_pernos": 6, "diametro": "1\"", "t": 25}}}).json()
+    p0 = next(p for p in res["placas"] if p["seccion"] == s0)
+    assert p0["geometria"]["n"] == 6 and p0["geometria"]["perno"] == '1"' and p0["geometria"]["t"] == 25
+    assert p0["parametros"]["n_pernos"] == 6
+    for p in res["placas"]:
+        if p["seccion"] != s0:
+            assert p["geometria"]["n"] == 4
+    guardado = cli.get(u).json()["guardado"]
+    assert guardado["parametros_seccion"][s0]["diametro"] == '1"'
