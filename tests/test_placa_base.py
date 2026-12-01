@@ -160,3 +160,16 @@ def test_aplastamiento_con_momento_grande():
         assert v["caso"] == "momento grande"
         razones.append(v["razon"])
     assert 0 < razones[0] < razones[1] < razones[2] < 1
+
+
+def test_pernos_chicos():
+    """3/8", 1/2", M10 y M12: área de tracción, tuerca pesada (F = 1,5 d + 1/8") y aviso de DG1 (3/4" recomendado)."""
+    from app.sap import placa_base as PB
+    for n in ('3/8"', '1/2"', "M10", "M12"):
+        assert n in PB.PERNOS
+    assert abs(PB._abrg(15.9, None) / PB.IN2 - 0.671) < 0.01          # la fórmula reproduce la tabla 4-2 en 5/8"
+    assert abs(PB._abrg(12.7, None) / PB.IN2 - 0.467) < 0.01
+    col = {"forma": "Pipe", "d": 150.0, "bf": 150.0, "tf": 5.0}
+    r = PB.disenar([("C", [20e3, 2e3, 0, 0, 0], False)], col, PB.ParametrosPlaca(diametro="M12", pedestal_x=600, pedestal_y=600))
+    assert r["geometria"]["perno"] == "M12" and abs(r["resistencias"]["phiNsa_kN"] - 0.75 * 84.3 * 400 / 1000) < 0.1
+    assert any("3/4" in x for x in r["sugerencias"])

@@ -41,17 +41,20 @@ TONF = 9806.65                                       # N
 IN2 = 645.16                                         # mm² por in²
 # DG1 tabla 4-1 (área de tracción) y tabla 4-2 (área de apoyo de la tuerca hexagonal pesada)
 PERNOS = {                                           # nombre: (diámetro mm, Ase mm², Abrg mm²)
+    "3/8\"": (9.5, 0.0775 * IN2, None), "1/2\"": (12.7, 0.142 * IN2, None),
     "5/8\"": (15.9, 0.226 * IN2, 0.671 * IN2), "3/4\"": (19.1, 0.334 * IN2, 0.911 * IN2),
     "7/8\"": (22.2, 0.462 * IN2, 1.19 * IN2), "1\"": (25.4, 0.606 * IN2, 1.50 * IN2),
     "1 1/8\"": (28.6, 0.763 * IN2, 1.85 * IN2), "1 1/4\"": (31.8, 0.969 * IN2, 2.24 * IN2),
     "1 1/2\"": (38.1, 1.41 * IN2, 3.12 * IN2), "1 3/4\"": (44.5, 1.90 * IN2, 4.14 * IN2),
     "2\"": (50.8, 2.50 * IN2, 5.32 * IN2),
-    "M16": (16.0, 157.0, None), "M20": (20.0, 245.0, None), "M22": (22.0, 303.0, None), "M24": (24.0, 353.0, None),
+    "M10": (10.0, 58.0, None), "M12": (12.0, 84.3, None), "M16": (16.0, 157.0, None), "M20": (20.0, 245.0, None), "M22": (22.0, 303.0, None), "M24": (24.0, 353.0, None),
     "M27": (27.0, 459.0, None), "M30": (30.0, 561.0, None),
 }
 # DG1 tabla 4-3 (AISC Manual tabla 14-2): perforación de la placa, ancho y espesor mínimos de la golilla (mm), F1554 Gr.36
 IN = 25.4
 TABLA_43 = {
+    # 3/8" y 1/2" no están en la tabla 4-3 (empieza en 3/4"): perforación d + 5/16" y golilla de 1 1/2" × 1/4"
+    9.5: (0.6875 * IN, 1.5 * IN, 0.25 * IN), 12.7: (0.8125 * IN, 1.5 * IN, 0.25 * IN),
     15.9: (1.1875 * IN, 2.0 * IN, 0.25 * IN), 19.1: (1.3125 * IN, 2.0 * IN, 0.25 * IN),
     22.2: (1.5625 * IN, 2.5 * IN, 0.3125 * IN), 25.4: (1.8125 * IN, 3.0 * IN, 0.375 * IN),
     28.6: (1.9375 * IN, 3.0 * IN, 0.5 * IN), 31.8: (2.0625 * IN, 3.5 * IN, 0.5 * IN),
@@ -220,7 +223,8 @@ def arranque_corte(pts, da, hef, fc, Px, Py, alto, direccion: str) -> tuple[floa
 
 
 def _abrg(da: float, tabla: float | None) -> float:
-    """Área de apoyo de la tuerca hexagonal pesada (DG1 tabla 4-2; métricos: entre caras F = 1,5 d + 3,2 mm)."""
+    """Área de apoyo de la tuerca hexagonal pesada (DG1 tabla 4-2; fuera de la tabla: entre caras F = 1,5 d + 1/8"
+    (3,2 mm), ASTM A563, que reproduce la tabla)."""
     if tabla:
         return tabla
     F = 1.5 * da + 3.2
@@ -557,6 +561,9 @@ def disenar(apoyo_cargas: list[tuple[str, list[float], bool]], col: dict, par: P
     if g["borde_pernos"] < 6 * g["da"]:
         sug.append(f"Pernos a {g['borde_pernos']:.0f} mm del borde del hormigón: se recomienda ≥ 6 da = {6 * g['da']:.0f} mm "
                    "(ACI 17.9.2).")
+    if g["da"] < 19.0:
+        sug.append(f"Pernos de {g['perno']} (menos de 3/4\"): DG1 4.5.3 recomienda 3/4\" F1554 Gr.36 siempre que sea posible, "
+                   "por robustez en obra (golpes, doblado y aplome durante el montaje).")
     if v.get("biaxial", {}).get("razon", 0) > 1:
         sug.append("La flexión biaxial no cumple (DG1 4-69): agranda la placa o los pernos.")
     return {**{k: x for k, x in r.items() if k != "_internas"}, "cumple": r["FU"] <= 1.0, "sugerencias": sug}
