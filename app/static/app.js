@@ -5286,37 +5286,92 @@ function pbHormBase(p) {
   return p.hormigon || { origen: "parámetros", desc: "sin fundación: parámetros", Px: par.pedestal_x || "", Py: par.pedestal_y || "", alto: par.pedestal_alto };
 }
 
+// una fila por sección de pilar (una placa por sección): el hormigón se ingresa una vez y vale para todos sus pilares
+function pbSecDe(nudo) { return pb.datos?.pilares.find(p => p.nudo === nudo)?.seccion; }
+
+function pbHormSeccion(ps) {
+  // el de la fundación: el más chico de los pilares marcados (o de todos si no hay marcados), medida por medida
+  const usados = ps.filter(p => pb.sel.has(p.nudo)).length ? ps.filter(p => pb.sel.has(p.nudo)) : ps;
+  const hs = usados.map(pbHormBase), out = {};
+  for (const k of ["Px", "Py", "alto"]) {
+    const v = hs.map(x => +x[k] || 0).filter(x => x > 0);
+    out[k] = v.length ? Math.min(...v) : "";
+  }
+  const descs = [...new Set(hs.map(x => x.desc.replace(/ F\d+$| Revit \d+.*$/, "")))];
+  const distintos = new Set(hs.map(x => `${x.Px}|${x.Py}|${x.alto}`)).size > 1;
+  out.desc = (descs.length === 1 ? descs[0] : descs.join(" / ")) + (distintos ? " · distinto entre pilares: se usa el más chico" : "");
+  // lo ingresado por el usuario: el mismo valor en todos los pilares de la sección
+  out.cambio = {};
+  for (const k of ["Px", "Py", "alto"]) {
+    const v = [...new Set(ps.map(p => pb.horm[p.nudo]?.[k]))];
+    if (v.length === 1 && v[0] != null && v[0] !== "") out.cambio[k] = v[0];
+  }
+  return out;
+}
+
 function pbTablaPilares() {
   const d = pb.datos;
-  const celdaH = (p, k) => {
-    const base = pbHormBase(p), v = pb.horm[p.nudo]?.[k];
-    const inp = h("input", { type: "number", step: 10, class: "pb-h" + (v != null && v !== "" ? " editado" : ""),
-      value: v != null && v !== "" ? v : (base[k] ?? ""), placeholder: k === "alto" ? "" : "auto",
-      title: `${k === "alto" ? "Alto del hormigón bajo la placa" : `Hormigón en ${k === "Px" ? "x" : "y"}`} (mm) · ${base.desc}`,
-      onclick: ev => ev.stopPropagation(),
-      onfocus: () => { pb.ref = p.nudo; pbMarcarRef(); pbActivar(k); pbPredim(); },
-      oninput: ev => {
-        const x = ev.target.value;
-        pb.horm[p.nudo] = { ...(pb.horm[p.nudo] || {}) };
-        if (x === "" || Math.abs(+x - (+base[k] || 0)) < 0.5) delete pb.horm[p.nudo][k]; else pb.horm[p.nudo][k] = +x;
-        ev.target.classList.toggle("editado", pb.horm[p.nudo][k] != null);
-        pbPredimPronto();
-      } });
-    inp.dataset.p = k;
-    return h("td", {}, inp);
+  const grupos = pbPorSeccion(d.pilares);
+  const env = ps => {
+    const m = k => Math.max(0, ...ps.filter(p => pb.sel.has(p.nudo) || !ps.some(q => pb.sel.has(q.nudo))).map(p => p.demandas[k] || 0));
+    return { P_comp: m("P_comp"), P_trac: m("P_trac"), V: m("V"), M: m("M") };
   };
+  const filas = [];
+  grupos.forEach(([sec, ps], i) => {
+    const hs = pbHormSeccion(ps), de = env(ps), refEs = pbSecDe(pb.ref) === sec;
+    const celdaH = k => {
+      const v = hs.cambio[k];
+      const inp = h("input", { type: "number", step: 10, class: "pb-h" + (v != null ? " editado" : ""), value: v != null ? v : hs[k],
+        placeholder: k === "alto" ? "" : "auto", "data-p": k,
+        title: `${k === "alto" ? "Alto del hormigón bajo la placa" : `Hormigón en ${k === "Px" ? "x" : "y"}`} (mm), para los ${ps.length} pilares ${sec}`,
+        onclick: ev => ev.stopPropagation(),
+        onfocus: () => { pb.ref = ps[0].nudo; pbMarcarRef(); pbActivar(k); pbPredim(); },
+        oninput: ev => {
+          const x = ev.target.value, igual = x === "" || Math.abs(+x - (+hs[k] || 0)) < 0.5;
+          for (const p of ps) {
+            pb.horm[p.nudo] = { ...(pb.horm[p.nudo] || {}) };
+            if (igual) delete pb.horm[p.nudo][k]; else pb.horm[p.nudo][k] = +x;
+          }
+          ev.target.classList.toggle("editado", !igual);
+          pbPredimPronto();
+        } });
+      return h("td", {}, inp);
+    };
+    const nSel = ps.filter(p => pb.sel.has(p.nudo)).length;
+    const chk = h("input", { type: "checkbox", checked: nSel === ps.length, onclick: ev => ev.stopPropagation(),
+      onchange: ev => { ps.forEach(p => ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo)); pbTablaPilares(); pbPredimPronto(); } });
+    chk.indeterminate = nSel > 0 && nSel < ps.length;
+    const abierto = pb.abiertos?.has(sec);
+    const apoyos = [...new Set(ps.map(p => p.tipo_apoyo === "rotula" ? "rótula" : (p.tipo_apoyo || "")))].join(" / ");
+    filas.push(h("tr", { "data-sec": sec, class: "pb-fila-sec" + (refEs ? " ref" : ""), onclick: () => { pb.ref = ps[0].nudo; pbMarcarRef(); pbPredim(); } },
+      h("td", {}, chk),
+      h("td", {}, h("strong", {}, `PB-${i + 1}`)), h("td", {}, sec),
+      h("td", {}, h("button", { class: "sec pb-ver", title: "Ver los pilares de esta sección",
+        onclick: ev => { ev.stopPropagation(); pb.abiertos = pb.abiertos || new Set(); abierto ? pb.abiertos.delete(sec) : pb.abiertos.add(sec); pbTablaPilares(); } },
+        `${abierto ? "▾" : "▸"} ${nSel}/${ps.length}`)),
+      h("td", {}, apoyos), h("td", { class: "tenue" }, hs.desc), celdaH("Px"), celdaH("Py"), celdaH("alto"),
+      h("td", {}, pbNum(de.P_comp)), h("td", {}, pbNum(de.P_trac)), h("td", {}, pbNum(de.V)), h("td", {}, pbNum(de.M))));
+    if (abierto) {
+      // detalle de la sección: cada pilar con su fundación y sus cargas; solo se marca o desmarca
+      filas.push(h("tr", { class: "pb-sub" }, h("td", {}), h("td", { colspan: 12 },
+        h("table", { class: "tabla pb-tabla-sub" },
+          h("thead", {}, h("tr", {}, ...["", "Nudo", "Pilar (Revit)", "Apoyo", "Hormigón (de la fundación)", "Px × Py × alto (mm)", "Pu", "Tracción", "Vu", "Mu"].map(x => h("th", {}, x)))),
+          h("tbody", {}, ...ps.map(p => {
+            const b = pbHormBase(p);
+            return h("tr", {},
+              h("td", {}, h("input", { type: "checkbox", checked: pb.sel.has(p.nudo),
+                onchange: ev => { ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo); pbTablaPilares(); pbPredimPronto(); } })),
+              h("td", {}, p.nudo), h("td", {}, p.pilar), h("td", {}, p.tipo_apoyo === "rotula" ? "rótula" : (p.tipo_apoyo || "")),
+              h("td", { class: "tenue" }, b.desc), h("td", {}, `${b.Px || "auto"} × ${b.Py || "auto"} × ${b.alto}`),
+              h("td", {}, pbNum(p.demandas.P_comp)), h("td", {}, pbNum(p.demandas.P_trac)), h("td", {}, pbNum(p.demandas.V)), h("td", {}, pbNum(p.demandas.M)));
+          }))))));
+    }
+  });
   $("#pb-pilares").replaceChildren(
-    h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Nudo"), h("th", {}, "Pilar (Revit)"), h("th", {}, "Sección"), h("th", {}, "Apoyo"),
-      h("th", {}, "Hormigón bajo el pilar"), h("th", {}, "Px (mm)"), h("th", {}, "Py (mm)"), h("th", {}, "Alto (mm)"),
-      h("th", {}, "Pu máx (tonf)"), h("th", {}, "Tracción (tonf)"), h("th", {}, "Vu (tonf)"), h("th", {}, "Mu (tonf·m)"))),
-    h("tbody", {}, ...pbPorSeccion(d.pilares).flatMap(([sec, ps], i) => [pbFilaGrupo(sec, ps, i), ...ps.map(p => h("tr", { "data-nudo": p.nudo, class: pb.ref === p.nudo ? "ref" : "",
-        onclick: () => { pb.ref = p.nudo; pbMarcarRef(); pbPredim(); } },
-      h("td", {}, h("input", { type: "checkbox", checked: pb.sel.has(p.nudo), "data-sec": sec, onclick: ev => ev.stopPropagation(),
-        onchange: ev => { ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo); pbSincGrupo(sec); pbPredimPronto(); } })),
-      h("td", {}, p.nudo), h("td", {}, p.pilar), h("td", {}, p.seccion), h("td", {}, p.tipo_apoyo === "rotula" ? "rótula" : (p.tipo_apoyo || "")),
-      h("td", { class: "tenue" }, pbHormBase(p).desc), celdaH(p, "Px"), celdaH(p, "Py"), celdaH(p, "alto"),
-      h("td", {}, pbNum(p.demandas.P_comp)), h("td", {}, pbNum(p.demandas.P_trac)), h("td", {}, pbNum(p.demandas.V)), h("td", {}, pbNum(p.demandas.M))))])));
-  pbPorSeccion(d.pilares).forEach(([sec]) => pbSincGrupo(sec));
+    h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Placa"), h("th", {}, "Sección"), h("th", {}, "Pilares"), h("th", {}, "Apoyo"),
+      h("th", {}, "Hormigón bajo la placa"), h("th", {}, "Px (mm)"), h("th", {}, "Py (mm)"), h("th", {}, "Alto (mm)"),
+      h("th", {}, "Pu máx (tonf)"), h("th", {}, "Tracción máx (tonf)"), h("th", {}, "Vu máx (tonf)"), h("th", {}, "Mu máx (tonf·m)"))),
+    h("tbody", {}, ...filas));
 }
 
 // pilares agrupados por sección (una placa por sección), de la sección con más pilares a la con menos
@@ -5326,28 +5381,9 @@ function pbPorSeccion(pilares) {
   return [...m.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
 }
 
-function pbFilaGrupo(sec, ps, i) {
-  const chk = h("input", { type: "checkbox", "data-grupo": sec, onclick: ev => ev.stopPropagation(),
-    onchange: ev => {
-      ps.forEach(p => ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo));
-      $$(`#pb-pilares input[data-sec="${CSS.escape(sec)}"]`).forEach(c => { c.checked = ev.target.checked; });
-      pbSincGrupo(sec); pbPredimPronto();
-    } });
-  const hs = ps.map(p => pbHormBase(p)), distintos = new Set(hs.map(x => `${x.Px}|${x.Py}|${x.alto}`)).size > 1;
-  return h("tr", { class: "pb-grupo" }, h("td", {}, chk),
-    h("td", { colspan: 12 }, `Placa ${i + 1}: ${sec} · ${ps.length} pilar${ps.length === 1 ? "" : "es"} `,
-      h("span", { class: "tenue" }, distintos ? "· hormigón distinto entre pilares: se diseña con el más chico" : "")));
-}
-
-function pbSincGrupo(sec) {
-  const c = $(`#pb-pilares input[data-grupo="${CSS.escape(sec)}"]`);
-  if (!c) return;
-  const hijos = $$(`#pb-pilares input[data-sec="${CSS.escape(sec)}"]`), n = hijos.filter(x => x.checked).length;
-  c.checked = n === hijos.length; c.indeterminate = n > 0 && n < hijos.length;
-}
-
 function pbMarcarRef() {
-  $$("#pb-pilares tbody tr").forEach(tr => tr.classList.toggle("ref", tr.dataset.nudo === pb.ref));
+  const sec = pbSecDe(pb.ref);
+  $$("#pb-pilares tbody tr.pb-fila-sec").forEach(tr => tr.classList.toggle("ref", tr.dataset.sec === sec));
 }
 
 function pbParametros() {
@@ -5371,7 +5407,7 @@ function pbActivar(p) {
 
 function pbIrACampo(p) {
   if (["Px", "Py", "alto"].includes(p) && pb.ref) {
-    const inp = $(`#pb-pilares tr[data-nudo="${pb.ref}"] input[data-p="${p}"]`);
+    const inp = $(`#pb-pilares tr.pb-fila-sec[data-sec="${CSS.escape(pbSecDe(pb.ref) || "")}"] input[data-p="${p}"]`);
     if (inp) { inp.scrollIntoView({ block: "center" }); inp.focus(); inp.select(); return; }
   }
   const k = Object.keys(PB_COTA).find(k => PB_COTA[k] === p && $(`[data-pb="${k}"]`));
