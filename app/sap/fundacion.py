@@ -64,10 +64,10 @@ class ParametrosFundacion:
     # NCh3171:2010 9.2.1, NOTA: fundaciones superficiales aisladas con las combinaciones (7) 0,6D + W y (8) 0,6D + E:
     # FS al volcamiento mayor que 1,5 y/o área comprimida mínima de 50 % (basta una de las dos)
     fs_volcamiento_06d: float = 1.5
-    # zapatas: verificación en UNA dirección de análisis a la vez (área en compresión y volcamiento por separado en cada
-    # eje de la zapata y en ±X, ±Y); False = flexión biaxial (zapata rígida con las dos excentricidades juntas y vuelco
-    # en todas las direcciones)
-    una_direccion: bool = True
+    # zapatas: False (por defecto) = biaxial: todas las componentes del modelo 3D, zapata rígida con las dos
+    # excentricidades juntas y vuelco en todas las direcciones; True = una dirección de análisis a la vez (W±X y EX
+    # solo en X, W±Y y EY solo en Y; área y volcamiento por separado en cada eje y en ±X, ±Y)
+    una_direccion: bool = False
     pct_compresion_06d: float = 0.50
     # materiales
     fc: float = 25.0                    # MPa
