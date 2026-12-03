@@ -2574,7 +2574,7 @@ def borrar_fundaciones_revit(pid: str, nombre: str):
 
 # sube cuando cambia cómo se interpretan o analizan las fundaciones: un resultado guardado con una versión anterior se
 # marca en la pestaña para volver a analizarlo
-VERSION_FUNDACION_3D = 4
+VERSION_FUNDACION_3D = 5
 
 
 @app.post("/api/proyectos/{pid}/modelos3d/{nombre}/fundacion")
@@ -2650,6 +2650,11 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
                 if l_.get("aislada") and "b_zapata" in cam:
                     dB = cam["b_zapata"] - float(l_["geometria"]["b_zapata"])
                     l_["x0"], l_["x1"] = float(l_.get("x0") or 0.0) - dB / 2, float(l_["x1"]) + dB / 2
+                # otra profundidad del sello Df: el terreno queda donde está y el sello baja (o sube) lo mismo; así el
+                # brazo de la fuerza horizontal hasta el sello (volcamiento) sigue a la fundación cambiada
+                if "profundidad" in cam and l_.get("z_sello") is not None:
+                    dz = cam["profundidad"] - float(l_["geometria"].get("profundidad") or cam["profundidad"])
+                    l_["z_sello"] = float(l_["z_sello"]) - dz
                 l_["geometria"] = {**l_["geometria"], **cam}
                 l_["cambios"] = cam
                 n_mod.add(str(l_.get("grupo") or l_["ids"][0]))

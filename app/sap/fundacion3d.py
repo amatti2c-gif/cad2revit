@@ -32,7 +32,10 @@ def _seccion(pf: ParametrosFundacion) -> dict:
         return a * b ** 3 * (1 / 3 - 0.21 * b / a * (1 - b ** 4 / (12 * a ** 4))) if b > 0 else 0.0
     J = j_rect(bp, hp) + j_rect(B, hz)
     Ec = 4700 * math.sqrt(pf.fc) * 1000 / G_ACC
-    peso = pf.gamma_hormigon * (A1 + A2) + pf.gamma_suelo * max(B - bp, 0) * max(pf.profundidad - hz, 0)
+    # suelo sobre la zapata: todo el ancho B en la altura Df − h_zapata, menos lo que ocupa el pedestal (sin pedestal,
+    # el ancho completo)
+    d_s = max(pf.profundidad - hz, 0)
+    peso = pf.gamma_hormigon * (A1 + A2) + pf.gamma_suelo * max(B * d_s - bp * min(hp, d_s), 0)
     return {"I": I, "J": J, "EI": Ec * I, "GJ": Ec / (2 * 1.2) * J, "yc": yc, "Ht": hp + hz, "peso": peso,
             "kv": pf.ks * 1000 * B, "kr": pf.ks * 1000 * B ** 3 / 12}
 
@@ -156,10 +159,22 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         trib[1:] += np.diff(t) / 2
         e["trib"] = trib
         e["viga"] = e["l"].get("clase") == "viga"
+        # zapata aislada: el pedestal es un dado b_pedestal × b_pedestal (no corre a todo el largo) y el suelo cubre
+        # B × L menos el dado; su peso se reparte en los nudos según su largo tributario
+        peso_l = sec["peso"]
+        if e["l"].get("aislada") and trib.sum() > 1e-9:
+            pf_ = e["pf"]
+            Lz = trib.sum()
+            hp_ = pf_.h_pedestal if pf_.h_pedestal >= 0.02 else 0.0
+            d_s = max(pf_.profundidad - pf_.h_zapata, 0)
+            W = (pf_.gamma_hormigon * (pf_.b_zapata * Lz * pf_.h_zapata + pf_.b_pedestal ** 2 * hp_)
+                 + pf_.gamma_suelo * max(pf_.b_zapata * Lz * d_s - pf_.b_pedestal ** 2 * min(hp_, d_s), 0))
+            peso_l = W / Lz
+        e["peso_l"] = peso_l
         for k, nid in enumerate(e["ids"]):
             kv_n[nid] += sec["kv"] * trib[k]
             kr_n.setdefault(nid, []).append((sec["kr"] * trib[k], ux, uy))
-            peso_n[nid] += sec["peso"] * trib[k]
+            peso_n[nid] += peso_l * trib[k]
         for k in range(len(t) - 1):
             L = t[k + 1] - t[k]
             if L < 1e-6:
@@ -322,9 +337,13 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             pos_n[nid] = e["A"] + e["u"] * t_
 
     def volcamiento(fac, F, miembros):
-        """FS = M estabilizante / M volcante del sistema, alrededor del borde de su huella hacia donde empuja la fuerza
-        horizontal (aplicada en la cara superior de la fundación). Vuelcan: la fuerza horizontal, los momentos de base
-        y los levantamientos; estabilizan: las cargas verticales hacia abajo (estructura y peso propio)."""
+        """FS = M estabilizante / M volcante del sistema, alrededor de un borde de su huella en planta, en el sello.
+        La carga vertical de cada nudo entra NETA (carga del pilar − levantamiento + peso propio y suelo sobre la
+        zapata): estabiliza si va hacia abajo y vuelca si el nudo queda traccionado; vuelcan además la fuerza horizontal
+        (a la cota de la base del pilar, brazo hasta el sello) y los momentos de base. Es el FS = N·B/2 / (M + H·h)
+        usual de una zapata. Se prueba el
+        vuelco hacia la dirección de la fuerza horizontal y cada 15° (los momentos de base o los levantamientos
+        excéntricos pueden volcar en otra dirección); manda el menor FS."""
         H = np.zeros(2)
         for i_ in miembros:
             for a in L_[i_]["l"]["apoyos"]:
@@ -335,22 +354,27 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         Hm = float(np.linalg.norm(H))
         if Hm < 1e-6:
             return None
-        h = H / Hm
-        borde = max(float((e_["A"] + e_["u"] * x_ + e_["n"] * sg * e_["pf"].b_zapata / 2) @ h)
-                    for e_ in (L_[i_] for i_ in miembros) for x_ in (e_["x0"], e_["x1"]) for sg in (1, -1))
         nodos = sorted({nid for i_ in miembros for nid in L_[i_]["ids"]})
-        est = volc = 0.0
-        for nid in nodos:
-            s_ = float(pos_n[nid] @ h) - borde                   # ≤ 0: detrás del borde de vuelco
-            fz = F[3 * nid]                                     # < 0: hacia abajo
-            c_v = s_ * fz                                       # > 0 estabiliza (peso detrás del borde)
-            c_m = float(F[3 * nid + 1] * h[1] - F[3 * nid + 2] * h[0])   # momentos (incluye H a la altura Ht)
-            for c_ in (c_v, c_m):
-                if c_ >= 0:
-                    est += c_
-                else:
-                    volc -= c_
-        return (est / volc if volc > 1e-9 else None), est, volc
+        esquinas = [e_["A"] + e_["u"] * x_ + e_["n"] * sg * e_["pf"].b_zapata / 2
+                    for e_ in (L_[i_] for i_ in miembros) for x_ in (e_["x0"], e_["x1"]) for sg in (1, -1)]
+        dirs = [H / Hm] + [np.array([math.cos(a_), math.sin(a_)]) for a_ in np.radians(np.arange(0, 360, 15))]
+        mejor = None
+        for h in dirs:
+            borde = max(float(p_ @ h) for p_ in esquinas)
+            est = volc = 0.0
+            for nid in nodos:
+                s_ = float(pos_n[nid] @ h) - borde               # ≤ 0: detrás del borde de vuelco
+                fz = F[3 * nid]                                 # < 0: hacia abajo
+                c_v = s_ * fz                                   # > 0 estabiliza (peso detrás del borde)
+                c_m = float(F[3 * nid + 1] * h[1] - F[3 * nid + 2] * h[0])   # momentos (incluye H a la altura del apoyo)
+                for c_ in (c_v, c_m):
+                    if c_ >= 0:
+                        est += c_
+                    else:
+                        volc -= c_
+            if volc > 1e-9 and (mejor is None or est / volc < mejor[0]):
+                mejor = (est / volc, est, volc)
+        return mejor
 
     # ---- servicio ----
     q_ev = pf_base.q_adm_eventual or 1.33 * pf_base.q_adm

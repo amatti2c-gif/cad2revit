@@ -753,3 +753,24 @@ def test_opciones_sismo_nch433_vertical_direcciones_y_estatico_un_nivel():
     assert len(variantes_sismo(("EX", "EY"), False, "independientes")) == 4
     assert len(variantes_sismo(("EX", "EY"), False, "100/30")) == 8
     assert len(variantes_sismo(("EX",), True)) == 8
+
+
+def test_volcamiento_zapata_aislada_a_mano():
+    """FS al volcamiento de una zapata aislada: peso del hormigón y del suelo sobre B × L (sin pedestal), fuerza
+    horizontal a la cota del apoyo con brazo hasta el sello; la carga del pilar entra neta (D − levantamiento)."""
+    from app.sap.fundacion import ParametrosFundacion
+    from app.sap.fundacion3d import analizar_emparrillado
+    pf = ParametrosFundacion(b_zapata=1.0, h_zapata=0.4, profundidad=0.8, b_pedestal=0.2, h_pedestal=0.0)
+    linea = {"dir": (1.0, 0.0), "eje": "X", "coord": 0.0, "A": [0.0, 0.0], "x0": 0.0, "x1": 1.0, "aislada": True,
+             "geometria": {"b_zapata": 1.0, "h_zapata": 0.4, "profundidad": 0.8, "b_pedestal": 0.2, "h_pedestal": 0.0},
+             "z_sello": -0.5, "nombre": "Z1",
+             "apoyos": [{"nudo": "n1", "t": 0.5, "xyz": [0.5, 0.0, 0.3],
+                         "casos": {"DEAD": [0, 0, 2.0, 0, 0, 0], "W1": [-0.5, 0, -1.0, 0, 0, 0]}}]}
+    emp = analizar_emparrillado([linea], {}, {"W1": "WIND"}, pf)
+    s = next(x for x in emp["lineas"][0]["servicio"] if x["combo"].startswith("0,6D+W"))
+    W = pf.gamma_hormigon * 1.0 * 1.0 * 0.4 + pf.gamma_suelo * 1.0 * 1.0 * 0.4
+    # carga vertical neta del pilar (0,6·D − levantamiento) más el peso propio, con brazo B/2; H con brazo hasta el sello
+    est = (0.6 * W + 0.6 * 2.0 - 1.0) * 0.5
+    volc = 0.5 * 0.8                                           # H × (z_apoyo − z_sello)
+    assert abs(s["M_estabilizante"] - est) < 1e-6 and abs(s["M_volcante"] - volc) < 1e-6
+    assert abs(s["FS_volcamiento"] - est / volc) < 1e-6

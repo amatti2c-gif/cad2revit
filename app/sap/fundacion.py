@@ -283,7 +283,8 @@ def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf
     Ec = 4700 * math.sqrt(pf.fc) * 1000 / G_ACC                          # tonf/m²
     EI = Ec * I
     k_lin = pf.ks * 1000 * B                                             # kgf/cm³ → tonf/m³, × B → tonf/m²
-    peso = pf.gamma_hormigon * (A1 + A2) + pf.gamma_suelo * max(B - bp, 0) * max(pf.profundidad - hz, 0)  # tonf/m
+    d_s = max(pf.profundidad - hz, 0)                 # suelo sobre la zapata: ancho B menos el pedestal (si lo hay)
+    peso = pf.gamma_hormigon * (A1 + A2) + pf.gamma_suelo * max(B * d_s - bp * min(hp, d_s), 0)  # tonf/m
     trib = np.zeros(len(xs))
     trib[:-1] += np.diff(xs) / 2
     trib[1:] += np.diff(xs) / 2
