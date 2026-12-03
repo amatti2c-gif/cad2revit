@@ -2807,7 +2807,7 @@ const funPctOk = (c, s) => funEs06(c.combo) ? funCumple06(c, s) : c.pct_compresi
 const funFsMal = (c, s) => c.FS_volcamiento != null && (funEs06(c.combo) ? !funCumple06(c, s) : c.FS_volcamiento < (s.fs_volc_exigido ?? 1.2));
 function funTexto06(s) {
   const k = s.combos_06d, p = k.peor;
-  return `con 0,6D (NCh3171 9.2.1): ${p.combo}: FS ${p.FS != null ? p.FS.toFixed(2) : "—"}, área ${(100 * p.pct).toFixed(0)} % → ` +
+  return `con 0,6D (NCh3171 9.2.1): ${p.combo}: FS ${p.FS != null ? p.FS.toFixed(2) : "—"}, área ${(100 * p.pct).toFixed(1).replace(".", ",")} % → ` +
     (k.cumple ? `cumple${p.por ? " por " + p.por : ""}` : `no cumple (FS > ${k.fs_exigido} o área ≥ ${(100 * k.pct_exigido).toFixed(0)} %)`);
 }
 function funCelda06(s) {
@@ -2815,7 +2815,7 @@ function funCelda06(s) {
   if (!k?.peor) return h("td", { class: "tenue" }, "—");
   const p = k.peor;
   return h("td", { class: k.cumple ? "cumple" : "nocumple", title: `${funTexto06(s)}. ${k.criterio}` },
-    `FS ${p.FS != null ? p.FS.toFixed(2) : "—"} · ${(100 * p.pct).toFixed(0)} %${k.cumple && p.por ? ` (por ${p.por})` : ""}`);
+    `FS ${p.FS != null ? p.FS.toFixed(2) : "—"} · ${(100 * p.pct).toFixed(1).replace(".", ",")} %${k.cumple && p.por ? ` (por ${p.por})` : ""}`);
 }
 const FUN_CLASE = { zapata: "zapata aislada", viga: "viga de fundación", zapata_corrida: "zapata corrida", muro: "sobrecimiento",
   losa: "losa / radier", muro_fundacion: "sobrecimiento" };
@@ -3353,19 +3353,39 @@ function funMostrar(d) {
   const peor = d.servicio.filter(c => c.estable).findIndex(c => c.combo === s.combo_pct);
   sel.value = antes && [...sel.options].some(o => o.value === antes) ? antes : `s:${Math.max(peor, 0)}`;
   funDibujar();
+  // qué falla en cada combinación (con el criterio que le corresponde: D completa o 0,6D de NCh3171)
+  const pc1 = x => x == null ? "—" : (100 * x).toFixed(1).replace(".", ",") + " %", f2c = x => f2(x).replace(".", ",");
+  const fallasCombo = c => {
+    const out = [];
+    if (!c.estable) return ["sin equilibrio"];
+    if (c.FU_presion > 1) out.push(`presión q ${f2c(c.q_max)} > q adm. ${f2c(c.q_adm)}`);
+    if (funEs06(c.combo)) {
+      if (!funCumple06(c, s)) out.push(`0,6D (NCh3171): FS ${f2c(c.FS_volcamiento)} ≤ ${f2c(s.combos_06d?.fs_exigido ?? 1.5)} y área ${pc1(c.pct_compresion)} < ${pc1(s.combos_06d?.pct_exigido ?? 0.5)}`);
+    } else {
+      if (c.pct_compresion < (s.pct_exigido ?? 0.8) - 1e-9) out.push(`área en compresión ${pc1(c.pct_compresion)} < ${pc1(s.pct_exigido ?? 0.8)}`);
+      if (c.FS_volcamiento != null && c.FS_volcamiento < (s.fs_volc_exigido ?? 1.2)) out.push(`FS volcamiento ${f2c(c.FS_volcamiento)} < ${f2c(s.fs_volc_exigido ?? 1.2)}`);
+    }
+    if (c.lateral !== false && c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1)) out.push(`FS deslizamiento ${f2c(c.FS_deslizamiento)} < ${f2c(s.fs_desliz_exigido ?? 1)}`);
+    return out;
+  };
+  const nMalas = d.servicio.filter(c => fallasCombo(c).length).length;
+  $("#fun-servicio-estado").replaceChildren(nMalas
+    ? h("span", { class: "nocumple" }, `${nMalas} de ${d.servicio.length} combinaciones no cumplen (filas en rojo; el motivo en la última columna)`)
+    : h("span", { class: "cumple" }, `Las ${d.servicio.length} combinaciones cumplen`));
   $("#fun-servicio").replaceChildren(
     h("thead", {}, h("tr", {}, ...["Combinación", "q máx. (tonf/m²)", "q adm.", "FU presión", "% área en compresión", "Asentamiento máx. (mm)",
-      "N (tonf)", "H (tonf)", "FS deslizamiento", "FS volcamiento"].map(t => h("th", {}, t)))),
-    h("tbody", {}, d.servicio.map(c => c.estable ? h("tr", {}, h("td", {}, c.combo), h("td", {}, f2(c.q_max)), h("td", {}, f2(c.q_adm)), celda(c.FU_presion),
+      "N (tonf)", "H (tonf)", "FS deslizamiento", "FS volcamiento", "Resultado"].map(t => h("th", {}, t)))),
+    h("tbody", {}, d.servicio.map(c => c.estable ? h("tr", { class: fallasCombo(c).length ? "fila-mala" : "" }, h("td", {}, c.combo), h("td", {}, f2(c.q_max)), h("td", {}, f2(c.q_adm)), celda(c.FU_presion),
       h("td", { class: funPctOk(c, s) ? "cumple" : "nocumple", title: funEs06(c.combo) ? (s.combos_06d?.criterio || "") : "NCh433 7.2.1" },
-        pc(c.pct_compresion)), h("td", {}, f2(c.asentamiento_max_mm)),
+        pc1(c.pct_compresion)), h("td", {}, f2(c.asentamiento_max_mm)),
       h("td", {}, f2(c.N)), h("td", {}, c.lateral === false ? "—" : f2(c.H)),
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay fuerza que deslice" }, "no aplica")
         : h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "" }, f2(c.FS_deslizamiento)),
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay momento volcante" }, "no aplica")
         : h("td", { class: funFsMal(c, s) ? "nocumple" : "",
-          title: c.M_volcante != null ? `M estabilizante ${f2(c.M_estabilizante)} / M volcante ${f2(c.M_volcante)} tonf·m` : "" }, f2(c.FS_volcamiento)))
-      : h("tr", {}, h("td", {}, c.combo), h("td", { class: "nocumple", colspan: 9 }, "sin equilibrio: la fundación vuelca o se levanta entera")))));
+          title: c.M_volcante != null ? `M estabilizante ${f2(c.M_estabilizante)} / M volcante ${f2(c.M_volcante)} tonf·m` : "" }, f2(c.FS_volcamiento)),
+      fallasCombo(c).length ? h("td", { class: "nocumple" }, "✘ " + fallasCombo(c).join("; ")) : h("td", { class: "cumple" }, "✔ cumple"))
+      : h("tr", { class: "fila-mala" }, h("td", {}, c.combo), h("td", { class: "nocumple", colspan: 10 }, "✘ sin equilibrio: la fundación vuelca o se levanta entera")))));
   const filas = lista => lista.map(v => h("tr", {}, h("td", {}, v.verificacion),
     h("td", {}, v.Mu_tonfm != null ? `Mu ${f2(v.Mu_tonfm)} tonf·m` : v.Vu_tonf != null ? `Vu ${f2(v.Vu_tonf)} tonf` : v.Pu_tonf != null ? `Pu ${f2(v.Pu_tonf)} tonf` : `ρ = ${v.valor != null ? v.valor.toFixed(4) : "—"}`),
     h("td", {}, v.phiMn_tonfm != null ? `φMn ${f2(v.phiMn_tonfm)}` : v.phiVn_tonf != null ? `φVn ${f2(v.phiVn_tonf)}` : v.phiPn_tonf != null ? `φPn ${f2(v.phiPn_tonf)}` : `mín. ${v.minimo}`),

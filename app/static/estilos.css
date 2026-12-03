@@ -257,6 +257,7 @@ legend { padding: 0 4px; }
 .fila-sap { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .sap-leyenda span { margin-right: 10px; }
 .nocumple { color: #b00020; font-weight: 600; }
+tr.fila-mala > td { background: rgba(176, 0, 32, 0.08); }
 .cumple { color: #1b6e20; }
 
 #sap-borrador summary { cursor: pointer; }
