@@ -219,16 +219,21 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                 H += -r[:2]
         return F, H
 
-    def resolver(F):
-        activo = np.ones(nn, bool)
+    def resolver_sub(nodos, F):
+        """Suelo solo en compresión (iterando los resortes activos) para los nudos de UN sistema de fundación. None si
+        no hay equilibrio (se levanta entero o vuelca)."""
+        dofs = np.array([3 * n + k for n in nodos for k in range(3)])
+        Kv_s, Kr_s, F_s, kv_s = K_vigas[dofs][:, dofs], Kr[dofs][:, dofs], F[dofs], kv_n[nodos]
+        m = len(nodos)
+        activo = np.ones(m, bool)
         for _ in range(40):
-            kv = np.where(activo, kv_n, 0.0)
-            Ks = sps.diags(np.repeat(kv, 3) * np.tile([1.0, 0, 0], nn))
+            kv = np.where(activo, kv_s, 0.0)
+            Ks = sps.diags(np.repeat(kv, 3) * np.tile([1.0, 0, 0], m))
             act3 = np.repeat(activo, 3).astype(float)
-            K = K_vigas + Ks + sps.diags(act3) @ Kr @ sps.diags(act3)
+            K = Kv_s + Ks + sps.diags(act3) @ Kr_s @ sps.diags(act3)
             try:
                 with np.errstate(all="raise"):
-                    d = sla.spsolve(K.tocsc(), F)
+                    d = sla.spsolve(K.tocsc(), F_s)
             except Exception:                                        # noqa: BLE001
                 return None
             if not np.all(np.isfinite(d)):
@@ -241,10 +246,35 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             if not activo.any():
                 return None
         # equilibrio vertical: la suma de las reacciones del suelo debe igualar la carga
-        qv = np.where(activo, -kv_n * d[0::3], 0.0)
-        if abs(qv.sum() - (-F[0::3].sum())) > 1e-3 * max(abs(F[0::3]).sum(), 1.0):
+        qv = np.where(activo, -kv_s * d[0::3], 0.0)
+        if abs(qv.sum() - (-F_s[0::3].sum())) > 1e-3 * max(abs(F_s[0::3]).sum(), 1.0):
             return None
-        return {"d": d, "activo": activo, "qv": qv}
+        return dofs, d, activo, qv
+
+    nodos_sis: dict = {}
+
+    def resolver(F):
+        """Cada sistema de fundación (elementos unidos entre sí) se resuelve por separado: una zapata aislada que se
+        levanta o vuelca no deja sin equilibrio a las demás. «fallan»: índices de los elementos sin equilibrio."""
+        if not nodos_sis:
+            for raiz_s, miembros in sistemas_v.items():
+                nodos_sis[raiz_s] = sorted({nid for i_ in miembros for nid in L_[i_]["ids"]})
+        d = np.zeros(ndof)
+        activo = np.zeros(nn, bool)
+        qv = np.zeros(nn)
+        fallan = set()
+        for raiz_s, miembros in sistemas_v.items():
+            r = resolver_sub(nodos_sis[raiz_s], F)
+            if r is None:
+                fallan.update(miembros)
+                continue
+            dofs, d_s, act_s, qv_s = r
+            d[dofs] = d_s
+            activo[nodos_sis[raiz_s]] = act_s
+            qv[nodos_sis[raiz_s]] = qv_s
+        if len(fallan) == len(L_):
+            return None
+        return {"d": d, "activo": activo, "qv": qv, "fallan": fallan}
 
     def esfuerzos(e, d):
         """Momento flector (+ tracción abajo), corte y torsión en los nudos de la fundación e."""
@@ -336,21 +366,29 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                 srv[i].append({"combo": nombre, "estable": False, "eventual": ev})
             glob_srv.append({"combo": nombre, "estable": False})
             continue
-        d, act, qv = r["d"], r["activo"], r["qv"]
+        d, act, qv, fallan = r["d"], r["activo"], r["qv"], r["fallan"]
         N_tot = float(qv.sum())
         H_tot = float(np.linalg.norm(H))
         # deslizamiento: solo en combinaciones con cargas horizontales (viento o sismo horizontal); con solo cargas
         # verticales no aplica (no hay fuerza que deslice)
         lateral = any(k.startswith("W") or k in ("EX", "EY") for k in fac)
         fs = pf_base.roce * N_tot / H_tot if lateral and H_tot > 1e-6 else None
-        glob_srv.append({"combo": nombre, "estable": True, "N": N_tot, "H": H_tot, "FS_deslizamiento": fs, "lateral": lateral})
+        g_ = {"combo": nombre, "estable": not fallan, "N": N_tot, "H": H_tot, "FS_deslizamiento": fs, "lateral": lateral}
+        if fallan:                                            # el conjunto no se verifica si alguna fundación no tiene equilibrio
+            g_ = {"combo": nombre, "estable": False, "fallan": len(fallan)}
+        glob_srv.append(g_)
         fs_v = {}
         if lateral:
             for raiz_s, miembros in sistemas_v.items():
+                if miembros[0] in fallan:
+                    continue
                 rv = volcamiento(fac, F, miembros)
                 for i_ in miembros:
                     fs_v[i_] = rv
         for i, e in enumerate(L_):
+            if i in fallan:
+                srv[i].append({"combo": nombre, "estable": False, "eventual": ev})
+                continue
             B = e["pf"].b_zapata
             ids = e["ids"]
             q_med = np.array([max(-d[3 * n], 0.0) * pf_base.ks * 1000 if act[n] else 0.0 for n in ids])   # tonf/m², media en el ancho
@@ -394,8 +432,10 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         r = resolver(F)
         if r is None:
             continue
-        d, act, qv = r["d"], r["activo"], r["qv"]
+        d, act, qv, fallan = r["d"], r["activo"], r["qv"], r["fallan"]
         for i, e in enumerate(L_):
+            if i in fallan:                                   # sin equilibrio con esta combinación (se avisa en servicio)
+                continue
             extra[i].append({"grupo": "Resistencia (LRFD, mayorada)", "nombre": nombre,
                              "q": [float(max(-d[3 * n], 0.0) * pf_base.ks * 1000) if act[n] else 0.0 for n in e["ids"]]})
             pz = peor[i]

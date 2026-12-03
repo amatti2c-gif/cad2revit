@@ -627,3 +627,23 @@ def test_volcamiento_del_sistema():
     lat = [c for c in srv if c.get("lateral") and c.get("FS_volcamiento")]
     assert lat and all(c["FS_volcamiento"] > 0 and abs(c["FS_volcamiento"] - c["M_estabilizante"] / c["M_volcante"]) < 1e-9 for c in lat)
     assert all(f["resumen_suelo"].get("FS_volc_min") for f in e["fundaciones"])
+
+
+def test_zapata_aislada_que_se_levanta_no_afecta_a_las_demas():
+    """Zapatas aisladas independientes: si una se levanta con el viento, solo ESA queda sin equilibrio en esa
+    combinación; las demás se verifican igual (antes el equilibrio era del conjunto y fallaban todas)."""
+    from sap.fundacion import ParametrosFundacion
+    from sap.fundacion3d import analizar_emparrillado
+
+    def zap(x, rz_w):
+        return {"dir": (1.0, 0.0), "eje": "X", "coord": 0.0, "aislada": True, "revit": True, "A": [x, 0.0], "x0": 0.0, "x1": 0.4,
+                "geometria": {"b_zapata": 0.4, "h_zapata": 0.25, "b_pedestal": 0.2, "h_pedestal": 0.0, "profundidad": 0.25},
+                "apoyos": [{"nudo": f"N{x:.0f}", "t": 0.2, "xyz": [x + 0.2, 0.0, 0.25],
+                            "casos": {"DEAD": [0, 0, 0.5, 0, 0, 0], "W": [0, 0, rz_w, 0, 0, 0]}}]}
+    ls = [zap(0.0, -0.1), zap(5.0, -1.0)]                 # la segunda: succión de 1 tonf contra 0,5 + 0,1 de peso
+    e = analizar_emparrillado(ls, {"1.2D+1.6W": {"DEAD": 1.2, "W": 1.6}}, {"DEAD": "DEAD", "W": "WIND"}, ParametrosFundacion())
+    ok, mala = (x["resumen_suelo"] for x in e["lineas"])
+    assert "D+W (W)" in mala["inestables"] and "0,6D+W (W)" in mala["inestables"]
+    assert not ok["inestables"]
+    assert next(s for s in e["lineas"][0]["servicio"] if s["combo"] == "D+W (W)")["estable"]
+    assert not next(g for g in e["conjunto"]["servicio"] if g["combo"] == "D+W (W)")["estable"]

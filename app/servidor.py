@@ -2645,6 +2645,10 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
                    if k in ("b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad") and v not in (None, "")
                    and (float(v) > 0 or (k == "h_pedestal" and float(v) == 0))}
             if cam:
+                # zapata aislada: el ancho nuevo también agranda su largo (crece igual hacia ambos lados, centrada)
+                if l_.get("aislada") and "b_zapata" in cam:
+                    dB = cam["b_zapata"] - float(l_["geometria"]["b_zapata"])
+                    l_["x0"], l_["x1"] = float(l_.get("x0") or 0.0) - dB / 2, float(l_["x1"]) + dB / 2
                 l_["geometria"] = {**l_["geometria"], **cam}
                 l_["cambios"] = cam
                 n_mod.add(str(l_.get("grupo") or l_["ids"][0]))

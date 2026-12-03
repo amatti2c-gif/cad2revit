@@ -2969,7 +2969,10 @@ function funMostrar3d(d) {
         celda(maxR(r.viga)), celda(maxR(r.zapata)), h("td", { class: "tenue" }, "—"));
       return h("tr", { class: "fila-clic", onclick: () => funElegirLinea(i) },
         h("td", {}, l.nombre), h("td", {}, f2(r.L)), celda(s.FU_presion_max),
-        h("td", { class: s.pct_compresion_min >= 0.8 ? "cumple" : "nocumple" }, pc(s.pct_compresion_min)),
+        s.inestables?.length
+          ? h("td", { class: "nocumple", title: "Sin equilibrio (vuelca o se levanta entera) con: " + s.inestables.join(", ") },
+            `vuelca o se levanta en ${s.inestables.length} comb.`)
+          : h("td", { class: s.pct_compresion_min >= 0.8 ? "cumple" : "nocumple" }, pc(s.pct_compresion_min)),
         celda(s.FS_desliz_min, s.fs_desliz_exigido ?? 1, true), celda(maxR(r.viga)), celda(maxR(r.zapata)), celda(maxR(r.pedestal))); })));
   const sel = $("#sel-linea-fun"), antes = sel.value;
   sel.replaceChildren(...d.fund.map((l, i) => h("option", { value: i }, l.nombre)));
@@ -3206,7 +3209,8 @@ function funMostrar(d) {
       `deslizamiento: FS mín. ${f2(s.FS_desliz_min)} (exigido ≥ ${f2(s.fs_desliz_exigido ?? 1)})`),
     ...(s.FS_volc_min != null ? [" · ", h("span", { class: s.FS_volc_min < (s.fs_volc_exigido ?? 1.2) ? "nocumple" : "cumple" },
       `volcamiento: FS mín. ${f2(s.FS_volc_min)} (${s.combo_volc}; exigido ≥ ${f2(s.fs_volc_exigido ?? 1.2)})`)] : []),
-    s.inestables.length ? ` · ${s.inestables.length} combinación(es) sin equilibrio (vuelco)` : "",
+    s.inestables.length ? h("strong", { class: "nocumple" }, ` · ${s.inestables.length} combinación(es) sin equilibrio (vuelca o se levanta entera): ` +
+      `${s.inestables.join(", ")}. Agranda la zapata o su profundidad (más peso y suelo encima)`) : "",
     h("div", { class: "tenue" }, s.nota_deslizamiento || ""));
   const sel = $("#fun-combo"), antes = sel.value;
   const grupos = [h("optgroup", { label: "Servicio (ASD): suelo" }, ...d.servicio.filter(c => c.estable).map((c, i) => h("option", { value: `s:${i}` }, c.combo)))];
