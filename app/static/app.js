@@ -2914,7 +2914,7 @@ function funGeoInputs(geo, desdeRevit, orig = null, clave = null) {
     const valor = cambio != null ? cambio : (geo && geo[k] != null ? geo[k] : null);
     if (valor != null) el.value = +(valor / f).toPrecision(6);
     // el largo L solo es de las zapatas aisladas: en una fundación corrida de Revit su largo es el de Revit
-    const soloAislada = k === "l_zapata" && desdeRevit && clave && geo && geo.l_zapata == null;
+    const soloAislada = k === "l_zapata" && desdeRevit && clave && fun3.aisladaSel === false;
     el.readOnly = !!soloAislada;
     el.dataset.linea = desdeRevit && clave && !soloAislada ? clave : "";
     el.dataset.orig = o != null ? String(o) : "";
@@ -3079,8 +3079,15 @@ function funElegirLinea(i) {
   $("#sel-linea-fun").value = i;
   const l = d.fund[i];
   const deRevit = !!(d.geometria && l.revit);
+  // zapata aislada: su largo L se puede cambiar (en resultados anteriores sin «l_zapata», el largo sale de su nombre)
+  fun3.aisladaSel = l.aislada ?? /zapata aislada/i.test(l.nombre || "");
+  const conL = g => {
+    if (!g || g.l_zapata != null || !fun3.aisladaSel) return g;
+    const m = /L = ([\d.]+) m/.exec(l.nombre || "");
+    return m ? { ...g, l_zapata: Number(m[1]) } : g;
+  };
   // la geometría de un sistema es la de su elemento principal: los cambios se guardan con su clave (no la del sistema)
-  funGeoInputs(l.geometria || l.resultado.seccion, deRevit, deRevit ? (l.geometria_revit || l.geometria) : null,
+  funGeoInputs(conL(l.geometria || l.resultado.seccion), deRevit, deRevit ? conL(l.geometria_revit || l.geometria) : null,
     deRevit ? String(l.clave_cambios || l.grupo) : null);
   funEsquema();
   funMostrar(l.resultado);
