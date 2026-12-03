@@ -2746,8 +2746,9 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
          "nota": "Emparrillado 3D: todas las fundaciones juntas, unidas en sus cruces, sobre suelo que solo trabaja en "
                  "compresión (resorte vertical ks·B y al giro transversal ks·B³/12 por metro); cargas: las 6 componentes de "
                  "reacción de cada apoyo del modelo 3D (fuerzas horizontales aplicadas a la altura del pedestal + zapata). La "
-                 "presión máxima incluye el vuelco transversal en el ancho de la zapata; el deslizamiento se verifica para el "
-                 "conjunto (fuerza horizontal total contra el roce de todas las fundaciones)."}
+                 "presión máxima incluye el vuelco transversal en el ancho de la zapata; el deslizamiento se verifica para cada "
+                 "sistema de fundación (una zapata aislada sola, o los elementos unidos entre sí): su fuerza horizontal contra "
+                 "el roce de su carga en el suelo (con el peso del suelo) más el empuje pasivo bajo el terreno."}
     texto = json.dumps(d, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
     _hermano3d(f, ".fundacion.json").write_text(texto, encoding="utf-8")
     return Response(texto, media_type="application/json")

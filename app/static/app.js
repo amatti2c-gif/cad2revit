@@ -3063,18 +3063,98 @@ function funMostrar3d(d) {
               title: `${s.combo_pct}; exigido ≥ ${pc(s.pct_exigido ?? 0.8)} (NCh433 7.2.1)` }, pc(s.pct_compresion_min)),
         funCelda06(s),
         celda(s.FS_desliz_min, s.fs_desliz_exigido ?? 1, true), celda(maxR(r.viga)), celda(maxR(r.zapata)), celda(maxR(r.pedestal))); })));
-  const sel = $("#sel-linea-fun"), antes = sel.value;
-  sel.replaceChildren(...d.fund.map((l, i) => h("option", { value: i }, l.nombre)));
-  sel.value = antes && antes < d.fund.length ? antes : "0";
+  const antes = $("#sel-linea-fun").value;
+  const nMal = d.fund.filter(l => funFallas(l.resultado).length).length;
+  $("#fun-todas-tit").textContent = `Resumen de todas las fundaciones (${d.fund.length}; ${nMal ? nMal + " no cumplen" : "todas cumplen"})`;
+  funSelector(antes !== "" && Number(antes) < d.fund.length ? Number(antes) : 0);
+  const sel = $("#sel-linea-fun");
   const cj = d.conjunto;
   $("#fun-nota-lineas").textContent = (cj ? `Emparrillado 3D: ${d.lineas.length} fundación(es), ${cj.nudos} nudos, ${cj.cruces} unión(es) entre fundaciones; ` +
-    `deslizamiento del conjunto: FS mín. ${cj.FS_desliz_min != null ? cj.FS_desliz_min.toFixed(2) : "—"}. ` : "") +
+    `deslizamiento de todas las fundaciones juntas (referencia): FS ${cj.FS_desliz_min != null ? cj.FS_desliz_min.toFixed(2) : "—"}. ` : "") +
     (d.geometria ? `Geometría de Revit: ${d.geometria.replace(/^fun-/, "")}. ` : "Geometría automática. ") +
     (d.avisos?.length ? d.avisos.join(". ") + ". " : "") + (d.nota || "") + (d.fecha ? ` · ${d.fecha.slice(0, 16).replace("T", " ")}` : "");
   funPlanta3d();
   if (d.fund.length) funElegirLinea(Number(sel.value) || 0);
   intentar(funEsquema3d);
 }
+// ---- tipo de fundación: aislada, corrida, viga de fundación o continua (anillo, rectangular, en L, en T, en cruz…)
+const FUN_GRUPO = { aislada: "Zapatas aisladas", combinada: "Zapatas unidas (combinadas o con vigas de fundación)",
+  corrida: "Fundaciones corridas", continua: "Fundaciones continuas (anillo, rectangular, en L, en T…)", viga: "Vigas de fundación" };
+function funTipo(f) {
+  const d = fun3.d, ls = (f.lineas || []).map(i => d?.lineas?.[i]).filter(Boolean);
+  const r = f.resultado || {};
+  if (!r.resumen_suelo) return { clave: "viga", texto: "Viga de fundación (no apoya en el suelo)" };
+  const ais = l => l.aislada ?? false, sinSuelo = l => !l.resultado?.resumen_suelo;
+  if (ls.length <= 1) {
+    const l = ls[0] || f;
+    return (l.aislada ?? /zapata aislada/i.test(f.nombre || "")) ? { clave: "aislada", texto: "Zapata aislada" }
+      : { clave: "corrida", texto: "Fundación corrida (un tramo recto)" };
+  }
+  if (ls.every(ais)) return { clave: "combinada", texto: `Zapatas aisladas unidas (${ls.length}): zapata combinada` };
+  if (ls.some(ais) && ls.some(sinSuelo)) return { clave: "combinada", texto: `${ls.filter(ais).length} zapata(s) unidas por ${ls.filter(sinSuelo).length} viga(s) de fundación` };
+  // forma: uniones entre los tramos (extremo con extremo = esquina, extremo con el medio = T, medio con medio = cruz)
+  const seg = ls.map(l => {
+    const u = l.dir || [1, 0], A = l.A || [0, 0], x0 = l.resultado?.x0 ?? 0, x1 = l.resultado?.x1 ?? 0;
+    return { p: [A[0] + u[0] * x0, A[1] + u[1] * x0], q: [A[0] + u[0] * x1, A[1] + u[1] * x1], u, B: l.geometria?.b_zapata || 0.6 };
+  });
+  let esq = 0, te = 0, cruz = 0, paralelas = 0;
+  const grado = new Map(), clave = p => `${Math.round(p[0] * 5)}|${Math.round(p[1] * 5)}`;
+  for (let i = 0; i < seg.length; i++) for (let j = i + 1; j < seg.length; j++) {
+    const a = seg[i], b = seg[j], tol = Math.max(a.B, b.B) / 2 + 0.1;
+    const det = a.u[0] * -b.u[1] + b.u[0] * a.u[1];
+    if (Math.abs(det) < 1e-6) { if ([a.p, a.q].some(x => [b.p, b.q].some(y => Math.hypot(x[0] - y[0], x[1] - y[1]) < tol))) paralelas++; continue; }
+    const dx = b.p[0] - a.p[0], dy = b.p[1] - a.p[1];
+    const s_ = (dx * -b.u[1] + b.u[0] * dy) / det, t_ = (a.u[0] * dy - a.u[1] * dx) / det;
+    const La = Math.hypot(a.q[0] - a.p[0], a.q[1] - a.p[1]), Lb = Math.hypot(b.q[0] - b.p[0], b.q[1] - b.p[1]);
+    if (s_ < -tol || s_ > La + tol || t_ < -tol || t_ > Lb + tol) continue;
+    const extA = s_ < tol || s_ > La - tol, extB = t_ < tol || t_ > Lb - tol;
+    if (extA && extB) {
+      esq++;
+      const P_ = [a.p[0] + a.u[0] * s_, a.p[1] + a.u[1] * s_];
+      grado.set(clave(P_), (grado.get(clave(P_)) || 0) + 1);
+    } else if (extA || extB) te++; else cruz++;
+  }
+  const n = seg.length, tramos = `${n} tramos`;
+  let forma;
+  if (!te && !cruz && esq === n && n >= 3) forma = n === 4 && seg.every(x => Math.abs(x.u[0]) > 0.99 || Math.abs(x.u[1]) > 0.99) ? "rectangular (anillo cerrado)" : `anillo cerrado de ${n} lados`;
+  else if (n === 2 && esq === 1 && !te && !cruz) forma = "en L";
+  else if (n === 2 && te === 1) forma = "en T";
+  else if (n === 2 && cruz === 1) forma = "en cruz";
+  else if (!esq && !te && !cruz && paralelas === n - 1) forma = "corrida de varios tramos alineados";
+  else if (n === 3 && esq === 2 && !te && !cruz) forma = "en U (abierta)";
+  else forma = `continua de ${tramos} (${esq} esquina(s), ${te} unión(es) en T, ${cruz} cruce(s))`;
+  return { clave: "continua", texto: `Fundación continua ${forma}${forma.includes("tramos") ? "" : `, ${tramos}`}` };
+}
+// selector de una fundación: agrupado por tipo, con ✔ / ✘, y el filtro «solo las que no cumplen»
+function funSelector(elegida) {
+  const d = fun3.d; if (!d?.fund) return;
+  const malas = $("#chk-fun-malas").checked;
+  const grupos = {};
+  d.fund.forEach((f, i) => {
+    const mal = funFallas(f.resultado).length > 0;
+    if (malas && !mal) return;
+    (grupos[funTipo(f).clave] ||= []).push(h("option", { value: i }, `${mal ? "✘" : "✔"} ${f.nombre}`));
+  });
+  const sel = $("#sel-linea-fun");
+  sel.replaceChildren(...Object.keys(FUN_GRUPO).filter(k => grupos[k]).map(k => h("optgroup", { label: `${FUN_GRUPO[k]} (${grupos[k].length})` }, ...grupos[k])));
+  const vals = [...sel.options].map(o => Number(o.value));
+  $("#fun-cuenta").textContent = malas ? `${vals.length} de ${d.fund.length} no cumplen` : `${d.fund.length} fundación(es)`;
+  if (!vals.length) { sel.replaceChildren(h("option", { value: "" }, "— todas cumplen —")); return; }
+  sel.value = String(vals.includes(elegida) ? elegida : vals[0]);
+}
+function funMover(paso) {
+  const sel = $("#sel-linea-fun"), vals = [...sel.options].map(o => o.value).filter(v => v !== "");
+  if (!vals.length) return;
+  const k = (vals.indexOf(sel.value) + paso + vals.length) % vals.length;
+  funElegirLinea(Number(vals[k]));
+}
+$("#btn-fun-ant").addEventListener("click", () => funMover(-1));
+$("#btn-fun-sig").addEventListener("click", () => funMover(1));
+$("#chk-fun-malas").addEventListener("change", () => {
+  const antes = Number($("#sel-linea-fun").value) || 0;
+  funSelector(antes);
+  if ($("#sel-linea-fun").value !== "") funElegirLinea(Number($("#sel-linea-fun").value));
+});
 // la sección que se ve (①–⑤ y L) a todas las zapatas aisladas de Revit: se guarda como cambio de cada una
 async function funAplicarTodas() {
   const d = fun3.d;
@@ -3108,9 +3188,19 @@ async function funAplicarTodas() {
 $("#btn-fun-todas").addEventListener("click", () => intentar(funAplicarTodas));
 function funElegirLinea(i) {
   const d = fun3.d; if (!d || !d.fund?.[i]) return;
+  if (![...$("#sel-linea-fun").options].some(o => o.value === String(i))) { $("#chk-fun-malas").checked = false; funSelector(i); }
   $("#sel-linea-fun").value = i;
   const l = d.fund[i];
   const deRevit = !!(d.geometria && l.revit);
+  const tipo = fun3.tipoSel = funTipo(l);
+  const g = l.geometria || l.resultado.seccion || {}, cm = x => x == null ? "—" : `${+(x * 100).toFixed(1)}`;
+  const fallas = funFallas(l.resultado);
+  $("#fun-tipo").replaceChildren(h("strong", {}, tipo.texto), " · ",
+    tipo.clave === "aislada" ? `B ${cm(g.b_zapata)} × L ${cm(g.l_zapata ?? l.resultado.L)} × h ${cm(g.h_zapata)} cm`
+      : `ancho B ${cm(g.b_zapata)} cm × h ${cm(g.h_zapata)} cm, largo total ${(l.resultado.L ?? 0).toFixed(2)} m`,
+    tipo.clave === "viga" ? "" : `; pedestal ${g.h_pedestal >= 0.02 ? `${cm(g.b_pedestal)} × ${cm(g.h_pedestal)} cm` : "no tiene"}; sello Df ${cm(g.profundidad)} cm · `,
+    fallas.length ? h("span", { class: "nocumple" }, "✘ no cumple: " + fallas.join("; ")) : h("span", { class: "cumple" }, "✔ cumple todas las verificaciones"));
+  $("#fun-res .panel-tit span").textContent = `Resultados: ${l.nombre}`;
   // zapata aislada: su largo L se puede cambiar (en resultados anteriores sin «l_zapata», el largo sale de su nombre)
   fun3.aisladaSel = l.aislada ?? /zapata aislada/i.test(l.nombre || "");
   $("#btn-fun-todas").classList.toggle("oculto", !(deRevit && d.fund.some(x => x.revit && (x.aislada ?? /zapata aislada/i.test(x.nombre || "")))));
@@ -3372,13 +3462,25 @@ function funMostrar(d) {
   $("#fun-servicio-estado").replaceChildren(nMalas
     ? h("span", { class: "nocumple" }, `${nMalas} de ${d.servicio.length} combinaciones no cumplen (filas en rojo; el motivo en la última columna)`)
     : h("span", { class: "cumple" }, `Las ${d.servicio.length} combinaciones cumplen`));
+  // columnas según el tipo: aislada (área de la zapata rígida), corrida (largo en compresión) o continua (y el tramo
+  // donde está la presión máxima)
+  const tipo = (fun3.activo && fun3.tipoSel?.clave) || "corrida";
+  const continua = tipo === "continua" || tipo === "combinada";
+  const tramoQ = c => {
+    if (!continua || !c.q?.length || !d.tramos?.length) return "—";
+    const k = c.q.indexOf(Math.max(...c.q)), x_ = d.x?.[k];
+    const t_ = x_ == null ? null : d.tramos.find(t => x_ >= t.x0 - 1e-6 && x_ <= t.x1 + 1e-6);
+    return t_ ? t_.nombre || "—" : "—";
+  };
+  const cabPct = tipo === "aislada" ? "% área de la zapata en compresión" : "% largo en compresión";
   $("#fun-servicio").replaceChildren(
-    h("thead", {}, h("tr", {}, ...["Combinación", "q máx. (tonf/m²)", "q adm.", "FU presión", "% área en compresión", "Asentamiento máx. (mm)",
-      "N (tonf)", "H (tonf)", "FS deslizamiento", "FS volcamiento", "Resultado"].map(t => h("th", {}, t)))),
-    h("tbody", {}, d.servicio.map(c => c.estable ? h("tr", { class: fallasCombo(c).length ? "fila-mala" : "" }, h("td", {}, c.combo), h("td", {}, f2(c.q_max)), h("td", {}, f2(c.q_adm)), celda(c.FU_presion),
+    h("thead", {}, h("tr", {}, ...["Combinación", "N (tonf)", "q máx. (tonf/m²)", ...(continua ? ["q máx. en"] : []), "q adm.", "FU presión", cabPct,
+      ...(tipo === "aislada" ? [] : ["Asentamiento máx. (mm)"]), "H (tonf)", "FS deslizamiento", "FS volcamiento", "Resultado"].map(t => h("th", {}, t)))),
+    h("tbody", {}, d.servicio.map(c => c.estable ? h("tr", { class: fallasCombo(c).length ? "fila-mala" : "" }, h("td", {}, c.combo), h("td", {}, f2(c.N)),
+      h("td", {}, f2(c.q_max)), ...(continua ? [h("td", {}, tramoQ(c))] : []), h("td", {}, f2(c.q_adm)), celda(c.FU_presion),
       h("td", { class: funPctOk(c, s) ? "cumple" : "nocumple", title: funEs06(c.combo) ? (s.combos_06d?.criterio || "") : "NCh433 7.2.1" },
-        pc1(c.pct_compresion)), h("td", {}, f2(c.asentamiento_max_mm)),
-      h("td", {}, f2(c.N)), h("td", {}, c.lateral === false ? "—" : f2(c.H)),
+        pc1(c.pct_compresion)), ...(tipo === "aislada" ? [] : [h("td", {}, f2(c.asentamiento_max_mm))]),
+      h("td", {}, c.lateral === false ? "—" : f2(c.H)),
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay fuerza que deslice" }, "no aplica")
         : h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "",
           title: c.Pp != null ? `(μ·N + Pp) / H con empuje pasivo Pp = ${f2(c.Pp)} tonf` : "" }, f2(c.FS_deslizamiento) + (c.Pp ? ` (Pp ${f2(c.Pp)})` : "")),
@@ -3386,7 +3488,7 @@ function funMostrar(d) {
         : h("td", { class: funFsMal(c, s) ? "nocumple" : "",
           title: c.M_volcante != null ? `M estabilizante ${f2(c.M_estabilizante)} / M volcante ${f2(c.M_volcante)} tonf·m` : "" }, f2(c.FS_volcamiento)),
       fallasCombo(c).length ? h("td", { class: "nocumple" }, "✘ " + fallasCombo(c).join("; ")) : h("td", { class: "cumple" }, "✔ cumple"))
-      : h("tr", { class: "fila-mala" }, h("td", {}, c.combo), h("td", { class: "nocumple", colspan: 10 }, "✘ sin equilibrio: la fundación vuelca o se levanta entera")))));
+      : h("tr", { class: "fila-mala" }, h("td", {}, c.combo), h("td", { class: "nocumple", colspan: 12 }, "✘ sin equilibrio: la fundación vuelca o se levanta entera")))));
   const filas = lista => lista.map(v => h("tr", {}, h("td", {}, v.verificacion),
     h("td", {}, v.Mu_tonfm != null ? `Mu ${f2(v.Mu_tonfm)} tonf·m` : v.Vu_tonf != null ? `Vu ${f2(v.Vu_tonf)} tonf` : v.Pu_tonf != null ? `Pu ${f2(v.Pu_tonf)} tonf` : `ρ = ${v.valor != null ? v.valor.toFixed(4) : "—"}`),
     h("td", {}, v.phiMn_tonfm != null ? `φMn ${f2(v.phiMn_tonfm)}` : v.phiVn_tonf != null ? `φVn ${f2(v.phiVn_tonf)}` : v.phiPn_tonf != null ? `φPn ${f2(v.phiPn_tonf)}` : `mín. ${v.minimo}`),

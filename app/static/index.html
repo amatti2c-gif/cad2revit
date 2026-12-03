@@ -760,11 +760,19 @@
         </details>
       </div>
       <div class="panel oculto" id="fun-lineas-panel">
-        <div class="panel-tit"><span>Líneas de fundación del modelo 3D</span></div>
-        <div class="tabla-wrap"><table class="tabla sap-tabla" id="fun-lineas"></table></div>
+        <div class="panel-tit"><span>Fundaciones del modelo 3D</span></div>
+        <div class="fila-sap">
+          <button type="button" class="sec" id="btn-fun-ant" title="Fundación anterior">◀</button>
+          <label>Fundación <select id="sel-linea-fun"></select></label>
+          <button type="button" class="sec" id="btn-fun-sig" title="Fundación siguiente">▶</button>
+          <label><input type="checkbox" id="chk-fun-malas"> solo las que no cumplen</label>
+          <span id="fun-cuenta" class="tenue"></span>
+        </div>
+        <p id="fun-tipo"></p>
         <svg id="fun-planta" viewBox="0 0 100 40" role="img" aria-label="Planta de las fundaciones con la presión de contacto"></svg>
         <div id="fun-planta-leyenda" class="tenue sap-leyenda"></div>
-        <div class="fila-sap"><label>Ver el detalle de <select id="sel-linea-fun"></select></label></div>
+        <details id="fun-todas"><summary id="fun-todas-tit">Resumen de todas las fundaciones</summary>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="fun-lineas"></table></div></details>
         <p id="fun-nota-lineas" class="tenue"></p>
       </div>
       <div class="panel oculto" id="fun-res">
