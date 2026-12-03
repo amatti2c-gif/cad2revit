@@ -61,6 +61,11 @@ class ParametrosFundacion:
     q_adm_eventual: float | None = None # tonf/m², con viento o sismo; None = 1,33 · q_adm
     gamma_suelo: float = 1.8            # tonf/m³
     roce: float = 0.40                  # coeficiente de roce suelo-hormigón (deslizamiento)
+    # empuje pasivo (Rankine, Kp = tan²(45° + φ/2)) contra la cara de la fundación que empuja al suelo, solo bajo el
+    # nivel del terreno (Df desde el terreno al sello); se considera una fracción porque movilizarlo entero exige
+    # desplazamientos grandes. 0 = sin empuje pasivo. Sin efecto sísmico sobre el suelo (bajo el terreno no participa)
+    phi_suelo: float = 30.0             # grados, ángulo de roce interno del suelo
+    fraccion_pasivo: float = 0.5
     # FS mínimo al deslizamiento: 1,0 porque son zapatas corridas conectadas entre sí (el cálculo por eje, sin la
     # continuidad con las fundaciones transversales ni el empuje pasivo, es conservador)
     fs_deslizamiento: float = 1.0
@@ -263,6 +268,27 @@ def _expandir(combos: dict, vientos: list[str], sismo: dict | None = None) -> li
     return out
 
 
+def empuje_pasivo(pf: "ParametrosFundacion", largo: float, c_u: float, c_n: float, aislada: bool, fac_d: float = 1.0) -> float:
+    """Empuje pasivo (tonf) contra la cara de UNA fundación que avanza hacia el suelo, con la fuerza horizontal en la
+    dirección (c_u, c_n) = |cosenos| respecto de su eje u (largo) y de su normal n (ancho B). Rankine sin cohesión:
+    σp = γ·Kp·z desde el nivel del terreno; zapata (alto enterrado entre Df − hz y Df) y pedestal (bajo el terreno,
+    sobre la zapata). Ancho de la cara que empuja: proyección del contorno (B·c_u + L·c_n; el pedestal de una zapata
+    aislada es un dado bp × bp). Por la fracción movilizable. El peso del suelo no se mayora (fac_d no lo cambia)."""
+    if pf.fraccion_pasivo <= 0 or pf.phi_suelo <= 0:
+        return 0.0
+    kp = math.tan(math.radians(45 + pf.phi_suelo / 2)) ** 2
+    Df, hz = max(pf.profundidad, 0.0), pf.h_zapata
+    z_top = max(Df - hz, 0.0)                       # profundidad de la cara superior de la zapata (bajo el terreno)
+    W_z = pf.b_zapata * c_u + largo * c_n
+    P = pf.gamma_suelo * kp * (Df ** 2 - z_top ** 2) / 2 * W_z
+    hp = pf.h_pedestal if pf.h_pedestal >= 0.02 else 0.0
+    hp_e = min(hp, z_top)                           # pedestal enterrado: desde z_top − hp_e hasta z_top
+    if hp_e > 0:
+        W_p = pf.b_pedestal * (c_u + c_n) if aislada else pf.b_pedestal * c_u + largo * c_n
+        P += pf.gamma_suelo * kp * (z_top ** 2 - (z_top - hp_e) ** 2) / 2 * W_p
+    return pf.fraccion_pasivo * P
+
+
 def es_06d(combo: str) -> bool:
     """Combinaciones (7) y (8) de NCh3171 9.2.1: 0,6D + W y 0,6D + E."""
     return str(combo).replace(" ", "").startswith("0,6D")
@@ -366,6 +392,7 @@ def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf
     # ---- suelo: combinaciones de servicio ----
     q_ev = pf.q_adm_eventual or 1.33 * pf.q_adm
     servicio = []
+    Pp_eje = empuje_pasivo(pf, L, 1.0, 0.0, False)       # la fuerza va a lo largo del eje: empuja la cara de un extremo
     sismo_v = {"dirs": ("EX",), "vertical": any("EZ" in a["casos"] for a in apoyos)}
     lista_srv = _expandir(ASD, vientos, sismo_v)
     for k_s, (nombre, fac, ev) in enumerate(lista_srv):
@@ -383,7 +410,8 @@ def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf
                          "q_adm": q_ev if ev else pf.q_adm, "FU_presion": qmax / (q_ev if ev else pf.q_adm),
                          "pct_compresion": largo_comp / L, "N": N, "H": H,
                          # solo con cargas horizontales (viento o sismo horizontal): con cargas verticales no aplica
-                         "FS_deslizamiento": (pf.roce * N / abs(H)) if ev_lat and abs(H) > 1e-6 else None,
+                         "FS_deslizamiento": ((pf.roce * N + Pp_eje) / abs(H)) if ev_lat and abs(H) > 1e-6 else None,
+                         "Pp": Pp_eje if ev_lat else None,
                          "lateral": ev_lat,
                          "q": [float(v) / B for v in r["q"]], "asentamiento_max_mm": float(-np.min(r["v"]) * 1000)})
 
@@ -430,8 +458,11 @@ def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf
             "inestables": [s["combo"] for s in servicio if not s["estable"]],
             "q_adm": pf.q_adm, "q_adm_eventual": q_ev,
             "fs_desliz_exigido": pf.fs_deslizamiento,
-            "nota_deslizamiento": ("FS mínimo al deslizamiento 1,0: las fundaciones son zapatas corridas conectadas entre sí en todo el edificio, de modo que el deslizamiento de un eje lo resisten también las fundaciones transversales; el cálculo por eje, sin esa continuidad ni el empuje pasivo del suelo, es conservador" if pf.fs_deslizamiento <= 1.0 + 1e-9
-                                   else f"FS mínimo al deslizamiento {pf.fs_deslizamiento:g}".replace(".", ",")),
+            "nota_deslizamiento": ("FS mínimo al deslizamiento 1,0: las fundaciones son zapatas corridas conectadas entre sí en todo el edificio, de modo que el deslizamiento de un eje lo resisten también las fundaciones transversales; el cálculo por eje, sin esa continuidad, es conservador" if pf.fs_deslizamiento <= 1.0 + 1e-9
+                                   else f"FS mínimo al deslizamiento {pf.fs_deslizamiento:g}".replace(".", ","))
+                                  + (f". FS = (μ·N + Pp)/H: N con el peso del suelo sobre la zapata; Pp empuje pasivo Rankine en la "
+                                     f"cara del extremo, solo bajo el terreno (φ {pf.phi_suelo:g}°, {100 * pf.fraccion_pasivo:g} % de Kp, "
+                                     f"Pp = {Pp_eje:.2f} tonf; sin efecto sísmico en el suelo)" if Pp_eje > 0 else ". Sin empuje pasivo"),
         },
         "viga": viga, "zapata": zapata, "pedestal": muro,
     }

@@ -3380,7 +3380,8 @@ function funMostrar(d) {
         pc1(c.pct_compresion)), h("td", {}, f2(c.asentamiento_max_mm)),
       h("td", {}, f2(c.N)), h("td", {}, c.lateral === false ? "—" : f2(c.H)),
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay fuerza que deslice" }, "no aplica")
-        : h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "" }, f2(c.FS_deslizamiento)),
+        : h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "",
+          title: c.Pp != null ? `(μ·N + Pp) / H con empuje pasivo Pp = ${f2(c.Pp)} tonf` : "" }, f2(c.FS_deslizamiento) + (c.Pp ? ` (Pp ${f2(c.Pp)})` : "")),
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay momento volcante" }, "no aplica")
         : h("td", { class: funFsMal(c, s) ? "nocumple" : "",
           title: c.M_volcante != null ? `M estabilizante ${f2(c.M_estabilizante)} / M volcante ${f2(c.M_volcante)} tonf·m` : "" }, f2(c.FS_volcamiento)),

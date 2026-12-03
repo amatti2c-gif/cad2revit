@@ -832,3 +832,19 @@ def test_zapatas_aisladas_en_fila_no_se_unen():
     assert len(e["fundaciones"]) == 2
     e = analizar_emparrillado(lineas(1.0 * gap), r["combos_lrfd"], r["patrones"], pf)
     assert len(e["fundaciones"]) == 1
+
+
+def test_empuje_pasivo_a_mano():
+    """Rankine: Kp = tan²(60°) = 3 con φ 30°; zapata 1,0 × 1,0 × 0,4 con sello a 0,8 m y pedestal 0,2 × 0,4 enterrado:
+    zapata 1,8·3·(0,8² − 0,4²)/2·1,0 = 1,296; pedestal 1,8·3·(0,4² − 0)/2·0,2 = 0,0864; al 50 %: 0,6912 tonf."""
+    import math
+    from sap.fundacion import ParametrosFundacion, empuje_pasivo
+    pf = ParametrosFundacion(b_zapata=1.0, h_zapata=0.4, profundidad=0.8, b_pedestal=0.2, h_pedestal=0.4,
+                             gamma_suelo=1.8, phi_suelo=30.0, fraccion_pasivo=0.5)
+    assert abs(empuje_pasivo(pf, 1.0, 1.0, 0.0, True) - 0.6912) < 1e-6
+    c = math.sqrt(0.5)                                        # en diagonal: el ancho que empuja es B·c + L·c
+    assert abs(empuje_pasivo(pf, 1.0, c, c, True) - 0.6912 * 2 * c) < 1e-6
+    # zapata sobre el terreno (Df = hz): sin pedestal enterrado; sin fracción: nada
+    assert abs(empuje_pasivo(ParametrosFundacion(b_zapata=1.0, h_zapata=0.4, profundidad=0.4, phi_suelo=30.0, gamma_suelo=1.8,
+                                                 fraccion_pasivo=1.0), 1.0, 1.0, 0.0, True) - 1.8 * 3 * 0.16 / 2) < 1e-6
+    assert empuje_pasivo(ParametrosFundacion(fraccion_pasivo=0.0), 1.0, 1.0, 0.0, True) == 0.0

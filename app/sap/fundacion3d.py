@@ -18,7 +18,7 @@ import numpy as np
 import scipy.sparse as sps
 import scipy.sparse.linalg as sla
 
-from .fundacion import ASD, G_ACC, ParametrosFundacion, _expandir, disenar_seccion, estabilidad
+from .fundacion import ASD, G_ACC, ParametrosFundacion, _expandir, disenar_seccion, empuje_pasivo, estabilidad
 
 
 def _seccion(pf: ParametrosFundacion) -> dict:
@@ -285,11 +285,13 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             a["_Ht"] = max(float(z_ap) - float(z_sello), Ht) if (z_sello is not None and z_ap is not None) else Ht
     vientos = sorted({c for e in L_ for a in e["l"]["apoyos"] for c in a["casos"] if patrones.get(c) == "WIND"})
 
-    def cargas(fac):
+    def cargas(fac, h_linea=None):
+        """F (fuerzas en los nudos) y H (fuerza horizontal total). h_linea: si se da (array n_lineas × 2), la fuerza
+        horizontal que llega a cada fundación (para el deslizamiento de cada sistema por separado)."""
         F = np.zeros(ndof)
         F[0::3] = -fac.get("DEAD", 0.0) * peso_n
         H = np.zeros(2)
-        for e in L_:
+        for i_l, e in enumerate(L_):
             for a in e["l"]["apoyos"]:
                 r = np.zeros(6)
                 for c, f in fac.items():
@@ -301,6 +303,8 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                 F[3 * nid + 1] += -r[3] + Ht * r[1]             # fuerza −Ry a Ht sobre el sello → Mx = Ht·Ry
                 F[3 * nid + 2] += -r[4] - Ht * r[0]             # fuerza −Rx a Ht → My = −Ht·Rx
                 H += -r[:2]
+                if h_linea is not None:
+                    h_linea[i_l] += -r[:2]
         return F, H
 
     def resolver_sub(nodos, F):
@@ -459,7 +463,8 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
     glob_srv = []
     for k_s, (nombre, fac, ev) in enumerate(lista_srv):
         paso(5 + 50 * k_s / len(lista_srv), f"Suelo: combinación de servicio {k_s + 1} de {len(lista_srv)}")
-        F, H = cargas(fac)
+        h_l = np.zeros((len(L_), 2))
+        F, H = cargas(fac, h_l)
         r = resolver(F)
         if r is None:
             for i in srv:
@@ -477,6 +482,25 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         if fallan:                                            # el conjunto no se verifica si alguna fundación no tiene equilibrio
             g_ = {"combo": nombre, "estable": False, "fallan": len(fallan)}
         glob_srv.append(g_)
+        # deslizamiento de CADA sistema de fundación (elementos unidos entre sí): su fuerza horizontal contra el roce
+        # de su propia carga en el suelo. Una zapata aislada suelta resiste sola su corte; un emparrillado de
+        # fundaciones unidas, como un todo
+        desl = {}
+        for raiz_s, miembros in sistemas_v.items():
+            nod = sorted({n for i_ in miembros for n in L_[i_]["ids"]})
+            N_s = float(qv[nod].sum())
+            hv = h_l[miembros].sum(axis=0)
+            H_s = float(np.linalg.norm(hv))
+            Pp_s = 0.0
+            if lateral and H_s > 1e-6:
+                hu = hv / H_s
+                for i_ in miembros:
+                    e_ = L_[i_]
+                    Pp_s += empuje_pasivo(e_["pf"], e_["x1"] - e_["x0"], abs(float(hu @ e_["u"])), abs(float(hu @ e_["n"])),
+                                          bool(e_["l"].get("aislada")))
+            fs_s = (pf_base.roce * N_s + Pp_s) / H_s if lateral and H_s > 1e-6 else None
+            for i_ in miembros:
+                desl[i_] = (H_s, fs_s, Pp_s if lateral else None)
         fs_v = {}
         if lateral:
             for raiz_s, miembros in sistemas_v.items():
@@ -521,8 +545,8 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                 pct_c, qmax = rz
             srv[i].append({"combo": nombre, "estable": True, "eventual": ev, "q_max": qmax,
                            "q_adm": q_ev if ev else pf_base.q_adm, "FU_presion": qmax / (q_ev if ev else pf_base.q_adm),
-                           "pct_compresion": pct_c, "N": float(np.sum(q_med * B * e["trib"])), "H": H_tot,
-                           "FS_deslizamiento": fs, "lateral": lateral, "q": [float(v) for v in q_med],
+                           "pct_compresion": pct_c, "N": float(np.sum(q_med * B * e["trib"])), "H": desl[i][0],
+                           "FS_deslizamiento": desl[i][1], "Pp": desl[i][2], "lateral": lateral, "q": [float(v) for v in q_med],
                            "FS_volcamiento": (fs_v.get(i) or (None,))[0],
                            "M_estabilizante": (fs_v.get(i) or (None, None))[1], "M_volcante": (fs_v.get(i) or (None, None, None))[2],
                            "asentamiento_max_mm": float(-np.min(d[[3 * n for n in ids]]) * 1000)})
@@ -606,10 +630,14 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                 **estabilidad(srv[i], pf_base),
                 "FU_presion_max": max((s["FU_presion"] for s in ok), default=0.0),
                 "combo_presion": max(ok, key=lambda s: s["FU_presion"])["combo"] if ok else "",
-                "FS_desliz_min": fs_glob, "inestables": [s["combo"] for s in srv[i] if not s["estable"]],
+                "FS_desliz_min": min((s["FS_deslizamiento"] for s in ok if s.get("FS_deslizamiento")), default=None),
+                "inestables": [s["combo"] for s in srv[i] if not s["estable"]],
                 "q_adm": pf_base.q_adm, "q_adm_eventual": q_ev, "fs_desliz_exigido": pf_base.fs_deslizamiento,
-                "nota_deslizamiento": "Emparrillado 3D: el deslizamiento se verifica para el conjunto de las fundaciones (fuerza "
-                                      "horizontal total contra el roce de todas), sin el empuje pasivo del suelo",
+                "nota_deslizamiento": "Emparrillado 3D: el deslizamiento se verifica para cada sistema de fundación (los "
+                                      "elementos unidos entre sí; una zapata aislada sola): su fuerza horizontal contra el roce "
+                                      "de su propia carga en el suelo (con el peso del suelo) más el empuje pasivo "
+                                      f"(Rankine, φ {pf_base.phi_suelo:g}°, {100 * pf_base.fraccion_pasivo:g} % de Kp, solo bajo el "
+                                      "terreno, sin efecto sísmico en el suelo)",
             },
             "viga": viga, "zapata": zapata, "pedestal": muro, "viga_fundacion": e["viga"], "presiones_extra": extra[i],
         })
@@ -676,7 +704,7 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
             q_adm = cs[0]["q_adm"]
             servicio.append({"combo": nombre, "estable": True, "eventual": ev, "q_max": qmax, "q_adm": q_adm, "FU_presion": qmax / q_adm,
                              "pct_compresion": min(sum(c["pct_compresion"] * r["L"] for c, r in zip(cs, rs)) / L, 1.0),
-                             "N": sum(c["N"] for c in cs), "H": cs[0]["H"], "FS_deslizamiento": cs[0]["FS_deslizamiento"],
+                             "N": sum(c["N"] for c in cs), "H": cs[0]["H"], "FS_deslizamiento": cs[0]["FS_deslizamiento"], "Pp": cs[0].get("Pp"),
                              "lateral": cs[0].get("lateral", True), "FS_volcamiento": cs[0].get("FS_volcamiento"),
                              "M_estabilizante": cs[0].get("M_estabilizante"), "M_volcante": cs[0].get("M_volcante"),
                              "q": [v for c in cs for v in c["q"]],
@@ -721,7 +749,8 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
                 **estabilidad(servicio, pf_base),
                 "FU_presion_max": max((s["FU_presion"] for s in ok), default=0.0),
                 "combo_presion": max(ok, key=lambda s: s["FU_presion"])["combo"] if ok else "",
-                "FS_desliz_min": fs_glob, "inestables": [s["combo"] for s in servicio if not s["estable"]],
+                "FS_desliz_min": min((s["FS_deslizamiento"] for s in ok if s.get("FS_deslizamiento")), default=None),
+                "inestables": [s["combo"] for s in servicio if not s["estable"]],
                 "q_adm": r0["resumen_suelo"]["q_adm"], "q_adm_eventual": r0["resumen_suelo"]["q_adm_eventual"],
                 "fs_desliz_exigido": pf_base.fs_deslizamiento,
                 "nota_deslizamiento": r0["resumen_suelo"]["nota_deslizamiento"] + (
