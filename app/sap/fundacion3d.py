@@ -139,11 +139,13 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                 tol = max(a["pf"].b_zapata, b["pf"].b_zapata) / 2 + 0.05
                 if abs(float((b["A"] - a["A"]) @ a["n"])) > tol:
                     continue
+                # dos zapatas aisladas en fila solo se unen si se tocan (separadas son fundaciones independientes)
+                tol_l = 0.02 if a["l"].get("aislada") and b["l"].get("aislada") else tol
                 for (x, y, ex, otra) in ((a, b, (b["x0"], b["x1"]), "b"), (b, a, (a["x0"], a["x1"]), "a")):
                     for rr in ex:
                         P = y["A"] + y["u"] * rr
                         ss = float((P - x["A"]) @ x["u"])
-                        if x["x0"] - tol <= ss <= x["x1"] + tol:
+                        if x["x0"] - tol_l <= ss <= x["x1"] + tol_l:
                             ss = min(max(ss, x["x0"]), x["x1"])
                             x["puntos"].add(float(ss))
                             y["puntos"].add(float(rr))

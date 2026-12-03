@@ -46,6 +46,11 @@ class ParametrosFundacion:
     h_pedestal: float = 0.60            # alto del pedestal sobre la zapata
     b_zapata: float = 0.60
     h_zapata: float = 0.25
+    # zapata aislada: largo L en la otra dirección (a lo largo de su eje; el ancho B es b_zapata). Con la geometría
+    # automática, tipo_zapata "aislada" pone bajo cada pilar una zapata B × L con la misma sección (pedestal, alto) que
+    # la corrida; "corrida" (por defecto) une los apoyos alineados en fundaciones corridas
+    l_zapata: float = 0.60
+    tipo_zapata: str = "corrida"
     profundidad: float = 0.80           # Df: del terreno al sello de fundación
     voladizo: float = 0.20              # la fundación sigue más allá del primer y último apoyo
     recubrimiento: float = 0.05

@@ -810,3 +810,25 @@ def test_zapata_rigida_biaxial():
     assert abs(zapata_rigida(10, 1 / 6, 0, 1, 1)[0] - 1.0) < 0.03               # en el borde del núcleo
     assert zapata_rigida(10, 0.3, 0.3, 1, 1)[0] < 0.5                            # biaxial fuera del núcleo
     assert zapata_rigida(10, 0.55, 0, 1, 1) is None and zapata_rigida(-1, 0, 0, 1, 1) is None
+
+
+def test_zapatas_aisladas_en_fila_no_se_unen():
+    """Zapatas aisladas B × L en una misma fila, separadas: fundaciones independientes (antes se unían si la distancia
+    era menor que medio ancho B); si se tocan, una sola."""
+    import json
+    from sap.fundacion import ParametrosFundacion
+    from sap.fundacion3d import analizar_emparrillado
+    mod = mallar3d(_portico())
+    r = json.loads(json.dumps(analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas()),
+                              default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+    ap = sorted(r["apoyos"], key=lambda a: (a["xyz"][1], a["xyz"][0]))[:2]
+    gap = abs(ap[1]["xyz"][0] - ap[0]["xyz"][0])
+    pf = ParametrosFundacion(b_zapata=2 * gap, una_direccion=False)
+
+    def lineas(Lz):
+        return [{"dir": (1.0, 0.0), "eje": "X", "coord": a["xyz"][1], "aislada": True, "x0": a["xyz"][0] - Lz / 2,
+                 "x1": a["xyz"][0] + Lz / 2, "apoyos": [{**a, "t": a["xyz"][0]}], "nombre": f"Z{i}"} for i, a in enumerate(ap)]
+    e = analizar_emparrillado(lineas(0.8 * gap), r["combos_lrfd"], r["patrones"], pf)
+    assert len(e["fundaciones"]) == 2
+    e = analizar_emparrillado(lineas(1.0 * gap), r["combos_lrfd"], r["patrones"], pf)
+    assert len(e["fundaciones"]) == 1

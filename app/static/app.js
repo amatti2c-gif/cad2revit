@@ -2727,7 +2727,7 @@ const fun = { res: null };
 
 const fun3 = { activo: false, nombre: null, d: null, geo: null, cambios: {}, edicion: { eliminados: [], agregados: [] }, vista: null };
 // panel «Geometría»: con fundaciones de Revit muestra los datos de la fundación elegida y no se edita (los da Revit)
-const FUN_GEO = ["b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad"];
+const FUN_GEO = ["b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad", "l_zapata"];
 async function funEsquema3d() {
   const panel = $("#fun-esquema3d-panel");
   if (!fun3.activo || !fun3.geo) { panel.classList.add("oculto"); return; }
@@ -2755,7 +2755,8 @@ async function funEsquema3d() {
       if (fallas.length) malas.set(x.nombre, fallas);
       const g = x.l.geometria || {}, g0 = x.l.geometria_revit || {};
       if (conMedidas && x.l.aislada && x.l.cambios && Object.keys(x.l.cambios).length && e.a && e.b) {
-        const dB = (g.b_zapata ?? e.ancho) - (g0.b_zapata ?? e.ancho);
+        // el largo de la zapata aislada: L dado en la app (o el que creció con el ancho B)
+        const dB = g.l_zapata != null && g0.l_zapata != null ? g.l_zapata - g0.l_zapata : (g.b_zapata ?? e.ancho) - (g0.b_zapata ?? e.ancho);
         const ux = e.b[0] - e.a[0], uy = e.b[1] - e.a[1], L = Math.hypot(ux, uy) || 1;
         e.a = [e.a[0] - ux / L * dB / 2, e.a[1] - uy / L * dB / 2];
         e.b = [e.b[0] + ux / L * dB / 2, e.b[1] + uy / L * dB / 2];
@@ -2912,8 +2913,10 @@ function funGeoInputs(geo, desdeRevit, orig = null, clave = null) {
     const cambio = clave ? fun3.cambios?.[clave]?.[k] : undefined;
     const valor = cambio != null ? cambio : (geo && geo[k] != null ? geo[k] : null);
     if (valor != null) el.value = +(valor / f).toPrecision(6);
-    el.readOnly = false;
-    el.dataset.linea = desdeRevit && clave ? clave : "";
+    // el largo L solo es de las zapatas aisladas: en una fundación corrida de Revit su largo es el de Revit
+    const soloAislada = k === "l_zapata" && desdeRevit && clave && geo && geo.l_zapata == null;
+    el.readOnly = !!soloAislada;
+    el.dataset.linea = desdeRevit && clave && !soloAislada ? clave : "";
     el.dataset.orig = o != null ? String(o) : "";
     const mod = desdeRevit && o != null && cambio != null && Math.abs(cambio - o) > 1e-6;
     el.classList.toggle("desde-revit", !!desdeRevit && o != null && !mod);

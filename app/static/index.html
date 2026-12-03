@@ -673,6 +673,12 @@
               <label>② Alto del pedestal sobre la zapata (cm) <input data-sap="fundacion.h_pedestal" data-f="0.01" type="number" step="any" value="60"></label>
               <label>③ Ancho de la zapata (cm) <input data-sap="fundacion.b_zapata" data-f="0.01" type="number" step="any" value="60"></label>
               <label>④ Alto de la zapata (cm) <input data-sap="fundacion.h_zapata" data-f="0.01" type="number" step="any" value="25"></label>
+              <label title="Zapata aislada: su dimensión en la otra dirección del ancho ③ (a lo largo de su eje). En las zapatas aisladas de Revit es su largo de Revit (puedes cambiarlo); con la geometría automática y «zapatas aisladas», el largo de todas">Largo L de la zapata aislada (cm) <input data-sap="fundacion.l_zapata" data-f="0.01" type="number" step="any" value="60"></label>
+              <label title="Solo con la geometría automática (sin fundaciones de Revit)">Tipo de fundación (geometría automática)
+                <select data-sap="fundacion.tipo_zapata">
+                  <option value="corrida" selected>zapatas corridas bajo los apoyos alineados</option>
+                  <option value="aislada">zapatas aisladas B × L bajo cada apoyo (misma sección)</option>
+                </select></label>
               <label>⑤ Profundidad del sello Df (cm) <input data-sap="fundacion.profundidad" data-f="0.01" type="number" step="any" value="80"></label>
               <label>⑥ Voladizo más allá de los apoyos extremos (cm) <input data-sap="fundacion.voladizo" data-f="0.01" type="number" step="any" value="20"></label>
               <label>⑦ Recubrimiento (cm) <input data-sap="fundacion.recubrimiento" data-f="0.01" type="number" step="any" value="5"></label>

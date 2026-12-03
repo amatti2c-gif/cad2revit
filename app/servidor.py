@@ -2574,7 +2574,7 @@ def borrar_fundaciones_revit(pid: str, nombre: str):
 
 # sube cuando cambia cómo se interpretan o analizan las fundaciones: un resultado guardado con una versión anterior se
 # marca en la pestaña para volver a analizarlo
-VERSION_FUNDACION_3D = 5
+VERSION_FUNDACION_3D = 6
 
 
 @app.post("/api/proyectos/{pid}/modelos3d/{nombre}/fundacion")
@@ -2641,15 +2641,23 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
         for l_ in lineas:
             if not l_.get("revit"):
                 continue
+            if l_.get("aislada"):                          # zapata aislada: su largo L (la otra dirección del ancho B)
+                l_["geometria"] = {**l_["geometria"], "l_zapata": float(l_["x1"]) - float(l_.get("x0") or 0.0)}
             l_["geometria_revit"] = dict(l_["geometria"])
             cam = {k: float(v) for k, v in (cambios_revit.get(str(l_.get("grupo") or l_["ids"][0])) or cambios_revit.get(str(l_["ids"][0])) or {}).items()
-                   if k in ("b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad") and v not in (None, "")
+                   if k in ("b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad", "l_zapata") and v not in (None, "")
                    and (float(v) > 0 or (k == "h_pedestal" and float(v) == 0))}
+            if not l_.get("aislada"):
+                cam.pop("l_zapata", None)                  # el largo de una fundación corrida es el de Revit
             if cam:
-                # zapata aislada: el ancho nuevo también agranda su largo (crece igual hacia ambos lados, centrada)
-                if l_.get("aislada") and "b_zapata" in cam:
-                    dB = cam["b_zapata"] - float(l_["geometria"]["b_zapata"])
-                    l_["x0"], l_["x1"] = float(l_.get("x0") or 0.0) - dB / 2, float(l_["x1"]) + dB / 2
+                if l_.get("aislada") and ("l_zapata" in cam or "b_zapata" in cam):
+                    # zapata aislada: con L dado, ese largo (centrada); si solo cambia el ancho B, el largo crece lo mismo
+                    # (hacia ambos lados, centrada)
+                    x0_, x1_ = float(l_.get("x0") or 0.0), float(l_["x1"])
+                    Ln = cam["l_zapata"] if "l_zapata" in cam else (x1_ - x0_) + cam["b_zapata"] - float(l_["geometria"]["b_zapata"])
+                    c_ = (x0_ + x1_) / 2
+                    l_["x0"], l_["x1"] = c_ - Ln / 2, c_ + Ln / 2
+                    cam["l_zapata"] = Ln
                 # otra profundidad del sello Df: el terreno queda donde está y el sello baja (o sube) lo mismo; así el
                 # brazo de la fuerza horizontal hasta el sello (volcamiento) sigue a la fundación cambiada
                 if "profundidad" in cam and l_.get("z_sello") is not None:
@@ -2662,6 +2670,17 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
             avisos.append(f"{len(n_mod)} fundación(es) con datos cambiados en la app respecto de Revit (se conserva el valor de Revit)")
     else:
         lineas = lineas_fundacion(res["apoyos"])
+        if pf.tipo_zapata == "aislada":
+            # zapatas aisladas: una bajo cada apoyo, B (ancho de la zapata) × L (su largo, en X), con la misma sección
+            Lz = max(float(pf.l_zapata), 0.10)
+            lineas = []
+            for i, a in enumerate(sorted(res["apoyos"], key=lambda a: (a["xyz"][1], a["xyz"][0]))):
+                x, y = float(a["xyz"][0]), float(a["xyz"][1])
+                lineas.append({"dir": (1.0, 0.0), "eje": "X", "coord": y, "aislada": True, "x0": x - Lz / 2, "x1": x + Lz / 2,
+                               "apoyos": [{**a, "t": x}],
+                               "nombre": f"F{i + 1}: zapata aislada {pf.b_zapata * 100:.0f} × {Lz * 100:.0f} cm en x = {x:.2f}, y = {y:.2f} m"})
+            avisos.append(f"Zapatas aisladas en todos los apoyos: B {pf.b_zapata * 100:.0f} cm (en Y) × L {Lz * 100:.0f} cm (en X), "
+                          "con la sección de la zapata corrida (pedestal y alto); cada una rígida y sin tracción en las dos direcciones")
     clave = f"{pid}/{nombre}/fundacion3d"
     out = []
     conjunto = None
@@ -2711,7 +2730,8 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
             A = l_.get("A") or ([0.0, l_["coord"]] if l_["eje"] == "X" else [l_["coord"], 0.0])
             out.append({"nombre": l_["nombre"], "eje": l_["eje"], "coord": l_["coord"], "aislada": bool(l_.get("aislada")),
                         "revit": bool(l_.get("revit")), "ids": l_.get("ids") or [], "A": A, "dir": u,
-                        "geometria": l_.get("geometria") or {k: r["seccion"][k] for k in ("b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad")},
+                        "geometria": l_.get("geometria") or {**{k: r["seccion"][k] for k in ("b_pedestal", "h_pedestal", "b_zapata", "h_zapata", "profundidad")},
+                                                           **({"l_zapata": float(l_["x1"]) - float(l_["x0"])} if l_.get("aislada") and l_.get("x1") is not None else {})},
                         "geometria_revit": l_.get("geometria_revit"), "cambios": l_.get("cambios") or {},
                         "grupo": str(l_.get("grupo") or (l_.get("ids") or [""])[0]),
                         "resultado": r})
