@@ -173,7 +173,7 @@ function filaNivel(n = { nombre: "", cota: 0 }) {
   return h("tr", {},
     h("td", {}, h("input", { "data-k": "nombre", value: n.nombre, placeholder: "N1" })),
     h("td", {}, h("input", { "data-k": "cota", type: "number", step: "0.01", value: n.cota })),
-    h("td", {}, h("button", { class: "sec", title: "Quitar", onclick: e => e.target.closest("tr").remove() }, "✕")));
+    h("td", {}, h("button", { class: "sec", title: "Quitar", onclick: e => { e.target.closest("tr").remove(); autoGuardar("niveles", nivelesGuardarAuto); } }, "✕")));
 }
 
 function nivelesEnPantalla() {
@@ -448,7 +448,7 @@ async function cargarLegos() {
     tb.replaceChildren(...sel.capas_muro.map(capa => {
       const s = h("select", { "data-capa": capa }, opciones(cat.muros, sel.muros[capa], "Automático (según reglas)"));
       const td = h("td", { class: "tenue" }, espesor(sel.muros[capa]));
-      s.addEventListener("change", () => { td.textContent = espesor(s.value); marcarUsados(); $("#legos-estado").textContent = "sin guardar"; });
+      s.addEventListener("change", () => { td.textContent = espesor(s.value); marcarUsados(); legosCambio(); });
       return h("tr", {}, h("td", {}, h("code", {}, capa)), h("td", {}, s), td);
     }));
   }
@@ -458,12 +458,12 @@ async function cargarLegos() {
   $("#tabla-marcos tbody").replaceChildren(...sel.capas_marco.map(capa => {
     const s = h("select", { "data-capa-marco": capa }, opciones(cat.marcos, sel.marcos[capa], "Automático (según reglas)"));
     const td = h("td", { class: "tenue" }, sistemaDe(sel.marcos[capa]));
-    s.addEventListener("change", () => { td.textContent = sistemaDe(s.value); marcarUsados(); $("#legos-estado").textContent = "sin guardar"; });
+    s.addEventListener("change", () => { td.textContent = sistemaDe(s.value); marcarUsados(); legosCambio(); });
     return h("tr", {}, h("td", {}, h("code", {}, capa)), h("td", {}, s), td);
   }));
   $("#sel-lego-losa").replaceChildren(...opciones(cat.losas, sel.losa, `Por defecto (${cat.por_defecto.losa ?? "—"})`));
   $("#sel-lego-cubierta").replaceChildren(...opciones(cat.cubiertas, sel.cubierta, `Por defecto (${cat.por_defecto.cubierta ?? "—"})`));
-  [$("#sel-lego-losa"), $("#sel-lego-cubierta")].forEach(x => x.onchange = () => { marcarUsados(); $("#legos-estado").textContent = "sin guardar"; });
+  [$("#sel-lego-losa"), $("#sel-lego-cubierta")].forEach(x => x.onchange = () => { marcarUsados(); legosCambio(); });
   $("#legos-estado").textContent = "";
   pintarCatalogo(cat);
 }
@@ -1678,6 +1678,7 @@ $("#ed-texto").addEventListener("input", () => {
   estado.entradas[estado.archivo] = $("#ed-texto").value;
   if (!estado.sucio.has(estado.archivo)) { estado.sucio.add(estado.archivo); pintarListaArchivos(); }
   $("#ed-estado").textContent = "sin guardar";
+  autoGuardar("lineamientos", async () => { if (estado.archivo && estado.sucio.has(estado.archivo)) await guardarArchivo(); }, 1500);
 });
 $("#ed-texto").addEventListener("keydown", e => {
   if (e.key === "Tab") {   // YAML: insertar 2 espacios
@@ -6020,3 +6021,31 @@ $("#tab-secundarios").addEventListener("change", ev => {
 $("#tab-memoria").addEventListener("change", ev => {
   if (mc.opciones && ev.target.matches("input, select, textarea")) autoGuardar("mc", () => api("PUT", P("/memoria"), mcPedido()), 800);
 });
+
+// niveles: solo se guardan (sin recargar los planos, para no perder la celda en que se está escribiendo)
+async function nivelesGuardarAuto() {
+  const ns = nivelesEnPantalla();
+  if (ns.some(n => !n.nombre)) return;                     // fila nueva aún sin nombre
+  const r = await api("PUT", P("/distribucion"), { niveles: ns, usos: dist.usos });
+  dist.niveles = ns;
+  mostrarErroresEntradas(r.errores);
+}
+$("#tabla-niveles").addEventListener("change", () => autoGuardar("niveles", nivelesGuardarAuto));
+// legos: la selección se guarda al cambiarla
+function legosCambio() {
+  $("#legos-estado").textContent = "guardando…";
+  autoGuardar("legos", async () => {
+    const r = await api("PUT", P("/legos"), legosElegidos());
+    $("#legos-estado").textContent = "guardado ✓";
+    mostrarErroresEntradas(r.errores);
+    await cargarEntradas();
+  });
+}
+// datos de la empresa (memoria y planos): se guardan al cambiarlos
+for (const k of ["emp", "emp10"]) {
+  $$(`[data-${k}]`).forEach(el => el.addEventListener("change", () => autoGuardar("empresa", async () => {
+    const d = await api("GET", "/api/empresa");
+    $$(`[data-${k}]`).forEach(x => { d[x.dataset[k]] = x.value.trim(); });
+    await api("PUT", "/api/empresa", d);
+  })));
+}
