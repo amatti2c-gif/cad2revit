@@ -690,3 +690,27 @@ def test_categoria_de_ocupacion_fija_las_importancias():
     assert abs(q_viento(p1, 3.0) / q_viento(p2, 3.0) - 0.87) < 1e-9
     p3 = ParametrosCargas(categoria="", importancia_sismo=0.8)            # manual
     assert p3.importancia_sismo == 0.8
+
+
+def test_peso_sismico_desglosado_y_validado():
+    """El peso sísmico se desglosa (acero por tipo de barra, cubierta, cerramientos, % de Lr) y se valida: la suma cuadra
+    con lo cargado y con las reacciones del caso D; el % de Lr entra solo como masa."""
+    d = _portico()
+    d["superficies"] = [{"id": "R1", "categoria": "Cubiertas", "tipo": "Zinc", "triangulos": [
+        [[0, 0, 2.75], [6, 0, 2.75], [6, -3.334, 3.22]], [[0, 0, 2.75], [6, -3.334, 3.22], [0, -3.334, 3.22]]]},
+        {"id": "P1", "categoria": "Modelos genéricos", "tipo": "Panel", "triangulos": [
+            [[0, -3.334, 0.2], [6, -3.334, 0.2], [6, -3.334, 3.1]], [[0, -3.334, 0.2], [6, -3.334, 3.1], [0, -3.334, 3.1]]]}]
+    mod = mallar3d(d)
+    r0 = analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas())
+    p0 = r0["peso_sismico_detalle"]
+    assert all(c["ok"] for c in p0["chequeos"]), p0["chequeos"]
+    nombres = " | ".join(x["nombre"] for x in p0["partes"])
+    assert "Cubierta de Revit" in nombres and "Cerramientos de Revit" in nombres and "acero: pilares" in nombres
+    assert abs(p0["peso_sismico"] - r0["peso_sismico"]) < 1e-9 and p0["en_apoyos"] >= 0
+    pc = ParametrosCargas(pct_lr_sismo=25)
+    mod = mallar3d(d)
+    r1 = analizar3d(mod, cargas3d(mod, pc), pc)
+    p1 = r1["peso_sismico_detalle"]
+    assert all(c["ok"] for c in p1["chequeos"]), p1["chequeos"]
+    assert p1["lr_en_masa"] > 0 and abs(p1["suma_reacciones_D"] - p0["suma_reacciones_D"]) < 1e-9   # Lr: solo masa
+    assert r1["peso_sismico"] > r0["peso_sismico"]

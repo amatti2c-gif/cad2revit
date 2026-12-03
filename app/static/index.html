@@ -339,6 +339,7 @@
               <label>Zona sísmica (NCh433:2026 Tabla 1; Ancud y Castro: 3) <select data-sap="cargas.zona"><option>1</option><option>2</option><option selected>3</option></select></label>
               <label>Suelo (NCh433:2026 Tabla 2) <select data-sap="cargas.suelo"><option>A</option><option>B</option><option selected>C</option><option>D</option><option>E</option></select></label>
               <label>I (Tabla 6: categoría I 0,6; II 1,0; III y IV 1,2) <input data-sap="cargas.importancia_sismo" type="number" step="any" value="1.0"></label>
+              <label class="solo3d">% de Lr en el peso sísmico (NCh433 5.5.1; techos: 0) <input data-sap="cargas.pct_lr_sismo" type="number" step="any" min="0" max="100" value="0"></label>
               <label>Sistema de acero (Tabla 5) <select data-sap="cargas.sistema_acero"><option value="ninguno">solo gravitacional</option><option value="OMF" selected>OMF: marcos corrientes a momento (R 3,5; R0 3,5)</option><option value="IMF">IMF: marcos intermedios (R 5; R0 6)</option><option value="SMF">SMF: marcos especiales (R 7; R0 11)</option><option value="OCBF">OCBF: concéntricos corrientes (R 3; R0 3)</option><option value="SCBF">SCBF: concéntricos especiales (R 5,5; R0 8)</option><option value="EBF">EBF: excéntricos (R 6; R0 10)</option></select></label>
               <label>Sistema de madera (Tabla 5) <select data-sap="cargas.sistema_madera"><option value="marco_plataforma" selected>marco plataforma (R 6,5; R0 7; 0,0025·h)</option><option value="madera_general">muros y sistemas arriostrados generales (R 5,5; R0 7; 0,002·h)</option><option value="CLT">CLT (R 2; R0 2)</option><option value="ninguno">ninguno</option></select></label>
               <label>R0 (vacío = Tabla 5; manda el subsistema de menor R0, 5.7.2) <input data-sap="cargas.r0" type="number" step="any" placeholder="según sistema"></label>
@@ -429,6 +430,9 @@
         </div>
         <div class="panel solo3d oculto" id="m3d-res"><div class="panel-tit"><span>Análisis 3D (PyNite) · NCh433:2026 espectral en X e Y (CQC), NCh3171</span></div>
           <p id="m3d-resumen"></p>
+          <details id="m3d-peso-caja" class="oculto"><summary><strong>Peso sísmico: desglose y validación</strong> <span id="m3d-peso-sum"></span></summary>
+            <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-peso"></table></div>
+            <ul id="m3d-peso-chequeos"></ul><p class="tenue" id="m3d-peso-nota"></p></details>
           <h3>Modos de vibrar, de mayor a menor masa traslacional</h3>
           <div class="sap-cols">
             <div><h4>Dirección X</h4><div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-modos-x"></table></div></div>

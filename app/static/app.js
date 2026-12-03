@@ -3716,6 +3716,27 @@ function m3dDibujar() {
     .catch(e => toast("No se pudo cargar el visor 3D (¿sin internet para three.js?): " + e.message, true));
 }
 
+// peso sísmico: de qué está hecho (acero por tipo de barra, muros, cubierta, cerramientos, % de Lr) y chequeos de cuadre
+function m3dPesoSismico(r) {
+  const p = r.peso_sismico_detalle, caja = $("#m3d-peso-caja");
+  if (!p) { caja.classList.add("oculto"); return; }
+  caja.classList.remove("oculto");
+  const f3 = x => x == null ? "—" : Number(x).toFixed(3), tot = p.total_cargado || 1;
+  const fila = (t, v, cls = "") => h("tr", { class: cls }, h("td", {}, t), h("td", {}, f3(v)), h("td", {}, (100 * v / tot).toFixed(1) + " %"),
+    h("td", {}, p.area_planta_m2 ? (1000 * v / p.area_planta_m2).toFixed(1) : "—"));
+  $("#m3d-peso").replaceChildren(
+    h("thead", {}, h("tr", {}, ...["Componente", "Peso (tonf)", "% del total", "kgf/m² de planta"].map(t => h("th", {}, t)))),
+    h("tbody", {}, ...p.partes.map(x => fila(x.nombre, x.tonf)),
+      fila("Total cargado en el modelo", p.total_cargado, "fila-total"),
+      fila("− en los nudos de apoyo (no participa: no se mueven)", p.en_apoyos),
+      fila("= Peso sísmico P (masa que vibra)", p.peso_sismico, "fila-total")));
+  const ok = p.chequeos.every(c => c.ok);
+  $("#m3d-peso-sum").replaceChildren(` · P = ${f3(p.peso_sismico)} tonf` + (p.kgf_m2 ? ` (${p.kgf_m2.toFixed(1)} kgf/m² en ${p.area_planta_m2.toFixed(1)} m² de planta)` : "") + " · ",
+    h("span", { class: ok ? "cumple" : "nocumple" }, ok ? "cuadra" : "revisar"));
+  $("#m3d-peso-chequeos").replaceChildren(...p.chequeos.map(c => h("li", { class: c.ok ? "cumple" : "nocumple" }, `${c.ok ? "✔" : "✘"} ${c.texto}: ${c.detalle}`)));
+  $("#m3d-peso-nota").textContent = p.nota + (p.pct_lr ? ` Incluye ${p.pct_lr} % de Lr como masa (no como carga estática).` : "");
+}
+
 // extremos de cada viga de Revit en el modelo 3D: [{id, lado, nudo, rotulada}] (lado i = p0, j = p1 de Revit)
 function m3dExtremosVigas() {
   const v = m3d.vista, [ox, oy] = v.origen_xy || [0, 0], out = [];
@@ -3871,6 +3892,7 @@ function m3dMostrarRes(r, guardado) {
     `T* X ${f3(dX.T)} s, Y ${f3(dY.T)} s · ${r.sistema?.texto || ""} · `,
     h("strong", { class: malos ? "nocumple" : "cumple" }, malos ? `${malos} verificación(es) no cumplen` : "todas las verificaciones cumplen"),
     r.fecha ? h("span", { class: "tenue" }, ` · ${r.fecha.slice(0, 16).replace("T", " ")}`) : "");
+  m3dPesoSismico(r);
   // modos ordenados de mayor a menor masa traslacional en cada dirección, con la masa acumulada en ese orden
   const todos = r.modos_masa || (r.visor?.modos || []);
   const pc1 = x => x == null ? "—" : (100 * x).toFixed(1) + " %";

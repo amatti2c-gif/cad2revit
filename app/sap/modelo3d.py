@@ -23,7 +23,7 @@ from .eje_cargas import (A0_ZONA, SUELOS_DS61, ParametrosCargas, cmax, cp_muro_s
 from .eje_pynite import (FACTOR_VERTICAL, G_ACC, VN_OSB_9_5_8D, _cqc, _reacciones, _unpartition_rapido)
 from .eje_revit import ACERO, ParametrosMuroMadera, _seccion, mallar
 
-VERSION_3D = 1
+VERSION_3D = 2
 MASA_OBJETIVO = 0.90
 MODOS_MAX = 400
 TOL = 0.003                     # m: puntos que caen sobre una barra (para partirla)
@@ -829,6 +829,7 @@ class Cargas3D:
     trib: dict = field(default_factory=dict)           # barra de techo → ancho tributario (m)
     barras_pt: list = field(default_factory=list)      # (barra, patrón, x desde el nudo i (m), (fx, fy, fz) tonf global)
     envolvente: dict = field(default_factory=dict)     # resumen de techos y cerramientos (áreas, cargas por barra)
+    peso_partes: dict = field(default_factory=dict)    # peso (tonf) de las cargas permanentes aplicadas: cubierta, cerramientos
 
 
 def _vigas_que_cargan(mod: Modelo3D, techo: list) -> tuple[list, str]:
@@ -1109,6 +1110,10 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
     area_t = sum(mu[i][1] for i in i_t)
     area_m = sum(mu[i][1] for i in i_m)
     env = {"area_techo": area_t, "area_cerramientos": area_m, "cerrado": hay_muros, "por_barra": {}}
+    if area_t:
+        c.peso_partes[f"Cubierta de Revit ({p.peso_techo * 1000:.0f} kgf/m² × {area_t:.1f} m²)"] = p.peso_techo * area_t
+    if area_m:
+        c.peso_partes[f"Cerramientos de Revit ({p.peso_cerramiento * 1000:.0f} kgf/m² × {area_m:.1f} m²)"] = p.peso_cerramiento * area_m
     # gravitacionales
     if i_t:
         sub = [mu[i] for i in i_t]
@@ -1298,6 +1303,8 @@ def cargas3d(mod: Modelo3D, p: ParametrosCargas) -> Cargas3D:
         h = math.hypot(x1 - x0, y1 - y0)
         pendiente[f] = abs(z1 - z0) / h if h > 1e-6 else 0.0
         c.barras.append((f, "DEAD", (0.0, 0.0, -p.peso_techo * trib[f])))
+        k_ = f"Cubierta por ancho tributario ({p.peso_techo * 1000:.0f} kgf/m² sobre las vigas de techo)"
+        c.peso_partes[k_] = c.peso_partes.get(k_, 0.0) + p.peso_techo * trib[f] * math.dist(mod.nudos[a], mod.nudos[b])
         at = max(h, 1.0) * trib[f]
         lr = lr_techo(p, at, pendiente[f] * 100)
         cos = h / max(math.hypot(h, z1 - z0), 1e-9)
@@ -1464,6 +1471,8 @@ def cargas_para_visor(mod: Modelo3D, cargas: Cargas3D) -> dict:
         if pat in out and any(abs(x) > 1e-9 for x in v):
             out[pat]["barras"].setdefault(f, []).append([round(t, 4), *(round(float(x), 6) for x in v)])
     for f, a, b, sec in mod.barras:                               # peso propio
+        if mod.roles.get(f) == "enlace":                          # enlace rígido: sin peso
+            continue
         s_ = mod.secciones.get(sec) or {}
         try:
             A = Perfil(s_["forma"], s_["d"], s_["bf"], s_.get("tw", 0.0), s_.get("tf", 0.0), s_.get("t", 0.0)).props()["A"]
@@ -2090,12 +2099,18 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
 
     # ---- cargas ----
     peso_nudo: dict = {}
+    partes: dict = {}                                   # desglose del peso (tonf), para evaluar el peso sísmico
+    NOMBRE_ROL = {"pilar": "pilares", "viga": "vigas", "techo": "vigas de techo y cerchas", "diagonal": "diagonales", "costanera": "costaneras"}
     for f, a, b, sec in mod.barras:
         _, g = perfiles[sec]
+        if mod.roles.get(f) == "enlace":            # enlace rígido entre ejes de barras: no es acero real, sin peso
+            continue
         m.add_member_dist_load(f, "FZ", -7.85 * g["A"], -7.85 * g["A"], case="DEAD")
         L = float(np.linalg.norm(np.array(mod.nudos[b]) - np.array(mod.nudos[a])))
         for n in (a, b):
             peso_nudo[n] = peso_nudo.get(n, 0.0) + 7.85 * g["A"] * L / 2
+        k_ = "Peso propio del acero: " + NOMBRE_ROL.get(mod.roles.get(f), str(mod.roles.get(f) or "otras barras"))
+        partes[k_] = partes.get(k_, 0.0) + 7.85 * g["A"] * L
     for nombre, ns, sec in mod.areas:
         a = mod.secciones_area[sec]
         pts = np.array([mod.nudos[n] for n in ns])
@@ -2107,28 +2122,48 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
         for n in ns:
             m.add_node_load(n, "FZ", -w, case="DEAD")
             peso_nudo[n] = peso_nudo.get(n, 0.0) + w
+        partes["Muros (láminas, peso propio)"] = partes.get("Muros (láminas, peso propio)", 0.0) + w * len(ns)
+    pct_lr = max(float(getattr(pc, "pct_lr_sismo", 0.0) or 0.0), 0.0) / 100.0
+    carga_dead = {"DEAD": 0.0, "LR": 0.0}
     for f, pat, (fx, fy_, fz) in cargas.barras:
         _, a, b, _ = next(x for x in mod.barras if x[0] == f)
         for d_, v in (("FX", fx), ("FY", fy_), ("FZ", fz)):
             if abs(v) > 1e-12:
                 m.add_member_dist_load(f, d_, v, v, case=pat)
-        if pat == "DEAD":
+        if pat == "DEAD" or (pat == "LR" and pct_lr):
             L = float(np.linalg.norm(np.array(mod.nudos[b]) - np.array(mod.nudos[a])))
+            fac_ = 1.0 if pat == "DEAD" else pct_lr
             for n in (a, b):
-                peso_nudo[n] = peso_nudo.get(n, 0.0) + abs(fz) * L / 2
+                peso_nudo[n] = peso_nudo.get(n, 0.0) + fac_ * abs(fz) * L / 2
+            carga_dead[pat] += fac_ * abs(fz) * L
     for f, pat, x, (fx, fy_, fz) in cargas.barras_pt:
         _, a, b, _ = next(y for y in mod.barras if y[0] == f)
         for d_, v in (("FX", fx), ("FY", fy_), ("FZ", fz)):
             if abs(v) > 1e-12:
                 m.add_member_pt_load(f, d_, v, x, case=pat)
-        if pat == "DEAD":
+        if pat == "DEAD" or (pat == "LR" and pct_lr):
             L = float(np.linalg.norm(np.array(mod.nudos[b]) - np.array(mod.nudos[a])))
-            peso_nudo[a] = peso_nudo.get(a, 0.0) + abs(fz) * (1 - x / L)
-            peso_nudo[b] = peso_nudo.get(b, 0.0) + abs(fz) * x / L
+            fac_ = 1.0 if pat == "DEAD" else pct_lr
+            peso_nudo[a] = peso_nudo.get(a, 0.0) + fac_ * abs(fz) * (1 - x / L)
+            peso_nudo[b] = peso_nudo.get(b, 0.0) + fac_ * abs(fz) * x / L
+            carga_dead[pat] += fac_ * abs(fz)
     for n, pat, (fx, fy_, fz) in cargas.nudos:
         for d_, v in (("FX", fx), ("FY", fy_), ("FZ", fz)):
             if abs(v) > 1e-12:
                 m.add_node_load(n, d_, v, case=pat)
+        if pat == "DEAD" or (pat == "LR" and pct_lr):
+            fac_ = 1.0 if pat == "DEAD" else pct_lr
+            peso_nudo[n] = peso_nudo.get(n, 0.0) + fac_ * abs(fz)
+            carga_dead[pat] += fac_ * abs(fz)
+    # cargas permanentes aplicadas (cubierta, cerramientos): según cargas3d; lo que no se identifica, «otras»
+    resto = carga_dead["DEAD"]
+    for k_, v_ in (cargas.peso_partes or {}).items():
+        partes[k_] = partes.get(k_, 0.0) + v_
+        resto -= v_
+    if resto > 1e-3 * max(carga_dead["DEAD"], 1e-9) and resto > 1e-4:
+        partes["Otras cargas permanentes aplicadas"] = resto
+    if pct_lr:
+        partes[f"{100 * pct_lr:g} % de la sobrecarga de techo Lr (solo masa)"] = carga_dead["LR"]
     estaticos = [n for n, t in cargas.patrones.items() if t != "QUAKE"]
     for n in estaticos:
         m.add_load_combo(n, {n: 1.0})
@@ -2489,6 +2524,30 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
         apoyos_out.append({"nudo": n_, "xyz": [float(v) for v in mod.nudos[n_]], "tipo": t_, "pilar": pil, "muro": mur,
                            "casos": cs})
 
+    # ---- evaluación del peso sísmico ----
+    total_ = float(sum(peso_nudo.values()))
+    suma_rz = float(sum(a_["casos"]["DEAD"][2] for a_ in apoyos_out)) if apoyos_out else 0.0
+    xy_ = np.array([q[:2] for q in mod.nudos.values()])
+    area_pl = float(np.ptp(xy_[:, 0]) * np.ptp(xy_[:, 1])) if len(xy_) else 0.0
+    peso_det = {
+        "partes": [{"nombre": k_, "tonf": float(v_)} for k_, v_ in sorted(partes.items(), key=lambda kv: -kv[1])],
+        "total_cargado": total_, "suma_partes": float(sum(partes.values())),
+        "en_apoyos": total_ - peso, "peso_sismico": peso,
+        "masa_xyz": {k: float(masa[k] * G_ACC) for k in "XYZ"},
+        "suma_reacciones_D": suma_rz, "lr_en_masa": carga_dead["LR"], "pct_lr": 100 * pct_lr,
+        "area_planta_m2": area_pl, "kgf_m2": 1000 * peso / area_pl if area_pl else None,
+        "nota": "NCh433 5.5.1: peso sísmico = cargas permanentes + un % de la sobrecarga de uso (≥ 25 %, o ≥ 50 % donde es "
+                "usual la aglomeración de personas o cosas); la sobrecarga de techo no se suele incluir. La masa de los nudos "
+                "de apoyo no participa (no se mueven).",
+    }
+    chequeos = [("Suma del desglose = peso cargado en el modelo", abs(peso_det["suma_partes"] - total_) <= 0.01 * max(total_, 1e-6) + 1e-4,
+                 f"{peso_det['suma_partes']:.3f} y {total_:.3f} tonf"),
+                ("Reacciones verticales del caso D = peso permanente", abs(suma_rz - (total_ - carga_dead["LR"])) <= 0.01 * max(total_, 1e-6) + 1e-4,
+                 f"ΣRz(D) {suma_rz:.3f} tonf y {total_ - carga_dead['LR']:.3f} tonf"),
+                ("Misma masa en X, Y y Z", max(masa.values()) - min(masa.values()) <= 0.01 * max(max(masa.values()), 1e-9),
+                 " / ".join(f"{k} {masa[k] * G_ACC:.3f}" for k in "XYZ") + " tonf")]
+    peso_det["chequeos"] = [{"texto": t_, "ok": bool(o_), "detalle": d_} for t_, o_, d_ in chequeos]
+
     # ---- visor 3D ----
     paso(97, "Preparando el visor 3D", 100)
     razon_barra = {}
@@ -2516,7 +2575,7 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
                         "masa_z": float(mef["Z"][i] / masa["Z"]) if masa["Z"] else 0.0} for i in range(nmod)],
         "masa_participante": {k: float(part[k]) for k in "XYZ"}, "n_modos": int(nmod),
         "direcciones": {k: {kk: (v if kk != "Sa" else None) for kk, v in d.items() if kk != "Sa"} for k, d in dirs.items()},
-        "q_min": q_min, "q_max": q_max, "peso_sismico": peso, "sistema": sis, "centro_masas": [float(cm[0]), float(cm[1])],
+        "q_min": q_min, "q_max": q_max, "peso_sismico": peso, "peso_sismico_detalle": peso_det, "sistema": sis, "centro_masas": [float(cm[0]), float(cm[1])],
         "acero": acero, "madera": madera, "deformaciones": deform, "casos": casos, "combos_lrfd": cargas.combos,
         "patrones": cargas.patrones, "resumen_cargas": cargas.resumen, "avisos": mod.avisos, "sin_apoyo": mod.sin_apoyo,
         "visor": visor, "conteo": {"nudos": len(mod.nudos), "barras": len(mod.barras), "shells": len(mod.areas)},

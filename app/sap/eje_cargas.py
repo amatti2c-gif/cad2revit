@@ -133,6 +133,9 @@ class ParametrosCargas:
     distancia_cm: float | None = None
     # categoría de ocupación ("I" a "IV"): si se da, fija importancia_sismo e importancia_viento
     categoria: str | None = None
+    # peso sísmico (NCh433 5.5.1): % de la sobrecarga de techo Lr que se suma como masa (por defecto 0: la sobrecarga de
+    # techo no se considera; las sobrecargas de uso, con al menos 25 % o 50 %)
+    pct_lr_sismo: float = 0.0
 
     def __post_init__(self):
         cat = CATEGORIAS.get(str(self.categoria or "").strip().upper())

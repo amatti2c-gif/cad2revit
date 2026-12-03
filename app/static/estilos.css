@@ -564,3 +564,7 @@ body.sin-scroll { overflow: hidden; }
 
 .aviso-escala { font-size: 12.5px; color: #8a5a00; margin-top: 4px; }
 .contenido-lamina { font-size: 12.5px; margin-top: 4px; }
+
+/* peso sísmico: filas de totales */
+#m3d-peso tr.fila-total td { font-weight: 600; border-top: 1px solid var(--borde, #ccc); }
+#m3d-peso-chequeos { margin: 6px 0; padding-left: 18px; }
