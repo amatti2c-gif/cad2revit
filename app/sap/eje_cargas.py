@@ -84,6 +84,16 @@ CP_TECHO_PLANO = {
     0.5: [(0.5, -0.9), (1.0, -0.9), (2.0, -0.5), (1e9, -0.3)],
     1.0: [(0.5, -1.3), (1e9, -0.7)],
 }
+# categoría de ocupación (NCh1537 Tabla 1, NCh433 4.3) → factor de importancia del sismo (NCh433 Tabla 6) y del viento
+# (NCh432, como ASCE 7-05 Tabla 6-1)
+CATEGORIAS = {
+    "I": {"sismo": 0.6, "viento": 0.87, "texto": "I: bajo riesgo para la vida humana (instalaciones agrícolas, bodegas menores, "
+                                                 "construcciones provisorias no destinadas a habitación)"},
+    "II": {"sismo": 1.0, "viento": 1.0, "texto": "II: edificios corrientes (viviendas, oficinas, comercio, bodegas)"},
+    "III": {"sismo": 1.2, "viento": 1.15, "texto": "III: gran ocupación (colegios, salas de reunión, > 300 personas)"},
+    "IV": {"sismo": 1.2, "viento": 1.15, "texto": "IV: esenciales (hospitales, bomberos, policía, centrales)"},
+}
+
 # NCh432 Tabla 14 — muro a sotavento según L/B
 CP_MURO_SOTAVENTO = [(1.0, -0.5), (2.0, -0.3), (4.0, -0.2)]
 
@@ -121,6 +131,15 @@ class ParametrosCargas:
     # torsión accidental (NCh433:2026 6.3.3): distancia del eje al centro de masas de la planta (m), medida en la
     # dirección perpendicular al eje; None = eje de borde (y = B/2). B = ancho_edificio.
     distancia_cm: float | None = None
+    # categoría de ocupación ("I" a "IV"): si se da, fija importancia_sismo e importancia_viento
+    categoria: str | None = None
+
+    def __post_init__(self):
+        cat = CATEGORIAS.get(str(self.categoria or "").strip().upper())
+        if cat:
+            self.categoria = str(self.categoria).strip().upper()
+            self.importancia_sismo = cat["sismo"]
+            self.importancia_viento = cat["viento"]
 
 
 def factor_torsion(p: "ParametrosCargas") -> dict:
@@ -300,7 +319,8 @@ def cargas_eje(mod, p: ParametrosCargas | None = None) -> CargasEje:
     cp_sot_muro = cp_muro_sotavento(l_b)
     plano = ang < 10
     h_alero = max(z_alero - z_base, 0.1)
-    c.resumen.append(f"Viento NCh432: q_h = {qh * 1000:.1f} kgf/m² (V {p.v_viento} m/s, exposición {p.exposicion}, h {h:.2f} m), "
+    c.resumen.append(f"Viento NCh432: q_h = {qh * 1000:.1f} kgf/m² (V {p.v_viento} m/s, exposición {p.exposicion}, h {h:.2f} m, "
+                     f"I {p.importancia_viento:g}{' categoría ' + p.categoria if p.categoria else ''}), "
                      f"L = {largo:.2f} m, h/L = {h_l:.2f}, θ = {ang:.1f}°; p = q·(G·Cp − GCpi) × {b:.2f} m")
     if plano:
         c.resumen.append(f"  techo con θ < 10°: Cp por zonas desde el borde de barlovento (0–h/2, h/2–h, h–2h, > 2h; "
@@ -355,7 +375,8 @@ def cargas_eje(mod, p: ParametrosCargas | None = None) -> CargasEje:
     a0_ = A0_ZONA[p.zona]
     tor = factor_torsion(p)
     c.resumen.append(f"Sismo NCh433:2026: zona {p.zona} (A0 = {a0_:.2f} g, Tabla 7), suelo {p.suelo} (S {s_}, T0 {t0_} s, "
-                     f"T' {tp_} s, n {n_}, p {pp_}; Tabla 8), I = {p.importancia_sismo} (Tabla 6)")
+                     f"T' {tp_} s, n {n_}, p {pp_}; Tabla 8), I = {p.importancia_sismo} (Tabla 6"
+                     f"{', categoría ' + p.categoria if p.categoria else ''})")
     c.resumen.append(f"  sistema (Tabla 5, 5.7.2): {sis['texto']}; deriva máxima {sis['deriva']}·h")
     c.resumen.append(f"  EX: análisis modal espectral, Sa = I·S·A0·α/R* con R* = 1 + T*/(0,10·T0 + T*/R0) y T* del modo "
                      f"con mayor masa en X; CQC; modos hasta 90 % de masa (6.3.2)")

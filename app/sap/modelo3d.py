@@ -1379,12 +1379,12 @@ def cargas3d(mod: Modelo3D, p: ParametrosCargas) -> Cargas3D:
                          "cajones y perfiles I, 1,2 en tubos; solo la componente del viento normal al eje; sin reducción por "
                          "apantallamiento entre marcos (conservador)")
     c.resumen.append(f"Viento NCh432 (simplificado 3D): q_h = {qh * 1000:.1f} kgf/m² (V {p.v_viento} m/s, exposición {p.exposicion}, "
-                     f"h {h:.2f} m); muros exteriores: barlovento Cp {p.cp_barlovento_muro:.1f}, sotavento según L/B, laterales −0,7; "
+                     f"h {h:.2f} m, I {p.importancia_viento:g}{' categoría ' + p.categoria if p.categoria else ''}); muros exteriores: barlovento Cp {p.cp_barlovento_muro:.1f}, sotavento según L/B, laterales −0,7; "
                      + (f"techo (sin cubierta de Revit, aproximado): succión Cp −0,7 con GCpi +{p.gcpi:.2f}; " if techo else "") + "casos según la dirección del viento: W+X, W-X, W+Y, W-Y")
     sis = sistema_sismico(p)
     s_, t0_, tp_, n_, pp_ = SUELOS_DS61[p.suelo]
     c.resumen.append(f"Sismo NCh433:2026: zona {p.zona} (A0 {A0_ZONA[p.zona]:.2f} g), suelo {p.suelo} (S {s_}, T0 {t0_} s), "
-                     f"I {p.importancia_sismo}; {sis['texto']}; análisis modal espectral en X y en Y (CQC), cada uno con su T*; "
+                     f"I {p.importancia_sismo}{' (categoría ' + p.categoria + ')' if p.categoria else ''}; {sis['texto']}; análisis modal espectral en X y en Y (CQC), cada uno con su T*; "
                      "corte basal entre Qmín y Qmáx por dirección; vertical = 2/3 del horizontal")
     c.resumen.append("E de diseño = máx(EX + 0,3·EY + 0,3·EZ; 0,3·EX + EY + 0,3·EZ; 0,3·EX + 0,3·EY + EZ), en ambos sentidos")
     c.patrones["E"] = "QUAKE"

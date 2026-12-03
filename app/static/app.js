@@ -2077,8 +2077,20 @@ function sapPonerParametros(p) {
     if (o === undefined || o === null) return;
     el.value = el.dataset.f ? +(o / Number(el.dataset.f)).toPrecision(6) : String(o);
   });
+  if (typeof sapCategoria === "function") sapCategoria();
 }
 const sapAjustes = () => ({ parametros: sapParametros(), opciones: sap.opciones });
+// categoría de ocupación: fija los factores de importancia (NCh433 Tabla 6, NCh432) y los deja sin editar
+const CATEGORIA_I = { I: [0.6, 0.87], II: [1.0, 1.0], III: [1.2, 1.15], IV: [1.2, 1.15] };
+function sapCategoria() {
+  const cat = $("#sel-categoria")?.value, iS = $('[data-sap="cargas.importancia_sismo"]'), iV = $('[data-sap="cargas.importancia_viento"]');
+  if (!iS || !iV) return;
+  const v = CATEGORIA_I[cat];
+  if (v) { iS.value = String(v[0]); iV.value = String(v[1]); }
+  iS.readOnly = iV.readOnly = !!v;
+  iS.title = iV.title = v ? `Fijado por la categoría ${cat}` : "";
+}
+$("#sel-categoria")?.addEventListener("change", sapCategoria);
 // Ga del Manual de diseño de estructuras en madera (Tablas 18 y 19; SDPWS 4.3A): OSB 9,5 mm, clavo 8d, por cara
 const GA_MANUAL = { 150: 304, 100: 446, 50: 804 };
 const sapGaManual = (clavos, caras) => GA_MANUAL[clavos] ? GA_MANUAL[clavos] * (caras || 1) : null;

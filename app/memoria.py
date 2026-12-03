@@ -765,7 +765,7 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                     D.tabla(["Parámetro", "Valor"], [
                         ["Zona / A0", f"Zona {zona} / A0 = {f(A0_ZONA.get(zona, 0.4))} g (Tabla 7)"],
                         ["Suelo", f"Tipo {suelo}: S = {f(S)}, T0 = {f(T0)} s, T' = {f(Tp)} s, n = {f(nS)}, p = {f(pS, 1)} (Tabla 8)"],
-                        ["Importancia", f"I = {f(cg.get('importancia_sismo', 1), 1)} (Tabla 6)"],
+                        ["Importancia", f"I = {f(cg.get('importancia_sismo', 1), 1)} (Tabla 6)" + (f", categoría {cg['categoria']}" if cg.get('categoria') else "")],
                         ["Sistema", (r2.get("sistema") or {}).get("texto", "—")],
                         ["Periodo fundamental T*", f"{f(r2.get('T'), 3)} s"],
                         ["R*", f(r2.get("R_estrella"), 3)],
@@ -806,7 +806,7 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                 dirs = rm.get("direcciones") or {}
                 filas = [["Zona / A0", f"Zona {zona} / A0 = {f(A0_ZONA.get(zona, 0.4))} g (Tabla 7)"],
                          ["Suelo", f"Tipo {suelo}: S = {f(S)}, T0 = {f(T0)} s, T' = {f(Tp)} s, n = {f(nS)}, p = {f(pS, 1)} (Tabla 8)"],
-                         ["Importancia", f"I = {f(cg.get('importancia_sismo', 1), 1)} (Tabla 6)"],
+                         ["Importancia", f"I = {f(cg.get('importancia_sismo', 1), 1)} (Tabla 6)" + (f", categoría {cg['categoria']}" if cg.get('categoria') else "")],
                          ["Sistema", (rm.get("sistema") or {}).get("texto", "—")],
                          ["Peso sísmico P", f"{f(rm.get('peso_sismico'), 3)} tonf"],
                          ["Qmín / Qmáx", f"{f(rm.get('q_min'), 3)} / {f(rm.get('q_max'), 3)} tonf"]]

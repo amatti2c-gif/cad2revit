@@ -677,3 +677,16 @@ def test_viento_techo_paralelo_a_la_cumbrera_por_zonas():
     assert abs(fz("W-X_Z+", {"A5", "B5", "A6", "B6"}) - borde) < 0.05 * borde   # simétrico con el viento al revés
     # viento normal a la cumbrera: el faldón de barlovento (A) con más succión que el de sotavento (B)
     assert fz("W+Y_Z+", {f"A{k}" for k in range(7)}) > fz("W+Y_Z+", {f"B{k}" for k in range(7)}) > 0
+
+
+def test_categoria_de_ocupacion_fija_las_importancias():
+    """Categoría I (p. ej. bodega agrícola): I sismo 0,6 (NCh433 Tabla 6) e I viento 0,87 (NCh432); el viento baja en
+    la misma proporción."""
+    from sap.eje_cargas import q_viento
+    p1 = ParametrosCargas(categoria="I", importancia_sismo=1.0, importancia_viento=1.0)
+    assert (p1.importancia_sismo, p1.importancia_viento) == (0.6, 0.87)
+    p2 = ParametrosCargas(categoria="ii")
+    assert (p2.categoria, p2.importancia_sismo, p2.importancia_viento) == ("II", 1.0, 1.0)
+    assert abs(q_viento(p1, 3.0) / q_viento(p2, 3.0) - 0.87) < 1e-9
+    p3 = ParametrosCargas(categoria="", importancia_sismo=0.8)            # manual
+    assert p3.importancia_sismo == 0.8
