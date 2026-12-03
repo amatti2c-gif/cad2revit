@@ -3082,10 +3082,17 @@ def placas_pilares(pid: str, tipo: str, nombre: str):
                         "hormigon": horm.get(a["nudo"]), "demandas": PB.envolvente(cargas)})
     g = _placas_archivo(d, tipo, nombre)
     guardado = json.loads(g.read_text(encoding="utf-8")) if g.is_file() else None
-    return {"pilares": pilares, "combos": len(res.get("combos_lrfd") or {}), "es_3d": es_3d, "guardado": guardado,
+    ga = _placas_ajustes(d, tipo, nombre)
+    ajustes = json.loads(ga.read_text(encoding="utf-8")) if ga.is_file() else None
+    return {"pilares": pilares, "combos": len(res.get("combos_lrfd") or {}), "es_3d": es_3d, "guardado": guardado, "ajustes": ajustes,
             "con_fundacion": bool(horm),
             "opciones": {"pernos": list(PB.PERNOS), "grados": list(PB.GRADOS), "espesores": PB.ESPESORES},
             "parametros_defecto": PB.a_dict(PB.ParametrosPlaca())}
+
+
+def _placas_ajustes(d: Path, tipo: str, nombre: str) -> Path:
+    """Últimos parámetros escritos en la pestaña de placas base (guardado automático), aunque no se haya diseñado."""
+    return _placas_archivo(d, tipo, nombre).with_name(f"{tipo}-{nombre}.placas_ajustes.json")
 
 
 class PedidoPlacas(BaseModel):
@@ -3207,7 +3214,16 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
               "hormigon": cambios,
               "placas": placas, "etiquetas": PB.ETIQUETAS, "norma": "AISC Design Guide 1, 3.ª ed. (2024) · ACI 318-19 cap. 17"}
     _escribir(_placas_archivo(d, tipo, nombre), json.dumps(salida, ensure_ascii=False))
+    _placas_ajustes(d, tipo, nombre).unlink(missing_ok=True)          # el diseño ya lleva los últimos parámetros
     return salida
+
+
+@app.put("/api/proyectos/{pid}/placas/{tipo}/{nombre}/ajustes")
+def placas_guardar_ajustes(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
+    d = _proyecto(pid)
+    _fuente_placas(d, tipo, nombre)                                     # valida que el modelo exista
+    _escribir(_placas_ajustes(d, tipo, nombre), json.dumps(pedido.model_dump(), ensure_ascii=False))
+    return {"guardado": True}
 
 
 class PedidoPredim(BaseModel):

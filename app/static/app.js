@@ -2131,6 +2131,10 @@ async function sapAgente() {
 }
 
 async function abrirEjeSap(nombre) {
+  sap.abriendo = true;
+  try { await abrirEjeSapSin(nombre); } finally { sap.abriendo = false; }
+}
+async function abrirEjeSapSin(nombre) {
   const r = await api("GET", P(`/sap/${encodeURIComponent(nombre)}`));
   sap.nombre = nombre; sap.eje = r.eje; sap.razones = {};
   sap.opciones = Object.assign({ excluir: [], apoyos: {}, secciones: {}, muros: {}, apoyos_nudo: {}, uniones: {} }, r.ajustes.opciones || {});
@@ -2164,6 +2168,7 @@ async function sapActualizar() {
   $("#sap-cargas").replaceChildren(...v.cargas.map(x => h("li", {}, x)),
     h("li", {}, `${v.combos.length} combinaciones: ${v.combos.join(", ")}`));
   $("#sap-avisos").replaceChildren(...v.avisos.map(x => h("li", {}, x)));
+  if (!sap.abriendo && !m3d.activo) autoGuardar("sap", sapGuardarAuto);
 }
 
 
@@ -3556,6 +3561,7 @@ $("#btn-fun-borrar-eje").addEventListener("click", ev => intentar(async () => {
 try { if (localStorage.getItem("c2r-fun-origen") === "3d") funOrigen(true); } catch {}
 $$('[data-sap^="fundacion."]').forEach(el => el.addEventListener("input", funEsquema));
 $$('[data-sap^="fundacion."]').forEach(el => el.addEventListener("change", funEsquema));
+$$('[data-sap^="fundacion."]').forEach(el => el.addEventListener("change", () => { if (!el.dataset.linea) autoGuardar("fun", funGuardarAuto); }));
 $("#fun-combo").addEventListener("change", () => { funDibujar(); if (fun3.activo && fun3.d) funPlanta3d(); });
 $("#sel-eje-fun").addEventListener("change", ev => intentar(async () => { await abrirEjeSap(ev.target.value); await cargarFundacion(); }));
 $("#inp-lectura-fun").addEventListener("change", ev => intentar(async () => {
@@ -3645,7 +3651,10 @@ async function cargarModelos3d(elegir) {
 }
 
 async function abrirModelo3d(nombre) {
-  m3d.nombre = nombre;
+  m3d.nombre = nombre; m3d.abriendo = true;
+  try { await abrirModelo3dSin(nombre); } finally { m3d.abriendo = false; }
+}
+async function abrirModelo3dSin(nombre) {
   const d = await api("GET", M3());
   m3d.modelo = d.modelo;
   const aj = d.ajustes || {};
@@ -3671,6 +3680,7 @@ async function m3dActualizar() {
   m3dBotonTechos();
   m3dOpcionesVer();
   m3dDibujar();
+  if (!m3d.abriendo) autoGuardar("m3d", m3dGuardarAuto);
 }
 
 // nombre del caso de viento → su dirección: W+X, W-Y (3D), con _Z+ / _Z- según el techo; W+x_1+i (2D, a lo largo del eje)
@@ -5381,12 +5391,13 @@ async function pbCargarPilares() {
   $("#pb-diametro").replaceChildren(h("option", { value: "auto" }, "automático"), ...d.opciones.pernos.map(x => h("option", { value: x }, x)));
   $("#pb-grado").replaceChildren(...d.opciones.grados.map(x => h("option", { value: x }, x)));
   // parámetros de cada sección (cada placa): los guardados, o los generales del último diseño, o los por defecto
-  pb.defecto = { ...d.parametros_defecto, ...(d.guardado?.parametros || {}) };
+  const gu = d.ajustes || d.guardado;               // los últimos valores escritos (guardado automático) o los del último diseño
+  pb.defecto = { ...d.parametros_defecto, ...(gu?.parametros || {}) };
   pb.parSec = {};
   for (const sec of new Set(d.pilares.map(p => p.seccion)))
-    pb.parSec[sec] = { ...pb.defecto, ...((d.guardado?.parametros_seccion || {})[sec] || {}) };
-  pb.sel = new Set(d.guardado?.seleccion?.length ? d.guardado.seleccion : d.pilares.map(p => p.nudo));
-  pb.horm = JSON.parse(JSON.stringify(d.guardado?.hormigon || {}));
+    pb.parSec[sec] = { ...pb.defecto, ...((gu?.parametros_seccion || {})[sec] || {}) };
+  pb.sel = new Set(gu?.seleccion?.length ? gu.seleccion : d.pilares.map(p => p.nudo));
+  pb.horm = JSON.parse(JSON.stringify(gu?.hormigon || {}));
   pb.ref = pbPorSeccion(d.pilares)[0]?.[1][0]?.nudo || null;
   pbFormDeSeccion();
   if (!d.con_fundacion) $("#pb-estado").textContent += " · sin fundaciones en la pestaña 8: el hormigón sale de los parámetros (o escríbelo en la tabla)";
@@ -5447,6 +5458,7 @@ function pbTablaPilares() {
           for (const p of ps) {
             pb.horm[p.nudo] = { ...(pb.horm[p.nudo] || {}) };
             if (igual) delete pb.horm[p.nudo][k]; else pb.horm[p.nudo][k] = +x;
+            autoGuardar("pb", pbGuardarAuto);
           }
           ev.target.classList.toggle("editado", !igual);
           pbPredimPronto();
@@ -5455,7 +5467,7 @@ function pbTablaPilares() {
     };
     const nSel = ps.filter(p => pb.sel.has(p.nudo)).length;
     const chk = h("input", { type: "checkbox", checked: nSel === ps.length, onclick: ev => ev.stopPropagation(),
-      onchange: ev => { ps.forEach(p => ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo)); pbTablaPilares(); pbPredimPronto(); } });
+      onchange: ev => { ps.forEach(p => ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo)); pbTablaPilares(); pbPredimPronto(); autoGuardar("pb", pbGuardarAuto); } });
     chk.indeterminate = nSel > 0 && nSel < ps.length;
     const abierto = pb.abiertos?.has(sec);
     const apoyos = [...new Set(ps.map(p => p.tipo_apoyo === "rotula" ? "rótula" : (p.tipo_apoyo || "")))].join(" / ");
@@ -5477,7 +5489,7 @@ function pbTablaPilares() {
             const b = pbHormBase(p);
             return h("tr", {},
               h("td", {}, h("input", { type: "checkbox", checked: pb.sel.has(p.nudo),
-                onchange: ev => { ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo); pbTablaPilares(); pbPredimPronto(); } })),
+                onchange: ev => { ev.target.checked ? pb.sel.add(p.nudo) : pb.sel.delete(p.nudo); pbTablaPilares(); pbPredimPronto(); autoGuardar("pb", pbGuardarAuto); } })),
               h("td", {}, p.nudo), h("td", {}, p.pilar), h("td", {}, p.tipo_apoyo === "rotula" ? "rótula" : (p.tipo_apoyo || "")),
               h("td", { class: "tenue" }, b.desc), h("td", {}, `${b.Px || "auto"} × ${b.Py || "auto"} × ${b.alto}`),
               h("td", {}, pbNum(p.demandas.P_comp)), h("td", {}, pbNum(p.demandas.P_trac)), h("td", {}, pbNum(p.demandas.V)), h("td", {}, pbNum(p.demandas.M)));
@@ -5780,6 +5792,7 @@ $$("[data-pb]").forEach(el => {
     // solo el resumen de la fila (redibujar la tabla aquí se come el clic que provocó el cambio de foco)
     const sec = pbSecDe(pb.ref), td = sec && $(`#pb-pilares tr.pb-fila-sec[data-sec="${CSS.escape(sec)}"] td.pb-resumen-par`);
     if (td) td.textContent = pbResumenPar(pb.parSec[sec]);
+    autoGuardar("pb", pbGuardarAuto);
   });
 });
 $("#btn-pb-copiar")?.addEventListener("click", () => {
@@ -5911,3 +5924,57 @@ function pbDetalle(p) {
       h("div", { class: "mc-sub" }, "Resistencias de diseño"),
       h("div", { class: "tabla-wrap" }, h("table", { class: "tabla" }, h("tbody", {}, ...res)))));
 }
+
+// ------------------------------------------------------------------ guardado automático
+// cada celda cambiada se guarda sola (≈0,6 s después del último cambio): al volver a abrir la app quedan los últimos valores
+const autoG = {};
+function autoGuardar(clave, fn, ms = 600) {
+  clearTimeout(autoG[clave]);
+  autoG[clave] = setTimeout(() => fn().catch(e => toast(`No se pudieron guardar los cambios: ${e.message}`, true)), ms);
+}
+// datos generales de la fundación (sin los de una fundación de Revit elegida: esos se guardan por fundación)
+function funParGlobales() {
+  const fu = sapParametros().fundacion || {};
+  for (const k of FUN_GEO) if ($(`[data-sap="fundacion.${k}"]`)?.dataset.linea) delete fu[k];
+  return fu;
+}
+async function sapGuardarAuto() {
+  if (!sap.nombre) return;
+  await api("PUT", P(`/sap/${encodeURIComponent(sap.nombre)}/ajustes`), sapAjustes());
+}
+async function m3dGuardarAuto() {
+  const nombre = m3d.nombre;
+  if (!nombre) return;
+  const R = resto => P(`/modelos3d/${encodeURIComponent(nombre)}${resto}`);
+  const viejo = ((await api("GET", R(""))).ajustes || {}).parametros || {};
+  const par = sapParametros();
+  par.fundacion = viejo.fundacion || funParGlobales();     // la fundación la guarda su pestaña
+  await api("PUT", R("/ajustes"), { parametros: par, opciones: m3d.opciones });
+}
+async function funGuardarAuto() {
+  if (!fun3.activo) return sapGuardarAuto();
+  const nombre = fun3.nombre;
+  if (!nombre) return;
+  const R = resto => P(`/modelos3d/${encodeURIComponent(nombre)}${resto}`);
+  const aj = (await api("GET", R(""))).ajustes || {};
+  const par = aj.parametros || {};
+  const { cambios_revit, edicion_revit, ...viejo } = par.fundacion || {};   // esos dos los conserva el servidor
+  await api("PUT", R("/ajustes"), { parametros: { ...par, fundacion: { ...viejo, ...funParGlobales() } }, opciones: aj.opciones || {} });
+}
+async function pbGuardarAuto() {
+  const f = pb.fuentes?.[+$("#pb-fuente").value];
+  if (!f || !pb.datos) return;
+  pbLeerForm();
+  await api("PUT", P(`/placas/${pbKey(f)}/ajustes`), { parametros: pb.defecto, parametros_seccion: pb.parSec,
+    seleccion: [...pb.sel], hormigon: pb.horm });
+}
+async function cosGuardarAuto() {
+  if (!cos.nombre || !cos.datos) return;
+  await api("PUT", P(`/costaneras/${encodeURIComponent(cos.nombre)}/ajustes`), { parametros: cosParametros() });
+}
+$("#tab-secundarios").addEventListener("change", ev => {
+  if (ev.target.matches("[data-cos], [data-perfil]")) autoGuardar("cos", cosGuardarAuto);
+});
+$("#tab-memoria").addEventListener("change", ev => {
+  if (mc.opciones && ev.target.matches("input, select, textarea")) autoGuardar("mc", () => api("PUT", P("/memoria"), mcPedido()), 800);
+});
