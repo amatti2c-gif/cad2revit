@@ -3074,6 +3074,37 @@ function funMostrar3d(d) {
   if (d.fund.length) funElegirLinea(Number(sel.value) || 0);
   intentar(funEsquema3d);
 }
+// la sección que se ve (①–⑤ y L) a todas las zapatas aisladas de Revit: se guarda como cambio de cada una
+async function funAplicarTodas() {
+  const d = fun3.d;
+  if (!d?.fund?.length || !fun3.geo || !fun3.nombre) throw new Error("Primero analiza la fundación con las fundaciones de Revit");
+  const val = {};
+  for (const k of FUN_GEO) {
+    const el = $(`[data-sap="fundacion.${k}"]`);
+    if (el && el.value !== "") val[k] = Number(el.value) * Number(el.dataset.f || 1);
+  }
+  const ais = d.fund.filter(l => l.revit && (l.aislada ?? /zapata aislada/i.test(l.nombre || "")));
+  if (!ais.length) throw new Error("No hay zapatas aisladas de Revit en este análisis");
+  if (!confirm(`¿Aplicar a las ${ais.length} zapatas aisladas: pedestal ${val.b_pedestal * 100} × alto ${val.h_pedestal * 100} cm, ` +
+    `zapata B ${val.b_zapata * 100} × L ${val.l_zapata * 100} × alto ${val.h_zapata * 100} cm, Df ${val.profundidad * 100} cm?`)) return;
+  fun3.cambios ||= {};
+  for (const l of ais) {
+    const clave = String(l.clave_cambios || l.grupo), g0 = l.geometria_revit || {};
+    const c = {};
+    for (const [k, v] of Object.entries(val))
+      if (v > 0 || (k === "h_pedestal" && v === 0)) if (g0[k] == null || Math.abs(v - g0[k]) > 1e-6) c[k] = v;
+    if (Object.keys(c).length) fun3.cambios[clave] = c; else delete fun3.cambios[clave];
+  }
+  const R3 = resto => P(`/modelos3d/${encodeURIComponent(fun3.nombre)}${resto}`);
+  const aj = (await api("GET", R3(""))).ajustes || {};
+  const par = aj.parametros || {}, fu = par.fundacion || {};
+  fu.cambios_revit = { ...(fu.cambios_revit || {}), [fun3.geo]: fun3.cambios };
+  await api("PUT", R3("/ajustes"), { parametros: { ...par, fundacion: fu }, opciones: aj.opciones || {} });
+  funElegirLinea(Number($("#sel-linea-fun").value) || 0);
+  $("#fun-estado").textContent = `Sección aplicada a ${ais.length} zapatas aisladas y guardada: vuelve a analizar la fundación`;
+  toast(`Sección aplicada a ${ais.length} zapatas aisladas: vuelve a analizar la fundación`);
+}
+$("#btn-fun-todas").addEventListener("click", () => intentar(funAplicarTodas));
 function funElegirLinea(i) {
   const d = fun3.d; if (!d || !d.fund?.[i]) return;
   $("#sel-linea-fun").value = i;
@@ -3081,6 +3112,7 @@ function funElegirLinea(i) {
   const deRevit = !!(d.geometria && l.revit);
   // zapata aislada: su largo L se puede cambiar (en resultados anteriores sin «l_zapata», el largo sale de su nombre)
   fun3.aisladaSel = l.aislada ?? /zapata aislada/i.test(l.nombre || "");
+  $("#btn-fun-todas").classList.toggle("oculto", !(deRevit && d.fund.some(x => x.revit && (x.aislada ?? /zapata aislada/i.test(x.nombre || "")))));
   const conL = g => {
     if (!g || g.l_zapata != null || !fun3.aisladaSel) return g;
     const m = /L = ([\d.]+) m/.exec(l.nombre || "");

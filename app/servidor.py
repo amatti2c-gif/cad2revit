@@ -2574,7 +2574,7 @@ def borrar_fundaciones_revit(pid: str, nombre: str):
 
 # sube cuando cambia cómo se interpretan o analizan las fundaciones: un resultado guardado con una versión anterior se
 # marca en la pestaña para volver a analizarlo
-VERSION_FUNDACION_3D = 6
+VERSION_FUNDACION_3D = 7
 
 
 @app.post("/api/proyectos/{pid}/modelos3d/{nombre}/fundacion")

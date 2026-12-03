@@ -153,8 +153,9 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                             uniones.append((ix, float(ss), iy, float(rr)))
                 continue
             s, r = np.linalg.solve(M, b["A"] - a["A"])
-            tol_a = b["pf"].b_zapata / 2 + 0.05
-            tol_b = a["pf"].b_zapata / 2 + 0.05
+            holg = 0.02 if a["l"].get("aislada") and b["l"].get("aislada") else 0.05   # dos aisladas: solo si se tocan
+            tol_a = b["pf"].b_zapata / 2 + holg
+            tol_b = a["pf"].b_zapata / 2 + holg
             if a["x0"] - tol_a <= s <= a["x1"] + tol_a and b["x0"] - tol_b <= r <= b["x1"] + tol_b:
                 s, r = min(max(s, a["x0"]), a["x1"]), min(max(r, b["x0"]), b["x1"])
                 a["puntos"].add(float(s))
@@ -584,7 +585,7 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         apoyos = [{"x": a["t"], "nudo": a["nudo"], "pilar": a.get("pilar"), "muro": a.get("muro"), "tipo": a.get("tipo")}
                   for a in e["l"]["apoyos"]]
         Ln = e["x1"] - e["x0"]
-        viga, zapata, muro = disenar_seccion(pf, Ln, peor[i], apoyos)
+        viga, zapata, muro = disenar_seccion(pf, Ln, peor[i], apoyos, aislada=bool(e["l"].get("aislada")))
         if e["viga"]:
             # viga de fundación: solo hormigón armado (flexión, corte y armadura mínima); sin suelo ni pedestal
             zapata = [{**z, "verificacion": z["verificacion"].replace("de la zapata", "de la viga de fundación")}

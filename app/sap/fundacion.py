@@ -437,7 +437,7 @@ def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf
     }
 
 
-def disenar_seccion(pf: ParametrosFundacion, L: float, peor: dict, apoyos: list[dict]) -> tuple[list, list, list]:
+def disenar_seccion(pf: ParametrosFundacion, L: float, peor: dict, apoyos: list[dict], aislada: bool = False) -> tuple[list, list, list]:
     """Diseño de hormigón de una fundación corrida (ACI 318-19) con las demandas mayoradas «peor» (Mpos, Mneg, V, qu,
     H y P_apoyo por nudo): zapata como viga de fundación y ala transversal, pedestal como muro. Lo usan el análisis
     por eje y el emparrillado 3D."""
@@ -508,10 +508,23 @@ def disenar_seccion(pf: ParametrosFundacion, L: float, peor: dict, apoyos: list[
     qu = peor["qu"][0]
     Mu_ala = qu * c_ala ** 2 / 2                                         # tonf·m/m
     Vu_ala = qu * max(c_ala - d_ala / 1000, 0.0)
-    zapata = [
+    def minimo_losa(As, n):
+        # zapata aislada: ACI 318-19 13.3.3 (zapata en dos direcciones, como losa) → 8.6.1.1 / 7.6.1.1: As,min =
+        # 0,0018·(420/fy)·Ag (no menos de 0,0014·Ag) en cada dirección, en la cara traccionada (la inferior); arriba
+        # no se exige mínimo
+        rho = max(0.0018 * 420 / pf.fy, 0.0014)
+        As_min = rho * B_mm * hz_mm
+        txt = (f"{n} φ{arm.fun_diametro_mm:g} = {As:.0f} mm² frente a As,min = {rho:.4f}·{B_mm:.0f}·{hz_mm:.0f} = {As_min:.0f} mm² "
+               f"(ACI 318-19 13.3.3 y 8.6.1.1, zapata aislada como losa; en cada dirección, cara inferior; sección "
+               f"{B_mm / 10:.0f}×{hz_mm / 10:.0f} cm)")
+        if As < As_min:
+            txt += f": para cumplir usar {opciones_armadura(As_min)}"
+        return {"verificacion": "Armadura mínima de la zapata aislada, cara inferior", "valor": As / (B_mm * hz_mm),
+                "minimo": round(rho, 5), "razon": As_min / As if As > 0 else None, "notas": [txt]}
+    zapata = ([minimo_losa(As_zi, arm.fun_barras_inferiores)] if aislada else [
         minimo_zapata(As_zi, "inferior", arm.fun_barras_inferiores),
         minimo_zapata(As_zs, "superior", arm.fun_barras_superiores),
-    ] + ([] if sin_ped else [                                           # sin pedestal no hay ala (voladizo desde su cara)
+    ]) + ([] if sin_ped else [                                           # sin pedestal no hay ala (voladizo desde su cara)
         {"verificacion": "Ala de la zapata: flexión transversal (por m)", "Mu_tonfm": Mu_ala, "combo": peor["qu"][1],
          "phiMn_tonfm": fl_ala["phiMn_kNm"] / kN, "razon": Mu_ala * kN / fl_ala["phiMn_kNm"] if fl_ala["phiMn_kNm"] else None,
          "notas": fl_ala.get("notas", [])},
