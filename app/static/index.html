@@ -686,7 +686,12 @@
               <label>Peso unitario del suelo (tonf/m³) <input data-sap="fundacion.gamma_suelo" type="number" step="any" value="1.8"></label>
               <label>Coeficiente de roce suelo-hormigón <input data-sap="fundacion.roce" type="number" step="any" value="0.4"></label>
               <label title="1,0: zapatas corridas conectadas entre sí; el cálculo por eje, sin esa continuidad ni el empuje pasivo, es conservador">FS mínimo al deslizamiento <input data-sap="fundacion.fs_deslizamiento" type="number" step="any" value="1.0"></label>
-              <label title="Momento estabilizante / momento volcante del sistema de fundación, alrededor del borde de su huella">FS mínimo al volcamiento <input data-sap="fundacion.fs_volcamiento" type="number" step="any" value="1.2"></label>
+              <label title="Momento estabilizante / momento volcante del sistema de fundación, alrededor del borde de su huella; combinaciones con D completa">FS mínimo al volcamiento (D completa) <input data-sap="fundacion.fs_volcamiento" type="number" step="any" value="1.2"></label>
+              <label title="Área en compresión y volcamiento de las zapatas: cada dirección de análisis por separado (uniaxial) o con las dos excentricidades juntas">Verificación de zapatas
+                <select data-sap="fundacion.una_direccion"><option value="true" selected>una dirección a la vez (X o Y)</option><option value="false">biaxial (X e Y juntas)</option></select></label>
+              <label title="NCh433:2026 7.2.1">Área mínima en compresión, D completa (%) <input data-sap="fundacion.pct_compresion" data-f="0.01" type="number" step="any" value="80"></label>
+              <label title="NCh3171:2010 9.2.1, NOTA: fundaciones superficiales aisladas con 0,6D + W y 0,6D + E: FS al volcamiento mayor que 1,5 y/o área comprimida mínima de 50 % (basta una)">Con 0,6D (NCh3171): FS al volcamiento mayor que <input data-sap="fundacion.fs_volcamiento_06d" type="number" step="any" value="1.5"></label>
+              <label title="NCh3171:2010 9.2.1, NOTA">… o área comprimida mínima (%) <input data-sap="fundacion.pct_compresion_06d" data-f="0.01" type="number" step="any" value="50"></label>
               <label>f'c (MPa) <input data-sap="fundacion.fc" type="number" step="any" value="25"></label>
               <label>fy (MPa) <input data-sap="fundacion.fy" type="number" step="any" value="420"></label>
           </div></div>

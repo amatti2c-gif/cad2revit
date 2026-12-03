@@ -18,7 +18,7 @@ import numpy as np
 import scipy.sparse as sps
 import scipy.sparse.linalg as sla
 
-from .fundacion import ASD, G_ACC, ParametrosFundacion, _expandir, disenar_seccion
+from .fundacion import ASD, G_ACC, ParametrosFundacion, _expandir, disenar_seccion, estabilidad
 
 
 def _seccion(pf: ParametrosFundacion) -> dict:
@@ -40,6 +40,66 @@ def _seccion(pf: ParametrosFundacion) -> dict:
             "kv": pf.ks * 1000 * B, "kr": pf.ks * 1000 * B ** 3 / 12}
 
 
+def zapata_rigida(N: float, eu: float, en: float, L: float, B: float, n: int = 40):
+    """Zapata rígida rectangular L × B sobre suelo sin tracción, con la carga vertical N (tonf, hacia abajo) en
+    (eu, en) respecto de su centro (u: largo, n: ancho). Devuelve (fracción del área en compresión, q máx. tonf/m²),
+    o None si no hay equilibrio (N ≤ 0: se levanta; resultante fuera de la planta: vuelca). Presión plana
+    q = a + b·u + c·n en las celdas comprimidas, iterando hasta que no cambian."""
+    if N <= 1e-9 or abs(eu) >= L / 2 or abs(en) >= B / 2:
+        return None
+    du, dn = L / n, B / n
+    U, V = np.meshgrid((np.arange(n) + 0.5) * du - L / 2, (np.arange(n) + 0.5) * dn - B / 2, indexing="ij")
+    U, V = U.ravel(), V.ravel()
+    dA = du * dn
+    rhs = np.array([N, N * eu, N * en])
+    X = np.vstack([np.ones(U.size), U, V])                           # 3 × celdas
+
+    def resid(c_):
+        q_ = np.maximum(c_ @ X, 0.0)
+        return X @ q_ * dA - rhs, q_
+    # Newton (el jacobiano son las celdas comprimidas) con búsqueda lineal: converge también con flexión biaxial
+    coef = np.linalg.solve(X @ X.T * dA, rhs)
+    r_, q = resid(coef)
+    for _ in range(200):
+        if np.linalg.norm(r_) <= 1e-9 * N:
+            break
+        act = q > 0
+        if act.sum() < 3:
+            return None
+        Xa = X[:, act]
+        try:
+            paso_ = np.linalg.solve(Xa @ Xa.T * dA, -r_)
+        except np.linalg.LinAlgError:
+            return None
+        t_ = 1.0
+        while t_ > 1e-4:
+            r2, q2 = resid(coef + t_ * paso_)
+            if np.linalg.norm(r2) < np.linalg.norm(r_):
+                break
+            t_ /= 2
+        else:
+            return None
+        coef, r_, q = coef + t_ * paso_, r2, q2
+    else:
+        return None
+    act = q > 0
+    return float(act.mean()), float(np.max(q))
+
+
+def _una_dir(caso: str, v: list) -> list:
+    """Reacción de un caso lateral con solo las componentes de su dirección (W±X, EX: Rx, My; W±Y, EY: Ry, Mx)."""
+    import re as _re
+    m = _re.match(r"^(?:W[+-]|E)([XY])", str(caso))
+    if not m or len(v) < 6:
+        return v
+    v = list(v)
+    if m.group(1) == "X":
+        v[1], v[3] = 0.0, 0.0
+    else:
+        v[0], v[4] = 0.0, 0.0
+    return v
+
+
 def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict, pf_base: ParametrosFundacion,
                           avance=None, direcciones: str = "100/30") -> dict:
     """lineas: [{nombre, dir (ux, uy), A (x, y) o eje/coord, x0, x1, geometria, apoyos [{nudo, t, casos 6 comp.}]}]."""
@@ -47,6 +107,12 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         if avance:
             avance(round(pct), etapa, round(hasta if hasta is not None else pct))
     paso(2, "Armando el emparrillado de fundaciones")
+    if pf_base.una_direccion:
+        # una dirección de análisis a la vez: el viento W±X y el sismo EX solo cargan en X (Rx y My) y W±Y, EY solo en
+        # Y (Ry y Mx); las componentes transversales que traen del modelo 3D no se suman. La vertical (levantamiento)
+        # y el torsor se mantienen
+        lineas = [dict(l_, apoyos=[dict(a_, casos={c_: _una_dir(c_, v_) for c_, v_ in a_["casos"].items()})
+                                   for a_ in l_["apoyos"]]) for l_ in lineas]
     L_ = []
     for l_ in lineas:
         u = np.array(l_.get("dir") or (1.0, 0.0), float)
@@ -357,7 +423,10 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         nodos = sorted({nid for i_ in miembros for nid in L_[i_]["ids"]})
         esquinas = [e_["A"] + e_["u"] * x_ + e_["n"] * sg * e_["pf"].b_zapata / 2
                     for e_ in (L_[i_] for i_ in miembros) for x_ in (e_["x0"], e_["x1"]) for sg in (1, -1)]
-        dirs = [H / Hm] + [np.array([math.cos(a_), math.sin(a_)]) for a_ in np.radians(np.arange(0, 360, 15))]
+        if pf_base.una_direccion:                           # una dirección de análisis a la vez: ±X, ±Y
+            dirs = [np.array(v_, float) for v_ in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        else:
+            dirs = [H / Hm] + [np.array([math.cos(a_), math.sin(a_)]) for a_ in np.radians(np.arange(0, 360, 15))]
         mejor = None
         for h in dirs:
             borde = max(float(p_ @ h) for p_ in esquinas)
@@ -377,6 +446,7 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
         return mejor
 
     # ---- servicio ----
+    solas = {m[0] for m in sistemas_v.values() if len(m) == 1 and L_[m[0]]["l"].get("aislada")}
     q_ev = pf_base.q_adm_eventual or 1.33 * pf_base.q_adm
     # sismo: EX y EY (antes solo EX); con EZ solo si el análisis 3D lo incluyó; direcciones según el análisis
     sismo_v = {"dirs": ("EX", "EY"), "direcciones": direcciones,
@@ -424,9 +494,31 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             largo_c = float(np.sum(e["trib"][act[ids]]))
             Ln = e["x1"] - e["x0"]
             qmax = float(np.max(q_borde))
+            pct_c = largo_c / Ln
+            if i in solas:
+                # zapata aislada sola: rígida, sin tracción en las DOS direcciones (el resorte transversal del
+                # emparrillado es lineal y no ve que se despega el borde a lo ancho): resultante de las cargas
+                c0 = e["A"] + e["u"] * (e["x0"] + e["x1"]) / 2
+                Fz = np.array([F[3 * n] for n in ids])
+                P_ = np.array([pos_n[n] - c0 for n in ids])
+                Mx = float(sum(F[3 * n + 1] for n in ids) + P_[:, 1] @ Fz)
+                My = float(sum(F[3 * n + 2] for n in ids) - P_[:, 0] @ Fz)
+                N_ = float(-Fz.sum())
+                eu_ = float(np.array([My / N_, -Mx / N_]) @ e["u"]) if N_ > 1e-9 else 0.0
+                en_ = float(np.array([My / N_, -Mx / N_]) @ e["n"]) if N_ > 1e-9 else 0.0
+                if pf_base.una_direccion:
+                    # cada eje por separado (la excentricidad del otro eje no se suma): manda el peor
+                    r1, r2 = zapata_rigida(N_, eu_, 0.0, Ln, B), zapata_rigida(N_, 0.0, en_, Ln, B)
+                    rz = None if r1 is None or r2 is None else (min(r1[0], r2[0]), max(r1[1], r2[1]))
+                else:
+                    rz = zapata_rigida(N_, eu_, en_, Ln, B)
+                if rz is None:
+                    srv[i].append({"combo": nombre, "estable": False, "eventual": ev})
+                    continue
+                pct_c, qmax = rz
             srv[i].append({"combo": nombre, "estable": True, "eventual": ev, "q_max": qmax,
                            "q_adm": q_ev if ev else pf_base.q_adm, "FU_presion": qmax / (q_ev if ev else pf_base.q_adm),
-                           "pct_compresion": largo_c / Ln, "N": float(np.sum(q_med * B * e["trib"])), "H": H_tot,
+                           "pct_compresion": pct_c, "N": float(np.sum(q_med * B * e["trib"])), "H": H_tot,
                            "FS_deslizamiento": fs, "lateral": lateral, "q": [float(v) for v in q_med],
                            "FS_volcamiento": (fs_v.get(i) or (None,))[0],
                            "M_estabilizante": (fs_v.get(i) or (None, None))[1], "M_volcante": (fs_v.get(i) or (None, None, None))[2],
@@ -508,14 +600,10 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
                         "I_m4": sec["I"], "J_m4": sec["J"], "yc_m": sec["yc"], "profundidad": pf.profundidad},
             "apoyos": apoyos, "servicio": srv[i],
             "resumen_suelo": {
-                "pct_compresion_min": min((s["pct_compresion"] for s in ok), default=0.0),
-                "combo_pct": min(ok, key=lambda s: s["pct_compresion"])["combo"] if ok else "",
+                **estabilidad(srv[i], pf_base),
                 "FU_presion_max": max((s["FU_presion"] for s in ok), default=0.0),
                 "combo_presion": max(ok, key=lambda s: s["FU_presion"])["combo"] if ok else "",
                 "FS_desliz_min": fs_glob, "inestables": [s["combo"] for s in srv[i] if not s["estable"]],
-                "FS_volc_min": min((s["FS_volcamiento"] for s in ok if s.get("FS_volcamiento")), default=None),
-                "combo_volc": min((s for s in ok if s.get("FS_volcamiento")), key=lambda s: s["FS_volcamiento"], default={}).get("combo", ""),
-                "fs_volc_exigido": pf_base.fs_volcamiento,
                 "q_adm": pf_base.q_adm, "q_adm_eventual": q_ev, "fs_desliz_exigido": pf_base.fs_deslizamiento,
                 "nota_deslizamiento": "Emparrillado 3D: el deslizamiento se verifica para el conjunto de las fundaciones (fuerza "
                                       "horizontal total contra el roce de todas), sin el empuje pasivo del suelo",
@@ -584,7 +672,7 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
             qmax = max(c["q_max"] for c in cs)
             q_adm = cs[0]["q_adm"]
             servicio.append({"combo": nombre, "estable": True, "eventual": ev, "q_max": qmax, "q_adm": q_adm, "FU_presion": qmax / q_adm,
-                             "pct_compresion": sum(c["pct_compresion"] * r["L"] for c, r in zip(cs, rs)) / L,
+                             "pct_compresion": min(sum(c["pct_compresion"] * r["L"] for c, r in zip(cs, rs)) / L, 1.0),
                              "N": sum(c["N"] for c in cs), "H": cs[0]["H"], "FS_deslizamiento": cs[0]["FS_deslizamiento"],
                              "lateral": cs[0].get("lateral", True), "FS_volcamiento": cs[0].get("FS_volcamiento"),
                              "M_estabilizante": cs[0].get("M_estabilizante"), "M_volcante": cs[0].get("M_volcante"),
@@ -627,14 +715,10 @@ def agrupar(lineas: list[dict], salida: list[dict], pf_base: ParametrosFundacion
             "grupo": grupo_id, "lineas": idx, "x": x, "tramos": tramos, "presiones_extra": presiones_extra, "L": L, "x0": 0.0, "x1": L, "EI": r0["EI"], "peso_propio_tonf_m": r0["peso_propio_tonf_m"],
             "seccion": r0["seccion"], "apoyos": apoyos, "servicio": servicio,
             "resumen_suelo": {
-                "pct_compresion_min": min((s["pct_compresion"] for s in ok), default=0.0),
-                "combo_pct": min(ok, key=lambda s: s["pct_compresion"])["combo"] if ok else "",
+                **estabilidad(servicio, pf_base),
                 "FU_presion_max": max((s["FU_presion"] for s in ok), default=0.0),
                 "combo_presion": max(ok, key=lambda s: s["FU_presion"])["combo"] if ok else "",
                 "FS_desliz_min": fs_glob, "inestables": [s["combo"] for s in servicio if not s["estable"]],
-                "FS_volc_min": min((s["FS_volcamiento"] for s in ok if s.get("FS_volcamiento")), default=None),
-                "combo_volc": min((s for s in ok if s.get("FS_volcamiento")), key=lambda s: s["FS_volcamiento"], default={}).get("combo", ""),
-                "fs_volc_exigido": pf_base.fs_volcamiento,
                 "q_adm": r0["resumen_suelo"]["q_adm"], "q_adm_eventual": r0["resumen_suelo"]["q_adm_eventual"],
                 "fs_desliz_exigido": pf_base.fs_deslizamiento,
                 "nota_deslizamiento": r0["resumen_suelo"]["nota_deslizamiento"] + (

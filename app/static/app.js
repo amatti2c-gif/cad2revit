@@ -2746,6 +2746,26 @@ async function funEsquema3d() {
     .catch(e => toast("No se pudo cargar el visor 3D (¿sin internet para three.js?): " + e.message, true));
 }
 // ---- agregar / eliminar elementos de la fundación (edición de la app sobre la geometría de Revit)
+// combinaciones (7) 0,6D + W y (8) 0,6D + E: NCh3171 9.2.1 NOTA, FS al volcamiento > 1,5 o área comprimida ≥ 50 %
+const funEs06 = n => String(n || "").replace(/\s/g, "").startsWith("0,6D");
+function funCumple06(c, s) {
+  const k = s.combos_06d || {}, fsE = k.fs_exigido ?? 1.5, pE = k.pct_exigido ?? 0.5;
+  return (c.FS_volcamiento == null || c.FS_volcamiento > fsE) || c.pct_compresion >= pE - 1e-9;
+}
+const funPctOk = (c, s) => funEs06(c.combo) ? funCumple06(c, s) : c.pct_compresion >= (s.pct_exigido ?? 0.8) - 1e-9;
+const funFsMal = (c, s) => c.FS_volcamiento != null && (funEs06(c.combo) ? !funCumple06(c, s) : c.FS_volcamiento < (s.fs_volc_exigido ?? 1.2));
+function funTexto06(s) {
+  const k = s.combos_06d, p = k.peor;
+  return `con 0,6D (NCh3171 9.2.1): ${p.combo}: FS ${p.FS != null ? p.FS.toFixed(2) : "—"}, área ${(100 * p.pct).toFixed(0)} % → ` +
+    (k.cumple ? `cumple${p.por ? " por " + p.por : ""}` : `no cumple (FS > ${k.fs_exigido} o área ≥ ${(100 * k.pct_exigido).toFixed(0)} %)`);
+}
+function funCelda06(s) {
+  const k = s.combos_06d;
+  if (!k?.peor) return h("td", { class: "tenue" }, "—");
+  const p = k.peor;
+  return h("td", { class: k.cumple ? "cumple" : "nocumple", title: `${funTexto06(s)}. ${k.criterio}` },
+    `FS ${p.FS != null ? p.FS.toFixed(2) : "—"} · ${(100 * p.pct).toFixed(0)} %${k.cumple && p.por ? ` (por ${p.por})` : ""}`);
+}
 const FUN_CLASE = { zapata: "zapata aislada", viga: "viga de fundación", zapata_corrida: "zapata corrida", muro: "sobrecimiento",
   losa: "losa / radier", muro_fundacion: "sobrecimiento" };
 function funEdicionMostrar(v) {
@@ -2973,18 +2993,20 @@ function funMostrar3d(d) {
   const maxR = (lista) => Math.max(0, ...lista.map(v => v.razon ?? 0));
   $("#fun-lineas-panel").classList.remove("oculto");
   $("#fun-lineas").replaceChildren(
-    h("thead", {}, h("tr", {}, ...["Fundación", "L (m)", "FU presión", "Área en compresión mín.", "FS deslizamiento mín.", "Viga (máx. razón)",
+    h("thead", {}, h("tr", {}, ...["Fundación", "L (m)", "FU presión", "Área en compresión mín. (D completa)", "Con 0,6D (NCh3171)", "FS deslizamiento mín.", "Viga (máx. razón)",
       "Zapata (máx. razón)", "Pedestal (máx. razón)"].map(t => h("th", {}, t)))),
     h("tbody", {}, ...d.fund.map((l, i) => { const r = l.resultado, s = r.resumen_suelo;
       if (!s) return h("tr", { class: "fila-clic", onclick: () => funElegirLinea(i) }, h("td", {}, l.nombre), h("td", {}, f2(r.L)),
-        h("td", { colspan: 3, class: "tenue" }, "viga de fundación: no apoya en el suelo (sin verificación de estabilidad)"),
+        h("td", { colspan: 4, class: "tenue" }, "viga de fundación: no apoya en el suelo (sin verificación de estabilidad)"),
         celda(maxR(r.viga)), celda(maxR(r.zapata)), h("td", { class: "tenue" }, "—"));
       return h("tr", { class: "fila-clic", onclick: () => funElegirLinea(i) },
         h("td", {}, l.nombre), h("td", {}, f2(r.L)), celda(s.FU_presion_max),
         s.inestables?.length
           ? h("td", { class: "nocumple", title: "Sin equilibrio (vuelca o se levanta entera) con: " + s.inestables.join(", ") },
             `vuelca o se levanta en ${s.inestables.length} comb.`)
-          : h("td", { class: s.pct_compresion_min >= 0.8 ? "cumple" : "nocumple" }, pc(s.pct_compresion_min)),
+          : h("td", { class: s.pct_compresion_min >= (s.pct_exigido ?? 0.8) - 1e-9 ? "cumple" : "nocumple",
+              title: `${s.combo_pct}; exigido ≥ ${pc(s.pct_exigido ?? 0.8)} (NCh433 7.2.1)` }, pc(s.pct_compresion_min)),
+        funCelda06(s),
         celda(s.FS_desliz_min, s.fs_desliz_exigido ?? 1, true), celda(maxR(r.viga)), celda(maxR(r.zapata)), celda(maxR(r.pedestal))); })));
   const sel = $("#sel-linea-fun"), antes = sel.value;
   sel.replaceChildren(...d.fund.map((l, i) => h("option", { value: i }, l.nombre)));
@@ -3212,15 +3234,16 @@ function funMostrar(d) {
     $("#fun-viga").replaceChildren(cab, h("tbody", {}, filas([...d.viga, ...d.zapata])));
     return;
   }
-  const okPct = s.pct_compresion_min >= 0.8, okP = s.FU_presion_max <= 1;
+  const okPct = s.pct_compresion_min >= (s.pct_exigido ?? 0.8) - 1e-9, okP = s.FU_presion_max <= 1;
   $("#fun-resumen").replaceChildren(
     `Fundación de x = ${f2(d.x0)} a ${f2(d.x1)} m (L = ${f2(d.L)} m), peso propio + suelo ${f2(d.peso_propio_tonf_m)} tonf/m. `,
-    h("span", { class: okPct ? "cumple" : "nocumple" }, `Área en compresión mínima ${pc(s.pct_compresion_min)} (${s.combo_pct}; ≥ 80 %, 7.2.1)`), " · ",
+    h("span", { class: okPct ? "cumple" : "nocumple" }, `Área en compresión mínima ${pc(s.pct_compresion_min)} (${s.combo_pct}; ≥ ${pc(s.pct_exigido ?? 0.8)}, NCh433 7.2.1)`), " · ",
+    ...(s.combos_06d?.peor ? [h("span", { class: s.combos_06d.cumple ? "cumple" : "nocumple", title: s.combos_06d.criterio }, funTexto06(s)), " · "] : []),
     h("span", { class: okP ? "cumple" : "nocumple" }, `presión: FU máx. ${f2(s.FU_presion_max)} (${s.combo_presion})`), " · ",
     h("span", { class: s.FS_desliz_min != null && s.FS_desliz_min < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "cumple" },
       `deslizamiento: FS mín. ${f2(s.FS_desliz_min)} (exigido ≥ ${f2(s.fs_desliz_exigido ?? 1)})`),
     ...(s.FS_volc_min != null ? [" · ", h("span", { class: s.FS_volc_min < (s.fs_volc_exigido ?? 1.2) ? "nocumple" : "cumple" },
-      `volcamiento: FS mín. ${f2(s.FS_volc_min)} (${s.combo_volc}; exigido ≥ ${f2(s.fs_volc_exigido ?? 1.2)})`)] : []),
+      `volcamiento con D completa: FS mín. ${f2(s.FS_volc_min)} (${s.combo_volc}; exigido ≥ ${f2(s.fs_volc_exigido ?? 1.2)})`)] : []),
     s.inestables.length ? h("strong", { class: "nocumple" }, ` · ${s.inestables.length} combinación(es) sin equilibrio (vuelca o se levanta entera): ` +
       `${s.inestables.join(", ")}. Agranda la zapata o su profundidad (más peso y suelo encima)`) : "",
     h("div", { class: "tenue" }, s.nota_deslizamiento || ""));
@@ -3240,12 +3263,13 @@ function funMostrar(d) {
     h("thead", {}, h("tr", {}, ...["Combinación", "q máx. (tonf/m²)", "q adm.", "FU presión", "% área en compresión", "Asentamiento máx. (mm)",
       "N (tonf)", "H (tonf)", "FS deslizamiento", "FS volcamiento"].map(t => h("th", {}, t)))),
     h("tbody", {}, d.servicio.map(c => c.estable ? h("tr", {}, h("td", {}, c.combo), h("td", {}, f2(c.q_max)), h("td", {}, f2(c.q_adm)), celda(c.FU_presion),
-      h("td", { class: c.pct_compresion >= 0.8 ? "cumple" : "nocumple" }, pc(c.pct_compresion)), h("td", {}, f2(c.asentamiento_max_mm)),
+      h("td", { class: funPctOk(c, s) ? "cumple" : "nocumple", title: funEs06(c.combo) ? (s.combos_06d?.criterio || "") : "NCh433 7.2.1" },
+        pc(c.pct_compresion)), h("td", {}, f2(c.asentamiento_max_mm)),
       h("td", {}, f2(c.N)), h("td", {}, c.lateral === false ? "—" : f2(c.H)),
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay fuerza que deslice" }, "no aplica")
         : h("td", { class: c.FS_deslizamiento != null && c.FS_deslizamiento < (s.fs_desliz_exigido ?? 1) ? "nocumple" : "" }, f2(c.FS_deslizamiento)),
       c.lateral === false ? h("td", { class: "tenue", title: "Solo cargas verticales: no hay momento volcante" }, "no aplica")
-        : h("td", { class: c.FS_volcamiento != null && c.FS_volcamiento < (s.fs_volc_exigido ?? 1.2) ? "nocumple" : "",
+        : h("td", { class: funFsMal(c, s) ? "nocumple" : "",
           title: c.M_volcante != null ? `M estabilizante ${f2(c.M_estabilizante)} / M volcante ${f2(c.M_volcante)} tonf·m` : "" }, f2(c.FS_volcamiento)))
       : h("tr", {}, h("td", {}, c.combo), h("td", { class: "nocumple", colspan: 9 }, "sin equilibrio: la fundación vuelca o se levanta entera")))));
   const filas = lista => lista.map(v => h("tr", {}, h("td", {}, v.verificacion),

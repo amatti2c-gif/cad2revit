@@ -244,7 +244,7 @@ def test_emparrillado_3d_de_fundaciones():
     r = json.loads(json.dumps(analizar3d(mod, cargas3d(mod, ParametrosCargas()), ParametrosCargas()),
                               default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
     ls, _ = lineas_desde_revit(r["apoyos"], _fundaciones_revit([0.0, -3.334]), r["origen_xy"])
-    e = analizar_emparrillado(ls, r["combos_lrfd"], r["patrones"], ParametrosFundacion())
+    e = analizar_emparrillado(ls, r["combos_lrfd"], r["patrones"], ParametrosFundacion(una_direccion=False))
     for l_, x in zip(ls, e["lineas"]):
         f2 = analizar_fundacion(apoyos_de_linea(l_), r["combos_lrfd"], r["patrones"],
                                 dataclasses.replace(ParametrosFundacion(), **l_["geometria"]), x0=l_["x0"], x1=l_["x1"])
@@ -761,6 +761,8 @@ def test_volcamiento_zapata_aislada_a_mano():
     from app.sap.fundacion import ParametrosFundacion
     from app.sap.fundacion3d import analizar_emparrillado
     pf = ParametrosFundacion(b_zapata=1.0, h_zapata=0.4, profundidad=0.8, b_pedestal=0.2, h_pedestal=0.0)
+    from app.sap.fundacion3d import zapata_rigida as _zr
+    assert _zr(10, 0.2, 0.0, 1, 1)[0] > _zr(10, 0.2, 0.15, 1, 1)[0]               # biaxial es más severo
     linea = {"dir": (1.0, 0.0), "eje": "X", "coord": 0.0, "A": [0.0, 0.0], "x0": 0.0, "x1": 1.0, "aislada": True,
              "geometria": {"b_zapata": 1.0, "h_zapata": 0.4, "profundidad": 0.8, "b_pedestal": 0.2, "h_pedestal": 0.0},
              "z_sello": -0.5, "nombre": "Z1",
@@ -774,3 +776,37 @@ def test_volcamiento_zapata_aislada_a_mano():
     volc = 0.5 * 0.8                                           # H × (z_apoyo − z_sello)
     assert abs(s["M_estabilizante"] - est) < 1e-6 and abs(s["M_volcante"] - volc) < 1e-6
     assert abs(s["FS_volcamiento"] - est / volc) < 1e-6
+    # zapata rígida sin tracción: N con excentricidad e = M/N; área comprimida 3·(L/2 − e)/L, q máx. 2N/(3·B·(L/2 − e))
+    N = 0.6 * W + 0.6 * 2.0 - 1.0                              # uniaxial: H solo en X
+    e = 0.5 * 0.8 / N
+    assert abs(s["pct_compresion"] - 3 * (0.5 - e)) < 0.03
+    assert abs(s["q_max"] - 2 * N / (3 * 1.0 * (0.5 - e))) / s["q_max"] < 0.03
+    assert abs(s["FS_volcamiento"] - 0.5 / e) < 1e-6                  # FS = (L/2)/e: consistente con el área
+
+
+def test_criterio_nch3171_combinaciones_06d():
+    """NCh3171:2010 9.2.1 NOTA: con 0,6D + W y 0,6D + E basta FS al volcamiento > 1,5 o área comprimida ≥ 50 %; con
+    D completa, área ≥ 80 % (NCh433 7.2.1) y el FS exigido."""
+    from app.sap.fundacion import ParametrosFundacion, estabilidad
+    pf = ParametrosFundacion()
+    srv = [{"combo": "D", "estable": True, "pct_compresion": 1.0},
+           {"combo": "D+W (W-Y)", "estable": True, "pct_compresion": 0.85, "FS_volcamiento": 2.0},
+           {"combo": "0,6D+W (W-Y)", "estable": True, "pct_compresion": 0.6, "FS_volcamiento": 0.9}]
+    r = estabilidad(srv, pf)
+    assert r["pct_compresion_min"] == 0.85 and r["FS_volc_min"] == 2.0               # 0,6D no entra al 80 % ni al FS 1,2
+    assert r["combos_06d"]["cumple"] and r["combos_06d"]["peor"]["por"] == "área" and r["cumple_estabilidad"]
+    srv[2] = {**srv[2], "pct_compresion": 0.4}
+    r = estabilidad(srv, pf)
+    assert not r["combos_06d"]["cumple"] and not r["cumple_estabilidad"]
+    srv[2] = {**srv[2], "FS_volcamiento": 1.6}
+    assert estabilidad(srv, pf)["combos_06d"]["peor"]["por"] == "FS"
+    srv[1] = {**srv[1], "pct_compresion": 0.7}
+    assert not estabilidad(srv, pf)["cumple_estabilidad"]                              # D+W bajo el 80 %
+
+
+def test_zapata_rigida_biaxial():
+    from app.sap.fundacion3d import zapata_rigida
+    assert zapata_rigida(10, 0, 0, 1, 1)[0] == 1.0 and abs(zapata_rigida(10, 0, 0, 1, 1)[1] - 10) < 1e-9
+    assert abs(zapata_rigida(10, 1 / 6, 0, 1, 1)[0] - 1.0) < 0.03               # en el borde del núcleo
+    assert zapata_rigida(10, 0.3, 0.3, 1, 1)[0] < 0.5                            # biaxial fuera del núcleo
+    assert zapata_rigida(10, 0.55, 0, 1, 1) is None and zapata_rigida(-1, 0, 0, 1, 1) is None

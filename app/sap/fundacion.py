@@ -59,7 +59,16 @@ class ParametrosFundacion:
     # FS mínimo al deslizamiento: 1,0 porque son zapatas corridas conectadas entre sí (el cálculo por eje, sin la
     # continuidad con las fundaciones transversales ni el empuje pasivo, es conservador)
     fs_deslizamiento: float = 1.0
-    fs_volcamiento: float = 1.2             # FS mínimo al volcamiento (momento estabilizante / volcante)
+    fs_volcamiento: float = 1.2             # FS mínimo al volcamiento (momento estabilizante / volcante), con D completa
+    pct_compresion: float = 0.80            # NCh433:2026 7.2.1: área mínima en compresión (combinaciones con D completa)
+    # NCh3171:2010 9.2.1, NOTA: fundaciones superficiales aisladas con las combinaciones (7) 0,6D + W y (8) 0,6D + E:
+    # FS al volcamiento mayor que 1,5 y/o área comprimida mínima de 50 % (basta una de las dos)
+    fs_volcamiento_06d: float = 1.5
+    # zapatas: verificación en UNA dirección de análisis a la vez (área en compresión y volcamiento por separado en cada
+    # eje de la zapata y en ±X, ±Y); False = flexión biaxial (zapata rígida con las dos excentricidades juntas y vuelco
+    # en todas las direcciones)
+    una_direccion: bool = True
+    pct_compresion_06d: float = 0.50
     # materiales
     fc: float = 25.0                    # MPa
     fy: float = 420.0                   # MPa
@@ -249,6 +258,49 @@ def _expandir(combos: dict, vientos: list[str], sismo: dict | None = None) -> li
     return out
 
 
+def es_06d(combo: str) -> bool:
+    """Combinaciones (7) y (8) de NCh3171 9.2.1: 0,6D + W y 0,6D + E."""
+    return str(combo).replace(" ", "").startswith("0,6D")
+
+
+def estabilidad(servicio: list[dict], pf: ParametrosFundacion) -> dict:
+    """Área en compresión y FS al volcamiento con su criterio: las combinaciones con D completa contra el % mínimo
+    (NCh433 7.2.1) y el FS exigido; las (7) y (8) con 0,6D contra la NOTA de NCh3171 9.2.1: FS > 1,5 o área ≥ 50 %
+    (cumple si se satisface una de las dos). Las combinaciones sin equilibrio (se levanta o vuelca) no cumplen."""
+    ok = [x for x in servicio if x.get("estable")]
+    plenas = [x for x in ok if not es_06d(x["combo"])]
+    con_fs = [x for x in plenas if x.get("FS_volcamiento")]
+    out = {
+        "pct_compresion_min": min((x["pct_compresion"] for x in plenas), default=0.0),
+        "combo_pct": min(plenas, key=lambda x: x["pct_compresion"])["combo"] if plenas else "",
+        "pct_exigido": pf.pct_compresion,
+        "FS_volc_min": min((x["FS_volcamiento"] for x in con_fs), default=None),
+        "combo_volc": min(con_fs, key=lambda x: x["FS_volcamiento"])["combo"] if con_fs else "",
+        "fs_volc_exigido": pf.fs_volcamiento,
+    }
+    c6 = []
+    for x in ok:
+        if not es_06d(x["combo"]):
+            continue
+        fs = x.get("FS_volcamiento")
+        ok_fs = fs is None or fs > pf.fs_volcamiento_06d       # sin fuerza horizontal no hay vuelco
+        ok_pct = x["pct_compresion"] >= pf.pct_compresion_06d - 1e-9
+        margen = max((fs / pf.fs_volcamiento_06d) if fs else (9.0 if fs is None else 0.0),
+                     x["pct_compresion"] / pf.pct_compresion_06d if pf.pct_compresion_06d else 9.0)
+        c6.append({"combo": x["combo"], "FS": fs, "pct": x["pct_compresion"], "cumple": ok_fs or ok_pct,
+                   "por": "FS" if ok_fs else ("área" if ok_pct else ""), "margen": margen})
+    peor = min(c6, key=lambda c: c["margen"]) if c6 else None
+    out["combos_06d"] = {"peor": peor, "cumple": all(c["cumple"] for c in c6), "n": len(c6),
+                         "fs_exigido": pf.fs_volcamiento_06d, "pct_exigido": pf.pct_compresion_06d,
+                         "criterio": f"NCh3171 9.2.1 (NOTA): con 0,6D + W y 0,6D + E, FS al volcamiento > "
+                                     f"{pf.fs_volcamiento_06d:g} o área comprimida ≥ {100 * pf.pct_compresion_06d:.0f} %"}
+    inest = [x["combo"] for x in servicio if not x.get("estable")]
+    out["cumple_estabilidad"] = (not inest and out["pct_compresion_min"] >= pf.pct_compresion - 1e-9
+                                 and (out["FS_volc_min"] is None or out["FS_volc_min"] >= pf.fs_volcamiento - 1e-9)
+                                 and out["combos_06d"]["cumple"])
+    return out
+
+
 # ------------------------------------------------------------------------------------- análisis y diseño
 
 def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf: ParametrosFundacion, avance=None,
@@ -366,8 +418,7 @@ def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf
         "apoyos": [{"x": a["x"], "nudo": a["nudo"], "pilar": a.get("pilar"), "muro": a.get("muro")} for a in apoyos],
         "servicio": servicio,
         "resumen_suelo": {
-            "pct_compresion_min": min((s["pct_compresion"] for s in ok_srv), default=0.0),
-            "combo_pct": min(ok_srv, key=lambda s: s["pct_compresion"])["combo"] if ok_srv else "",
+            **estabilidad(servicio, pf),
             "FU_presion_max": max((s["FU_presion"] for s in ok_srv), default=0.0),
             "combo_presion": max(ok_srv, key=lambda s: s["FU_presion"])["combo"] if ok_srv else "",
             "FS_desliz_min": min((s["FS_deslizamiento"] for s in ok_srv if s["FS_deslizamiento"]), default=None),
