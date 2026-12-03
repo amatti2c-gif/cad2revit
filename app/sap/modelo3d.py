@@ -1171,7 +1171,11 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
                 else:
                     theta = math.degrees(math.acos(min(1.0, abs(float(n[2])))))
                     h_l = h / max(L_, 1e-6)
-                    if theta < 10:
+                    # NCh432 Tabla 15: con viento paralelo a la cumbrera (la cara no mira a barlovento ni a sotavento) se
+                    # usan las zonas por distancia al borde de barlovento, como en un techo plano, para cualquier pendiente
+                    nh = np.asarray(n[:2], float)
+                    paralelo = float(np.linalg.norm(nh)) > 1e-9 and abs(float(nh @ np.array(dvec))) < 0.5 * float(np.linalg.norm(nh))
+                    if theta < 10 or paralelo:
                         dist = abs((q[0] if abs(dvec[0]) > 0.5 else q[1]) - borde)
                         cp = cp_techo_plano(dist, h, h_l)
                         cp = cp if sfx != SUF_ZPRES else max(cp, -0.18)
@@ -1187,8 +1191,14 @@ def _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax):
             tot = np.sum([np.array(f_) for f_ in fz], axis=0) if fz else np.zeros(3)
             env["por_barra"][pat] = {"Fx": float(tot[0]), "Fy": float(tot[1]), "Fz": float(tot[2])}
     c.envolvente = env
+    if hay_techo and not hay_muros:
+        mod.avisos.append("El modelo de Revit trae la cubierta pero ningún muro ni cerramiento: el viento se calcula como techo "
+                          "abierto (sin presión interior GCpi). Si el edificio es cerrado, incluye sus muros o cerramientos en la "
+                          "selección de «Modelo 3D a análisis»")
     c.resumen.append("Viento en la envolvente de Revit: muros (barlovento Cp 0,8, sotavento según L/B, laterales −0,7) y techo "
-                     "(NCh432 Tabla 15 según su pendiente: barlovento con sus dos Cp, sotavento); por dirección, dos casos: "
+                     "(NCh432 Tabla 15 según su pendiente y la dirección del viento: normal a la cumbrera, barlovento con sus dos "
+                     "Cp y sotavento; paralelo a la cumbrera o pendiente < 10°, Cp por zonas según la distancia al borde de "
+                     "barlovento); por dirección, dos casos: "
                      "«_Z+» techo con succión máxima (hacia +Z) y «_Z-» techo con presión máxima (hacia −Z)"
                      + (f"; edificio cerrado: GCpi ±{p.gcpi:.2f} en el techo (_Z+: +, más succión; _Z-: −)" if hay_muros else
                         "; sin muros ni cerramientos: techo abierto, sin presión interior")
@@ -1355,6 +1365,11 @@ def cargas3d(mod: Modelo3D, p: ParametrosCargas) -> Cargas3D:
         for f in techo:
             pn = qh * (p.g_rafaga * -0.7 - p.gcpi)                    # succión (negativa: hacia arriba)
             c.barras.append((f, nombre_w, (0.0, 0.0, -pn * trib[f])))
+    if techo:
+        mod.avisos.append("El modelo de Revit no trae la cubierta: el viento del techo se aproxima con Cp −0,7 uniforme y "
+                          f"GCpi +{p.gcpi:.2f} sobre las vigas de techo (conservador). Para el viento NCh432 por zonas (Tabla 15, "
+                          "según la pendiente, barlovento/sotavento y la distancia al borde) y la presión interior según haya "
+                          "muros, incluye la cubierta y los muros o cerramientos en la selección de «Modelo 3D a análisis» en Revit")
     if mod.superficies:
         _cargas_envolvente(mod, p, c, qh, h, casos, Bx, By, xmin, xmax, ymin, ymax)
     n_exp = _viento_barras(mod, p, c, casos, z_base)
@@ -1365,7 +1380,7 @@ def cargas3d(mod: Modelo3D, p: ParametrosCargas) -> Cargas3D:
                          "apantallamiento entre marcos (conservador)")
     c.resumen.append(f"Viento NCh432 (simplificado 3D): q_h = {qh * 1000:.1f} kgf/m² (V {p.v_viento} m/s, exposición {p.exposicion}, "
                      f"h {h:.2f} m); muros exteriores: barlovento Cp {p.cp_barlovento_muro:.1f}, sotavento según L/B, laterales −0,7; "
-                     + ("techo: succión Cp −0,7 con GCpi +0,18; " if techo else "") + "casos según la dirección del viento: W+X, W-X, W+Y, W-Y")
+                     + (f"techo (sin cubierta de Revit, aproximado): succión Cp −0,7 con GCpi +{p.gcpi:.2f}; " if techo else "") + "casos según la dirección del viento: W+X, W-X, W+Y, W-Y")
     sis = sistema_sismico(p)
     s_, t0_, tp_, n_, pp_ = SUELOS_DS61[p.suelo]
     c.resumen.append(f"Sismo NCh433:2026: zona {p.zona} (A0 {A0_ZONA[p.zona]:.2f} g), suelo {p.suelo} (S {s_}, T0 {t0_} s), "

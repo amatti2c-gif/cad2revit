@@ -647,3 +647,33 @@ def test_zapata_aislada_que_se_levanta_no_afecta_a_las_demas():
     assert not ok["inestables"]
     assert next(s for s in e["lineas"][0]["servicio"] if s["combo"] == "D+W (W)")["estable"]
     assert not next(g for g in e["conjunto"]["servicio"] if g["combo"] == "D+W (W)")["estable"]
+
+
+def test_viento_techo_paralelo_a_la_cumbrera_por_zonas():
+    """NCh432 Tabla 15: con viento paralelo a la cumbrera, el techo (de cualquier pendiente) lleva Cp por zonas según la
+    distancia al borde de barlovento (−0,9 hasta h, −0,5 hasta 2h, −0,3 después): las cerchas cerca del borde de
+    barlovento reciben más succión que las del otro extremo. Con viento normal a la cumbrera, barlovento/sotavento."""
+    pil, vig = [], []
+    for x in (0.0, 6.0, 12.0):
+        for y in (0.0, 4.0):
+            pil.append({"id": f"P{x}{y}", "seccion": "PILAR CIRCULAR D140mm", "p0": [x, y, 0.0], "p1": [x, y, 3.0], "dims": {}})
+    for k in range(7):
+        x = 2.0 * k
+        vig.append({"id": f"A{k}", "seccion": "100x100x3", "tipo": "viga", "p0": [x, 0.0, 3.0], "p1": [x, 2.0, 3.54], "dims": {}})
+        vig.append({"id": f"B{k}", "seccion": "100x100x3", "tipo": "viga", "p0": [x, 2.0, 3.54], "p1": [x, 4.0, 3.0], "dims": {}})
+    for y, z in ((0.0, 3.0), (2.0, 3.54), (4.0, 3.0)):
+        vig.append({"id": f"L{y}", "seccion": "100x100x3", "tipo": "viga", "p0": [0.0, y, z], "p1": [12.0, y, z], "dims": {}})
+    tri = lambda a, b, c: [a, b, c]                                                         # noqa: E731
+    d = {"pilares": pil, "vigas": vig, "muros": [], "superficies": [{"id": "R1", "categoria": "Roofs", "tipo": "Zinc", "triangulos": [
+        tri([0, 0, 3.0], [12, 0, 3.0], [12, 2, 3.54]), tri([0, 0, 3.0], [12, 2, 3.54], [0, 2, 3.54]),
+        tri([0, 2, 3.54], [12, 2, 3.54], [12, 4, 3.0]), tri([0, 2, 3.54], [12, 4, 3.0], [0, 4, 3.0])]}]}
+    mod = mallar3d(d)
+    c = cargas3d(mod, ParametrosCargas())
+
+    def fz(pat, ids):
+        return sum(F[2] for f_, p_, _, F in c.barras_pt if p_ == pat and mod.origen.get(f_) in ids)
+    borde, lejos = fz("W+X_Z+", {"A0", "B0", "A1", "B1"}), fz("W+X_Z+", {"A5", "B5", "A6", "B6"})
+    assert borde > 0 and lejos > 0 and borde > 2 * lejos, (borde, lejos)     # succión (hacia arriba) mayor junto al borde
+    assert abs(fz("W-X_Z+", {"A5", "B5", "A6", "B6"}) - borde) < 0.05 * borde   # simétrico con el viento al revés
+    # viento normal a la cumbrera: el faldón de barlovento (A) con más succión que el de sotavento (B)
+    assert fz("W+Y_Z+", {f"A{k}" for k in range(7)}) > fz("W+Y_Z+", {f"B{k}" for k in range(7)}) > 0
