@@ -848,3 +848,24 @@ def test_empuje_pasivo_a_mano():
     assert abs(empuje_pasivo(ParametrosFundacion(b_zapata=1.0, h_zapata=0.4, profundidad=0.4, phi_suelo=30.0, gamma_suelo=1.8,
                                                  fraccion_pasivo=1.0), 1.0, 1.0, 0.0, True) - 1.8 * 3 * 0.16 / 2) < 1e-6
     assert empuje_pasivo(ParametrosFundacion(fraccion_pasivo=0.0), 1.0, 1.0, 0.0, True) == 0.0
+
+
+def test_dado_de_revit_es_pedestal_de_la_zapata():
+    """Pedestal modelado en Revit como otra fundación (dado 0,2 × 0,2 sobre una zapata 0,7 × 0,7): es el pedestal de
+    la zapata (b_pedestal 0,2, h_pedestal = alto del dado), no otra zapata aislada."""
+    from sap.modelo3d import lineas_desde_revit
+    def el(i, tipo, c, lado, zi, zs):
+        return {"id": i, "clase": "zapata", "tipo": tipo, "categoria": "Structural Foundations", "material": "hormigon",
+                "a": [c[0] - lado / 2, c[1]], "b": [c[0] + lado / 2, c[1]], "largo": lado, "ancho": lado,
+                "z_inf": zi, "z_sup": zs, "contornos": []}
+    fund = {"niveles": [{"nombre": "NIVEL TERRENO NATURAL", "z": 0.0}], "elementos": [
+        el("Z1", "ZAPATA 700x700x250mm", (0, 0), 0.7, -0.4, -0.15), el("P1", "PEDESTAL 200x200x350mm", (0, 0), 0.2, -0.15, 0.2),
+        el("Z2", "ZAPATA 700x700x250mm", (3, 0), 0.7, -0.4, -0.15)]}
+    ap = [{"nudo": "N1", "xyz": [0.0, 0.0, 0.2], "casos": {}}, {"nudo": "N2", "xyz": [3.0, 0.0, -0.15], "casos": {}}]
+    ls, av = lineas_desde_revit(ap, fund, (0.0, 0.0))
+    assert len(ls) == 2 and any("pedestal" in a for a in av)
+    z1 = next(l for l in ls if "Z1" in l["ids"])
+    assert "P1" in z1["ids"] and abs(z1["geometria"]["b_pedestal"] - 0.2) < 1e-9 and abs(z1["geometria"]["h_pedestal"] - 0.35) < 1e-9
+    assert abs(z1["geometria"]["profundidad"] - 0.4) < 1e-9
+    z2 = next(l for l in ls if "Z2" in l["ids"])
+    assert z2["geometria"]["h_pedestal"] == 0.0                     # sin dado: sin pedestal

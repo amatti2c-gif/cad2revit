@@ -1843,6 +1843,29 @@ def lineas_desde_revit(apoyos: list[dict], fund: dict, origen_xy, tol_apoyo: flo
         u = (b - a) / L if L > 1e-6 else np.array([1.0, 0.0])
         els.append({**e, "A": a, "B": b, "L": L, "u": u})
     terreno = next((n["z"] for n in fund.get("niveles") or [] if "terreno" in str(n.get("nombre", "")).lower()), None)
+    # dado (pedestal) modelado en Revit como otra fundación (p. ej. familia «PEDESTAL 200x200x350mm» en Structural
+    # Foundations): una pieza más chica que la zapata, con su centro dentro de la planta de ella y apoyada en su cara
+    # superior. Es el pedestal de esa zapata, no otra zapata
+    dados: dict = {}
+    zaps = [e for e in els if e["clase"] == "zapata"]
+    for e in zaps:
+        c = (e["A"] + e["B"]) / 2
+        mejor = None
+        for z in zaps:
+            if z is e or max(e["L"], e["ancho"]) > min(z["L"], z["ancho"]) - 0.02 or abs(e["z_inf"] - z["z_sup"]) > 0.05:
+                continue
+            nz = np.array([-z["u"][1], z["u"][0]])
+            d_ = c - (z["A"] + z["B"]) / 2
+            if abs(float(d_ @ z["u"])) <= z["L"] / 2 + 0.02 and abs(float(d_ @ nz)) <= z["ancho"] / 2 + 0.02:
+                if mejor is None or z["L"] * z["ancho"] < mejor["L"] * mejor["ancho"]:
+                    mejor = z
+        if mejor is not None:
+            dados.setdefault(id(mejor), []).append(e)
+    es_dado = {id(x) for v in dados.values() for x in v}
+    if es_dado:
+        avisos.append(f"{len(es_dado)} pieza(s) de Revit sobre una zapata, más chicas que ella (p. ej. "
+                      f"«{next(x for v in dados.values() for x in v).get('tipo', '')}»): se toman como el pedestal de esa zapata")
+    els = [e for e in els if id(e) not in es_dado]
     bases = [e for e in els if e["clase"] in ("zapata_corrida", "viga", "zapata", "losa")]
     muros = [e for e in els if e["clase"] == "muro"]
     usados = set()
@@ -1883,7 +1906,11 @@ def lineas_desde_revit(apoyos: list[dict], fund: dict, origen_xy, tol_apoyo: flo
         ped = [m for m in muros if abs(float(m["u"] @ u)) > 0.98 and abs(float(((m["A"] + m["B"]) / 2 - A) @ n)) <= B_ / 2 + 0.05
                and abs(m["z_inf"] - z_sup) < 0.15 and h["clase"] != "muro_fundacion"]
         geo = {"b_zapata": B_, "h_zapata": max(z_sup - z_inf, 0.05)}
-        if ped:
+        dd = [x for e_ in g for x in dados.get(id(e_), [])]
+        if dd:                                            # dado de Revit sobre la zapata: su pedestal
+            geo["b_pedestal"] = float(np.median([min(x["L"], x["ancho"]) for x in dd]))
+            geo["h_pedestal"] = max(float(np.median([x["z_sup"] for x in dd])) - z_sup, 0.05)
+        elif ped:
             geo["b_pedestal"] = float(np.median([m["ancho"] for m in ped]))
             geo["h_pedestal"] = max(float(np.median([m["z_sup"] for m in ped])) - z_sup, 0.05)
         elif h["clase"] == "muro_fundacion":
@@ -1898,7 +1925,7 @@ def lineas_desde_revit(apoyos: list[dict], fund: dict, origen_xy, tol_apoyo: flo
         # una fundación de Revit = un grupo: los tramos de un cimiento en anillo son UNA fundación
         orden = int(str(h["id"]).rsplit("-", 1)[1]) if h.get("anillo") and "-" in str(h["id"]) else 0
         lineas.append({"u": u, "n": n, "A": A, "L": t1 - t0, "geometria": geo, "eje": eje,
-                       "ids": [x["id"] for x in g] + [m["id"] for m in ped], "clase": h["clase"], "tipo": h.get("tipo", ""),
+                       "ids": [x["id"] for x in g] + [m["id"] for m in ped] + [x["id"] for e_ in g for x in dados.get(id(e_), [])], "clase": h["clase"], "tipo": h.get("tipo", ""),
                        "aislada": h["clase"] == "zapata", "apoyos": [], "grupo": str(h.get("anillo") or h["id"]), "orden": orden,
                        "losa": bool(h.get("anillo")), "z_sello": float(z_inf), "z_sup": float(z_sup)})
     # apoyos sobre cada fundación (la más cercana)
