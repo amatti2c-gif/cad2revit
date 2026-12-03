@@ -64,14 +64,15 @@ export function mostrar(cont, d) {
     const nx = -cy * ancho / 2, ny = cx * ancho / 2;
     prisma([[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]], [], z0, z1, material);
   };
-  for (const r of d.anillos || []) prisma(r.ext, r.huecos || [r.int], r.z_inf, r.z_sup, mat(0xb9b9b9));
-  for (const e of d.cajas || []) caja(e.a, e.b, e.ancho, e.z_inf, e.z_sup, mat(e.clase === "muro" ? 0xa9a9a9 : 0xc4c4c4));
+  // con resultados, cada fundación trae su color: verde si pasa todas sus verificaciones, rojo si no
+  for (const r of d.anillos || []) prisma(r.ext, r.huecos || [r.int], r.z_inf, r.z_sup, mat(r.color ?? 0xb9b9b9));
+  for (const e of d.cajas || []) caja(e.a, e.b, e.ancho, e.z_inf, e.z_sup, mat(e.color ?? (e.clase === "muro" ? 0xa9a9a9 : 0xc4c4c4)));
   for (const e of d.dados || []) caja(e.a, e.b, e.ancho, e.z_inf, e.z_sup, mat(0x8d8d8d));
   for (const e of d.radieres || []) {
     if (e.ext) prisma(e.ext, [], e.z_inf, e.z_sup, mat(0xd8d2c4, 0.35));
     else caja(e.a, e.b, e.ancho, e.z_inf, e.z_sup, mat(0xd8d2c4, 0.35));
   }
-  // tramos del emparrillado (línea media de cada fundación), con el color de su peor razón si hay resultados
+  // tramos del emparrillado (línea media de cada fundación), verdes o rojos si hay resultados
   for (const t of d.tramos || []) {
     const z = t.z + 0.02;
     const geo = new THREE.BufferGeometry().setFromPoints([V(t.a[0], t.a[1], z), V(t.b[0], t.b[1], z)]);

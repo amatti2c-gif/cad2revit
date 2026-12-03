@@ -2729,21 +2729,65 @@ async function funEsquema3d() {
   const v = await api("POST", P(`/fundaciones-revit/${encodeURIComponent(fun3.geo)}/vista`), { modelo3d: fun3.nombre, edicion: fun3.edicion });
   fun3.vista = v;
   funEdicionMostrar(v);
-  // con resultados: cada tramo con el color de la peor razón de su fundación
-  if (fun3.d?.lineas) {
-    const peor = l => Math.max(l.resultado.resumen_suelo?.FU_presion_max || 0, ...[...l.resultado.viga, ...l.resultado.zapata, ...l.resultado.pedestal].map(x => x.razon || 0));
-    const color = r => r <= 0.7 ? 0x1b6e20 : r <= 1 ? 0xe0a000 : 0xb00020;
-    for (const t of v.tramos) {
-      const li = fun3.d.lineas.findIndex(l_ => (l_.ids || []).includes(t.id));
-      const f = li >= 0 ? (fun3.d.fund || []).find(f_ => f_.lineas.includes(li)) : null;
-      if (f) t.color = color(peor(f)); else if (li >= 0) t.color = color(peor(fun3.d.lineas[li]));
-    }
+  // con resultados: cada fundación en verde si pasa todas sus verificaciones y en rojo si alguna no pasa (sólidos y
+  // tramos del emparrillado); las zapatas cambiadas en la app se dibujan con sus medidas de la app
+  const leyenda = $("#fun-esquema3d-estado");
+  leyenda.replaceChildren();
+  if (fun3.d?.lineas && fun3.d.vigente !== false) {
+    const deId = id => {
+      const li = fun3.d.lineas.findIndex(l_ => (l_.ids || []).map(String).includes(String(id)) || String(l_.grupo) === String(id));
+      if (li < 0) return null;
+      const f = (fun3.d.fund || []).find(f_ => f_.lineas.includes(li));
+      return { l: fun3.d.lineas[li], r: (f || fun3.d.lineas[li]).resultado, nombre: (f || fun3.d.lineas[li]).nombre };
+    };
+    const VERDE = 0x2e9e3e, ROJO = 0xd0302a;
+    const malas = new Map();
+    const pintar = (e, conMedidas) => {
+      const x = deId(e.id);
+      if (!x?.r) return;
+      const fallas = funFallas(x.r);
+      e.color = fallas.length ? ROJO : VERDE;
+      if (fallas.length) malas.set(x.nombre, fallas);
+      const g = x.l.geometria || {}, g0 = x.l.geometria_revit || {};
+      if (conMedidas && x.l.aislada && x.l.cambios && Object.keys(x.l.cambios).length && e.a && e.b) {
+        const dB = (g.b_zapata ?? e.ancho) - (g0.b_zapata ?? e.ancho);
+        const ux = e.b[0] - e.a[0], uy = e.b[1] - e.a[1], L = Math.hypot(ux, uy) || 1;
+        e.a = [e.a[0] - ux / L * dB / 2, e.a[1] - uy / L * dB / 2];
+        e.b = [e.b[0] + ux / L * dB / 2, e.b[1] + uy / L * dB / 2];
+        e.ancho = g.b_zapata ?? e.ancho;
+        if (g.profundidad != null && g0.profundidad != null) e.z_inf -= g.profundidad - g0.profundidad;
+        if (g.h_zapata != null) e.z_sup = e.z_inf + g.h_zapata;
+      }
+    };
+    for (const e of v.cajas || []) pintar(e, true);
+    for (const e of v.anillos || []) pintar(e, false);
+    for (const t of v.tramos || []) pintar(t, false);
+    const n = new Set([...(v.cajas || []), ...(v.anillos || [])].filter(e => e.color != null).map(e => deId(e.id)?.nombre)).size;
+    leyenda.replaceChildren(
+      h("span", { class: "cumple" }, `▮ cumple (${n - malas.size})`), " ",
+      h("span", { class: "nocumple" }, `▮ no cumple (${malas.size})`),
+      ...(malas.size ? [h("ul", { class: "advertencias" }, ...[...malas].map(([nom, fs]) => h("li", {}, `${nom}: ${fs.join("; ")}`)))] : []));
   }
   panel.classList.remove("oculto");
   $("#fun-esquema3d-avisos").replaceChildren(...v.avisos.map(a => h("li", {}, a)));
   v.clave = `${fun3.geo}|${fun3.nombre}`;
   import("./visor_fundaciones.js").then(mod => mod.mostrar($("#fun-visor3d"), v))
     .catch(e => toast("No se pudo cargar el visor 3D (¿sin internet para three.js?): " + e.message, true));
+}
+// verificaciones que no cumple una fundación (resultado del emparrillado): suelo, estabilidad y hormigón
+function funFallas(r) {
+  const s = r.resumen_suelo, out = [];
+  if (s) {
+    if (s.inestables?.length) out.push(`vuelca o se levanta en ${s.inestables.length} comb.`);
+    if (s.pct_compresion_min < (s.pct_exigido ?? 0.8) - 1e-9) out.push(`área en compresión ${(100 * s.pct_compresion_min).toFixed(0)} %`);
+    if (s.FS_volc_min != null && s.FS_volc_min < (s.fs_volc_exigido ?? 1.2) - 1e-9) out.push(`FS volcamiento ${s.FS_volc_min.toFixed(2)}`);
+    if (s.combos_06d && !s.combos_06d.cumple) out.push("0,6D (NCh3171): FS y área bajo lo exigido");
+    if (s.FU_presion_max > 1 + 1e-9) out.push(`presión FU ${s.FU_presion_max.toFixed(2)}`);
+    if (s.FS_desliz_min != null && s.FS_desliz_min < (s.fs_desliz_exigido ?? 1) - 1e-9) out.push(`deslizamiento FS ${s.FS_desliz_min.toFixed(2)}`);
+  }
+  const hm = [...(r.viga || []), ...(r.zapata || []), ...(r.pedestal || [])].filter(x => (x.razon || 0) > 1 + 1e-9);
+  if (hm.length) out.push(`hormigón: ${hm.map(x => x.verificacion.split(":")[0]).slice(0, 2).join(", ")}${hm.length > 2 ? "…" : ""}`);
+  return out;
 }
 // ---- agregar / eliminar elementos de la fundación (edición de la app sobre la geometría de Revit)
 // combinaciones (7) 0,6D + W y (8) 0,6D + E: NCh3171 9.2.1 NOTA, FS al volcamiento > 1,5 o área comprimida ≥ 50 %
@@ -2939,6 +2983,7 @@ async function cargarFundacion3d() {
     const aj0 = (await api("GET", P(`/modelos3d/${encodeURIComponent(fun3.nombre)}`))).ajustes || {};
     fun3.edicion = { eliminados: [], agregados: [], ...((aj0.parametros?.fundacion?.edicion_revit || {})[fun3.geo] || {}) };
   } catch { /* sin ajustes */ }
+  fun3.d = null;                                   // sin resultados de otro modelo: el esquema sin colores hasta cargarlos
   await funEsquema3d();
   $("#fun-estado").textContent = "";
   if (!fun3.nombre) return;
@@ -2973,6 +3018,7 @@ async function funAnalizar3d() {
 }
 function funMostrar3d(d) {
   fun3.d = d;
+  setTimeout(() => funEsquema3d().catch(() => {}), 0);   // colores del esquema 3D: verde cumple, rojo no cumple
   // cambios guardados con la clave de un sistema («S1»): a la de su elemento principal (como hace el servidor)
   for (const f_ of d.fundaciones || []) {
     const de = String(f_.grupo), a_ = String(f_.clave_cambios || f_.grupo);
