@@ -136,13 +136,48 @@ class ParametrosCargas:
     # peso sísmico (NCh433 5.5.1): % de la sobrecarga de techo Lr que se suma como masa (por defecto 0: la sobrecarga de
     # techo no se considera; las sobrecargas de uso, con al menos 25 % o 50 %)
     pct_lr_sismo: float = 0.0
+    # sismo vertical: NCh433:2026 5.8.2 solo lo exige para aleros, marquesinas, balcones y elementos vulnerables a la
+    # acción vertical; True = se agrega EZ con un espectro = 2/3 del horizontal a toda la estructura (criterio propio)
+    sismo_vertical: bool = False
+    # combinación de las direcciones horizontales (modelo 3D): "independientes" = EX o EY por separado (NCh433 5.8.1,
+    # 6.2.5, 6.3.5.1); "100/30" = EX + 0,3·EY y 0,3·EX + EY (criterio ASCE 7, más exigente)
+    combinacion_direcciones: str = "independientes"
+    # modelo 3D: método estático (6.2) para una estructura de UN nivel con diafragma en el nivel superior, con el
+    # coeficiente sísmico al 80 % (6.2.7) y la torsión accidental estática ±0,10·b (6.2.8)
+    un_nivel_diafragma: bool = False
 
     def __post_init__(self):
+        if isinstance(self.sismo_vertical, str):
+            self.sismo_vertical = self.sismo_vertical.strip().lower() in ("true", "1", "si", "sí")
+        if isinstance(self.un_nivel_diafragma, str):
+            self.un_nivel_diafragma = self.un_nivel_diafragma.strip().lower() in ("true", "1", "si", "sí")
+        if self.combinacion_direcciones not in ("independientes", "100/30"):
+            self.combinacion_direcciones = "independientes"
         cat = CATEGORIAS.get(str(self.categoria or "").strip().upper())
         if cat:
             self.categoria = str(self.categoria).strip().upper()
             self.importancia_sismo = cat["sismo"]
             self.importancia_viento = cat["viento"]
+
+
+def criterio_e(p: "ParametrosCargas", tres_d: bool = True) -> str:
+    """Texto del sismo de diseño E según las opciones (sismo vertical y combinación de direcciones)."""
+    if tres_d:
+        if p.combinacion_direcciones == "100/30":
+            h = "máx(EX + 0,3·EY; 0,3·EX + EY)"
+            e = ("máx(EX + 0,3·EY + 0,3·EZ; 0,3·EX + EY + 0,3·EZ; 0,3·EX + 0,3·EY + EZ)" if p.sismo_vertical else h)
+            dirs = "direcciones combinadas 100 % / 30 % (criterio ASCE 7, más exigente que NCh433)"
+        else:
+            e = "EX o EY por separado" + (" (cada uno + 0,3·EZ; o 0,3·EX/EY + EZ)" if p.sismo_vertical else "")
+            dirs = "direcciones X e Y independientes (NCh433 5.8.1, 6.3.5.1)"
+    else:
+        e = "máx(EX + 0,3·EZ ; 0,3·EX + EZ)" if p.sismo_vertical else "EX"
+        dirs = ""
+    vert = ("EZ: espectro vertical = 2/3 del horizontal en toda la estructura (criterio propio; NCh433 5.8.2 solo lo "
+            "exige para aleros, marquesinas, balcones y elementos vulnerables)" if p.sismo_vertical else
+            "sin sismo vertical (NCh433 5.8.1 y 5.8.2: solo se exige en aleros, marquesinas, balcones y elementos "
+            "vulnerables, con (D + L)·1,3)")
+    return f"E de diseño = {e}, en ambos sentidos (±)" + (f"; {dirs}" if dirs else "") + f"; {vert}"
 
 
 def factor_torsion(p: "ParametrosCargas") -> dict:
@@ -386,9 +421,8 @@ def cargas_eje(mod, p: ParametrosCargas | None = None) -> CargasEje:
     c.resumen.append(f"  corte basal entre Qmín = I·S·A0·P/6g y Qmáx = I·Cmáx·P, Cmáx = {cmax(sis['R']):.3f}·S·A0/g (Tabla 9 con "
                      f"R = {sis['R']:g}); Qmáx no reduce desplazamientos (6.3.6)")
     c.resumen.append(f"  {tor['texto']}")
-    c.resumen.append("  peso sísmico P: cargas permanentes (techo sin sobrecarga, 5.5.1); EZ: espectro vertical = 2/3 del "
-                     "horizontal (criterio elegido; la norma solo lo exige para aleros y marquesinas, 5.8.2)")
-    c.resumen.append("  E de diseño = máx(EX + 0,3·EZ ; 0,3·EX + EZ), en ambos sentidos (±)")
+    c.resumen.append("  peso sísmico P: cargas permanentes (techo sin sobrecarga, 5.5.1)")
+    c.resumen.append("  " + criterio_e(p, tres_d=False))
 
     # NCh3171 §9.1.1 (resistencia); E es el sismo del espectro (en las dos direcciones)
     c.combos["C1_1.4D"] = {"DEAD": 1.4}

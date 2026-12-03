@@ -2574,7 +2574,7 @@ def borrar_fundaciones_revit(pid: str, nombre: str):
 
 # sube cuando cambia cómo se interpretan o analizan las fundaciones: un resultado guardado con una versión anterior se
 # marca en la pestaña para volver a analizarlo
-VERSION_FUNDACION_3D = 3
+VERSION_FUNDACION_3D = 4
 
 
 @app.post("/api/proyectos/{pid}/modelos3d/{nombre}/fundacion")
@@ -2615,7 +2615,8 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
         pendientes = [k_ for k_ in cambios_revit if k_ not in claves_l]
         if pendientes:
             try:
-                emp0 = analizar_emparrillado([dict(l_) for l_ in lineas], res.get("combos_lrfd") or {}, res.get("patrones") or {}, pf)
+                emp0 = analizar_emparrillado([dict(l_) for l_ in lineas], res.get("combos_lrfd") or {}, res.get("patrones") or {}, pf,
+                                             direcciones=res.get("combinacion_direcciones", "100/30"))
                 migrado = False
                 for fg in emp0["fundaciones"]:
                     if str(fg["grupo"]) not in pendientes:
@@ -2666,7 +2667,7 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
         # todas las fundaciones juntas, como emparrillado 3D sobre el suelo (unidas en sus cruces); a cada una van las
         # 6 componentes de reacción de sus apoyos
         emp = analizar_emparrillado(lineas, res.get("combos_lrfd") or {}, res.get("patrones") or {}, pf,
-                                    avance=lambda pct, etapa, hasta=None: _AVANCE_ANALISIS.__setitem__(
+                                    direcciones=res.get("combinacion_direcciones", "100/30"), avance=lambda pct, etapa, hasta=None: _AVANCE_ANALISIS.__setitem__(
                                         clave, {"pct": pct, "etapa": etapa, "hasta": hasta if hasta is not None else pct}))
         conjunto = emp["conjunto"]
         fundaciones = []
@@ -2716,6 +2717,7 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
     d = {"version": VERSION_FUNDACION_3D, "lineas": out, "fecha": datetime.now(timezone.utc).isoformat(timespec="seconds"),
          "analisis_3d": res.get("fecha"),
          "geometria": pedido.geometria, "avisos": avisos, "conjunto": conjunto, "fundaciones": fundaciones,
+         "criterio_sismo": res.get("criterio_sismo"),
          "nota": "Emparrillado 3D: todas las fundaciones juntas, unidas en sus cruces, sobre suelo que solo trabaja en "
                  "compresión (resorte vertical ks·B y al giro transversal ks·B³/12 por metro); cargas: las 6 componentes de "
                  "reacción de cada apoyo del modelo 3D (fuerzas horizontales aplicadas a la altura del pedestal + zapata). La "
@@ -3067,7 +3069,8 @@ def placas_pilares(pid: str, tipo: str, nombre: str):
         if not a.get("pilar"):
             continue
         sec = secs.get(str(a["pilar"])) or {}
-        cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d)
+        cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d,
+                             direcciones=res.get("combinacion_direcciones", "100/30"))
         pilares.append({"nudo": a["nudo"], "pilar": str(a["pilar"]), "tipo_apoyo": a.get("tipo"),
                         "xyz": a.get("xyz") or [a.get("x"), 0, a.get("z")], "seccion": sec.get("seccion") or "?",
                         "forma": sec.get("forma"), "dims_mm": PB.dims_columna(sec) if sec else PB.dims_columna(None),
@@ -3150,13 +3153,15 @@ def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
         raise HTTPException(400, f"Parámetros no válidos: {e}")
     sel = set(pedido.seleccion or [])
     grupos: dict = {}
-    terminos = PB.terminos_combos(res.get("combos_lrfd") or {}, es_3d)
+    terminos = PB.terminos_combos(res.get("combos_lrfd") or {}, es_3d, any("EZ" in a_["casos"] for a_ in res["apoyos"]),
+                                  res.get("combinacion_direcciones", "100/30"))
     casos_de = {a["nudo"]: a["casos"] for a in res["apoyos"] if a.get("pilar")}
     for a in res["apoyos"]:
         if not a.get("pilar") or (sel and a["nudo"] not in sel):
             continue
         sec = secs.get(str(a["pilar"])) or {}
-        cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d)
+        cargas = PB.combinar(a["casos"], res.get("combos_lrfd") or {}, es_3d,
+                             direcciones=res.get("combinacion_direcciones", "100/30"))
         hc = _hormigon_de(a, horm, cambios, par_sec.get(sec.get("seccion") or "?", par))
         g = grupos.setdefault(sec.get("seccion") or "?", {"seccion": sec.get("seccion") or "?", "sec": sec, "apoyos": set(),
                                                           "pilares": [], "cargas": [], "hcs": []})

@@ -3890,6 +3890,9 @@ function m3dMostrarRes(r, guardado) {
     `${r.conteo.nudos} nudos, ${r.conteo.barras} barras, ${r.conteo.shells} láminas · ${r.n_modos} modos (masa X ${pc(mp.X)}, Y ${pc(mp.Y)}) · `,
     `peso sísmico ${f2(r.peso_sismico)} tonf · Qmín ${f2(r.q_min)}, Qmáx ${f2(r.q_max)} tonf · `,
     `T* X ${f3(dX.T)} s, Y ${f3(dY.T)} s · ${r.sistema?.texto || ""} · `,
+    r.metodo_sismo ? `${r.metodo_sismo}${dX.C_usado != null ? ` (0,8·C: X ${f3(dX.C_usado)}, Y ${f3(dY.C_usado)})` : ""} · ` : "",
+    r.criterio_sismo ? h("span", { class: "tenue", title: r.criterio_sismo }, (r.sismo_vertical ? "con sismo vertical" : "sin sismo vertical") +
+      `, direcciones ${r.combinacion_direcciones === "100/30" ? "100/30" : "independientes"} · `) : "",
     h("strong", { class: malos ? "nocumple" : "cumple" }, malos ? `${malos} verificación(es) no cumplen` : "todas las verificaciones cumplen"),
     r.fecha ? h("span", { class: "tenue" }, ` · ${r.fecha.slice(0, 16).replace("T", " ")}`) : "");
   m3dPesoSismico(r);

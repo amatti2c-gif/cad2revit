@@ -38,7 +38,7 @@ def _seccion(pf: ParametrosFundacion) -> dict:
 
 
 def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict, pf_base: ParametrosFundacion,
-                          avance=None) -> dict:
+                          avance=None, direcciones: str = "100/30") -> dict:
     """lineas: [{nombre, dir (ux, uy), A (x, y) o eje/coord, x0, x1, geometria, apoyos [{nudo, t, casos 6 comp.}]}]."""
     def paso(pct, etapa, hasta=None):
         if avance:
@@ -354,7 +354,10 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
 
     # ---- servicio ----
     q_ev = pf_base.q_adm_eventual or 1.33 * pf_base.q_adm
-    lista_srv = _expandir(ASD, vientos)
+    # sismo: EX y EY (antes solo EX); con EZ solo si el análisis 3D lo incluyó; direcciones según el análisis
+    sismo_v = {"dirs": ("EX", "EY"), "direcciones": direcciones,
+               "vertical": any("EZ" in a["casos"] for e in L_ for a in e["l"]["apoyos"])}
+    lista_srv = _expandir(ASD, vientos, sismo_v)
     srv = {i: [] for i in range(len(L_))}
     glob_srv = []
     for k_s, (nombre, fac, ev) in enumerate(lista_srv):
@@ -423,7 +426,7 @@ def analizar_emparrillado(lineas: list[dict], combos_lrfd: dict, patrones: dict,
             extra[i].append({"grupo": "Estado de carga puro", "nombre": nombre_p,
                              "q": [float(-d_p[3 * n] * pf_base.ks * 1000) for n in e["ids"]]})
     # ---- resistencia ----
-    lista_lrfd = _expandir(combos_lrfd, vientos)
+    lista_lrfd = _expandir(combos_lrfd, vientos, sismo_v)
     peor = {i: {"Mpos": (0.0, ""), "Mneg": (0.0, ""), "V": (0.0, ""), "qu": (0.0, ""), "H": (0.0, ""), "P_apoyo": {}, "T": (0.0, "")}
             for i in range(len(L_))}
     for k_l, (nombre, fac, _) in enumerate(lista_lrfd):

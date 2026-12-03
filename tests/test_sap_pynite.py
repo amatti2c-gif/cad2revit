@@ -169,10 +169,11 @@ def test_sismo_ex_ez_columna_fuerte_y_signo_axial():
     from app.sap.eje_pynite import analizar
     from app.sap.eje_revit import mallar
     mod = mallar(EJE)
-    pc = ParametrosCargas(modos=6)
+    pc = ParametrosCargas(modos=6, sismo_vertical=True)
     r = analizar(mod, cargas_eje(mod, pc), pc)
     casos = {c["caso"]: c for c in r["casos"]}
     assert {"EX+", "EX−", "EZ+", "EZ−", "E"} <= set(casos)
+    assert all("EZ" in a["casos"] for a in r["apoyos"])
     assert abs(abs(casos["EX+"]["reaccion_x"]) - r["corte_basal"] * r["torsion"]["factor"]) < 1e-9
     assert casos["EX+"]["reaccion_x"] == -casos["EX−"]["reaccion_x"]
     assert abs(casos["EZ+"]["reaccion_y"]) > 0                       # el sismo vertical produce reacción vertical
@@ -339,3 +340,18 @@ def test_detalle_de_armaduras_del_eje(tmp_path, monkeypatch):
     r = cli.post(f"/api/proyectos/{pid}/sap/{nombre}/detalle", files={"imagen": ("d.png", io.BytesIO(png), "image/png")}).json()
     assert r == {"guardado": True}                                        # solo se guarda: no se lee con la API
     assert cli.get(f"/api/proyectos/{pid}/sap/{nombre}/detalle").content == png
+
+
+def test_sin_sismo_vertical_por_defecto():
+    """NCh433:2026 5.8.2: el sismo vertical solo se exige en aleros y marquesinas; por defecto no hay EZ y E = EX."""
+    from app.sap.eje_cargas import ParametrosCargas, cargas_eje
+    from app.sap.eje_pynite import analizar
+    from app.sap.eje_revit import mallar
+    mod = mallar(EJE)
+    pc = ParametrosCargas(modos=6)
+    assert pc.sismo_vertical is False
+    r = analizar(mod, cargas_eje(mod, pc), pc)
+    casos = {c["caso"] for c in r["casos"]}
+    assert {"EX+", "EX−", "E"} <= casos and not casos & {"EZ+", "EZ−"}
+    assert r["factor_vertical"] == 0 and not any("EZ" in a["casos"] for a in r["apoyos"])
+    assert "sin sismo vertical" in r["criterio_sismo"]

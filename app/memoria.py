@@ -774,7 +774,8 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                         ["Corte basal espectral → de diseño", f"{f(r2.get('corte_basal_espectral'), 3)} → {f(r2.get('corte_basal'), 3)} tonf "
                          f"({f((r2.get('corte_basal') or 0) / max(r2.get('peso_sismico') or 1, 1e-9) * 100, 1)} % de P)"],
                         ["Torsión accidental", (r2.get("torsion") or {}).get("texto", "—")],
-                        ["Sismo vertical y combinación", "EZ = 2/3 del espectro horizontal; E = máx(EX + 0,3·EZ; 0,3·EX + EZ), ±"],
+                        ["Sismo vertical y combinación", r2.get("criterio_sismo") or
+                         "EZ = 2/3 del espectro horizontal; E = máx(EX + 0,3·EZ; 0,3·EX + EZ), ±"],
                     ], [32, 68])
         elif techos and not modelos:
             r = techos[0]["resultado"]
@@ -812,10 +813,15 @@ def generar_memoria(proyecto: str, ejes: list[dict], techos: list[dict], opcione
                          ["Qmín / Qmáx", f"{f(rm.get('q_min'), 3)} / {f(rm.get('q_max'), 3)} tonf"]]
                 for k in ("X", "Y"):
                     dd = dirs.get(k) or {}
-                    filas.append([f"Dirección {k}", f"T* = {f(dd.get('T'), 3)} s; R* = {f(dd.get('R_estrella'), 3)}; corte basal "
-                                  f"{f(dd.get('q0'), 3)} tonf (factor de ajuste {f(dd.get('factor'), 3)})"])
-                filas.append(["Sismo vertical y combinación", "EZ = 2/3 del espectro horizontal; E = máx(EX + 0,3·EY + 0,3·EZ; "
-                              "0,3·EX + EY + 0,3·EZ; 0,3·EX + 0,3·EY + EZ), ±"])
+                    if dd.get("C_usado") is not None:
+                        filas.append([f"Dirección {k}", f"T* = {f(dd.get('T'), 3)} s; método estático (6.2.7): C = {f(dd.get('C'), 4)}, "
+                                      f"0,8·C = {f(dd.get('C_usado'), 4)}; Q0 = 0,8·C·I·P = {f(dd.get('q0'), 3)} tonf"])
+                    else:
+                        filas.append([f"Dirección {k}", f"T* = {f(dd.get('T'), 3)} s; R* = {f(dd.get('R_estrella'), 3)}; corte basal "
+                                      f"{f(dd.get('q0'), 3)} tonf (factor de ajuste {f(dd.get('factor'), 3)})"])
+                filas.append(["Método sísmico", rm.get("metodo_sismo") or "modal espectral"])
+                filas.append(["Sismo vertical y combinación", rm.get("criterio_sismo") or
+                              "EZ = 2/3 del espectro horizontal; E = máx(EX + 0,3·EY + 0,3·EZ; 0,3·EX + EY + 0,3·EZ; 0,3·EX + 0,3·EY + EZ), ±"])
                 D.tabla(["Parámetro", "Valor"], filas, [32, 68])
 
     # ---- combinaciones

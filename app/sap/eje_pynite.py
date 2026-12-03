@@ -16,7 +16,7 @@ import math
 import numpy as np
 
 from .diseno_acero import FY_A270ES, Perfil, capacidades, razon
-from .eje_cargas import A0_ZONA, OMEGA0, SUELOS_DS61, cmax, espectro_ds61, factor_torsion, sistema_sismico
+from .eje_cargas import A0_ZONA, OMEGA0, SUELOS_DS61, cmax, criterio_e, espectro_ds61, factor_torsion, sistema_sismico
 from .eje_revit import HOLD_DOWNS, hold_down_para
 
 G_ACC = 9.80665
@@ -365,7 +365,8 @@ def analizar(mod, cargas, pc, *, fy: float = FY_A270ES, lb_fuera: float | None =
     # coef_x[i]·(respuesta a φ) y al vertical coef_z[i]·(respuesta a φ). Se usan los modos que aportan masa.
     # EZ: espectro vertical = 2/3 del horizontal; la masa vertical que no alcanzan los modos va como respuesta
     # estática con Sa(T = 0).
-    Sv = lambda T: FACTOR_VERTICAL * Sa(T)                              # noqa: E731
+    fv = FACTOR_VERTICAL if pc.sismo_vertical else 0.0                  # sin sismo vertical: EZ = 0 (NCh433 5.8.2)
+    Sv = lambda T: fv * Sa(T)                                           # noqa: E731
     coef_x_all = np.array([factor * gam[i] * Sa(periodos[i]) / omegas[i] ** 2 for i in range(nmod)])
     coef_z_all = np.array([gam_z[i] * Sv(periodos[i]) / omegas[i] ** 2 for i in range(nmod)])
     aporta = [i for i in range(nmod) if i < pc.modos
@@ -650,7 +651,8 @@ def analizar(mod, cargas, pc, *, fy: float = FY_A270ES, lb_fuera: float | None =
         ez = ez * np.where(np.sign(dom) == 0, 1, np.sign(dom))
         cs = {c: [float(nd.RxnFX[c]), float(nd.RxnFY[c]), float(nd.RxnMZ[c])] for c in estaticos}
         cs["EX"] = [float(v) for v in ex]
-        cs["EZ"] = [float(v) for v in ez]
+        if pc.sismo_vertical:
+            cs["EZ"] = [float(v) for v in ez]
         pil = next((mod.origen.get(f) for f, a, b, _ in mod.barras if mod.roles.get(f) == "pilar" and n_ in (a, b)), None)
         mur = next((mod.origen.get(a_) for a_, ns, _ in mod.areas if n_ in ns), None)
         apoyos_out.append({"nudo": n_, "x": float(mod.nudos[n_][0]), "z": float(mod.nudos[n_][1]), "tipo": t_,
@@ -668,10 +670,10 @@ def analizar(mod, cargas, pc, *, fy: float = FY_A270ES, lb_fuera: float | None =
         "corte_basal": q0 * factor, "peso_sismico": peso, "espectro": espectro, "masa": masa,
         "norma_sismo": "NCh433:2026", "sistema": sis, "sistema_acero": pc.sistema_acero, "torsion": tor, "R_estrella": r_est, "R1": r1, "separacion_m": sep,
         "factor_desplazamientos": factor_d, "omega0": omega, "limites_deformacion": lim_def,
-        "masa_participante_z": sismo["masa_z"], "factor_vertical": FACTOR_VERTICAL, "n_modos": int(nmod),
+        "masa_participante_z": sismo["masa_z"], "factor_vertical": fv, "sismo_vertical": bool(pc.sismo_vertical), "n_modos": int(nmod),
         "n_modos_usados": len(aporta),
-        "criterio_sismo": "E = máx(EX + 0,3·EZ ; 0,3·EX + EZ), en ambos sentidos (±); EX: espectro NCh433:2026 con CQC; "
-                          "EZ: espectro vertical = 2/3 del horizontal, CQC + masa vertical no captada por los modos (Sa(0))",
+        "criterio_sismo": criterio_e(pc, tres_d=False) + "; EX: espectro NCh433:2026 con CQC"
+                          + ("; EZ: CQC + masa vertical no captada por los modos (Sa(0))" if pc.sismo_vertical else ""),
         "version": VERSION_RESULTADO, "apoyos": apoyos_out, "combos_lrfd": cargas.combos,
         "patrones": cargas.patrones, "visor": visor, "columna_fuerte": columna_fuerte, "ry": ry, "acero": acero, "madera": madera, "deformaciones": deformaciones, "casos": casos,
 
@@ -825,9 +827,11 @@ def _casos_puros(m, mod, cargas, estaticos, res_barra, modos, omegas, factor, si
     dx_e = max((float(env(nodo(n, "DX"))[0][0]) for n in nudos), default=0.0)
     dy_ez = max((float(env(nodo(n, "DY"))[1][0]) for n in nudos), default=0.0)
     ee = [e for _, e in res_barra.values()]
-    for nombre, clave, sg, desc_ in (
-            ("EX", "reac_x", "signo_x", f"Sismo horizontal NCh433:2026, espectral CQC (factor de corte {factor:.2f})"),
-            ("EZ", "reac_z", "signo_z", "Sismo vertical: espectro = 2/3 del horizontal, CQC + masa no captada por los modos")):
+    vertical = bool(np.any(np.abs(np.asarray(sismo["reac_z"], float)) > 1e-12))
+    lista_e = [("EX", "reac_x", "signo_x", f"Sismo horizontal NCh433:2026, espectral CQC (factor de corte {factor:.2f})")]
+    if vertical:
+        lista_e.append(("EZ", "reac_z", "signo_z", "Sismo vertical: espectro = 2/3 del horizontal, CQC + masa no captada por los modos"))
+    for nombre, clave, sg, desc_ in lista_e:
         r_ = sismo[clave] * sismo[sg]
         for s_, txt in ((1, "+"), (-1, "−")):
             out.append({"caso": nombre + txt, "tipo": "QUAKE", "descripcion": desc_ + f", sentido {txt}",
@@ -835,7 +839,7 @@ def _casos_puros(m, mod, cargas, estaticos, res_barra, modos, omegas, factor, si
                         "dx_max_mm": dx_e * 1000 if nombre == "EX" else None,
                         "dy_max_mm": dy_ez * 1000 if nombre == "EZ" else None,
                         "N_max": None, "V_max": None, "M_max": None, "cargas": []})
-    out.append({"caso": "E", "tipo": "QUAKE", "descripcion": "Sismo de diseño: máx(EX + 0,3·EZ ; 0,3·EX + EZ), ±",
+    out.append({"caso": "E", "tipo": "QUAKE", "descripcion": "Sismo de diseño: " + ("máx(EX + 0,3·EZ ; 0,3·EX + EZ), ±" if vertical else "EX, ± (sin sismo vertical)"),
                 "reaccion_x": None, "reaccion_y": None, "momento": None, "envolvente": True, "dx_max_mm": None, "dy_max_mm": None,
                 "N_max": max((float(np.max(e[0])) for e in ee), default=0.0), "V_max": max((float(np.max(e[1])) for e in ee), default=0.0),
                 "M_max": max((float(np.max(e[2])) for e in ee), default=0.0), "cargas": []})

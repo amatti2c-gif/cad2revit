@@ -189,7 +189,8 @@ def test_fundaciones_del_modelo_3d():
     assert [len(l_["apoyos"]) for l_ in ls] == [3, 3] and all(l_["eje"] == "X" for l_ in ls)
     rz = sum(a["casos"]["DEAD"][1] for l_ in ls for a in apoyos_de_linea(l_))
     assert abs(rz - next(x for x in r["casos"] if x["caso"] == "DEAD")["Rz"]) < 1e-6
-    assert all("EX" in a["casos"] and "EZ" in a["casos"] and "EY" not in a["casos"] for a in apoyos_de_linea(ls[0]))
+    # sin sismo vertical por defecto (NCh433 5.8.2): no hay EZ
+    assert all("EX" in a["casos"] and "EZ" not in a["casos"] and "EY" not in a["casos"] for a in apoyos_de_linea(ls[0]))
     f = analizar_fundacion(apoyos_de_linea(ls[0]), r["combos_lrfd"], r["patrones"], ParametrosFundacion())
     assert f["servicio"] and f["viga"] and f["resumen_suelo"]["FU_presion_max"] > 0
 
@@ -714,3 +715,41 @@ def test_peso_sismico_desglosado_y_validado():
     assert all(c["ok"] for c in p1["chequeos"]), p1["chequeos"]
     assert p1["lr_en_masa"] > 0 and abs(p1["suma_reacciones_D"] - p0["suma_reacciones_D"]) < 1e-9   # Lr: solo masa
     assert r1["peso_sismico"] > r0["peso_sismico"]
+
+
+def test_opciones_sismo_nch433_vertical_direcciones_y_estatico_un_nivel():
+    """NCh433:2026: por defecto sin sismo vertical (5.8.2) y con las direcciones X e Y independientes (5.8.1); el
+    100/30 es más exigente; el método estático de un nivel con diafragma usa 0,8·C (6.2.7)."""
+    from app.sap.eje_cargas import A0_ZONA, SUELOS_DS61, cmax
+    from app.sap.fundacion import variantes_sismo
+    def correr(**kw):
+        pc = ParametrosCargas(**kw)
+        mod = mallar3d(_portico())
+        return analizar3d(mod, cargas3d(mod, pc), pc)
+    r0 = correr()
+    assert r0["combinacion_direcciones"] == "independientes" and not r0["sismo_vertical"]
+    assert not any("EZ" in a["casos"] for a in r0["apoyos"]) and all("EY" in a["casos"] for a in r0["apoyos"])
+    r1 = correr(combinacion_direcciones="100/30", sismo_vertical=True)
+    assert all("EZ" in a["casos"] for a in r1["apoyos"])
+    fu = lambda r: max(a["razon"] for a in r["acero"])                       # noqa: E731
+    assert fu(r1) >= fu(r0) - 1e-9
+    # estático de un nivel: Q0 = 0,8·C·I·P con C de 6.2.3.1 entre A0·S/6g y Cmáx
+    pc = ParametrosCargas(un_nivel_diafragma=True)
+    r2 = correr(un_nivel_diafragma=True)
+    S, _, tp, n, _ = SUELOS_DS61[pc.suelo]
+    a0 = A0_ZONA[pc.zona]
+    R = r2["sistema"]["R"]
+    for k in "XY":
+        d = r2["direcciones"][k]
+        C = min(max(2.75 * S * a0 / R * (tp / d["T"]) ** n, S * a0 / 6), cmax(R) * S * a0)
+        assert abs(d["C_usado"] - 0.8 * C) < 1e-12
+        caso = next(c for c in r2["casos"] if c["caso"] == f"E{k}")
+        assert abs(caso["corte_basal"] - 0.8 * C * pc.importancia_sismo * r2["peso_sismico"]) < 1e-9
+    # reacción horizontal total del sismo estático en X: el corte basal amplificado por la torsión accidental (≥ Q0)
+    q0 = next(c for c in r2["casos"] if c["caso"] == "EX")["corte_basal"]
+    assert sum(abs(a["casos"]["EX"][0]) for a in r2["apoyos"]) >= q0 * (1 - 1e-6)
+    assert r2["metodo_sismo"].startswith("estático")
+    # variantes de las fundaciones
+    assert len(variantes_sismo(("EX", "EY"), False, "independientes")) == 4
+    assert len(variantes_sismo(("EX", "EY"), False, "100/30")) == 8
+    assert len(variantes_sismo(("EX",), True)) == 8

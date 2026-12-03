@@ -188,20 +188,44 @@ def _area_barra(d_mm):
 
 # ------------------------------------------------------------------------------------- combinaciones
 
-def _variantes_e(fac: dict) -> list[tuple[str, dict]]:
-    """Expande una combinación con E en EX/EZ (100 % / 30 %) y en ambos sentidos."""
+def variantes_sismo(dirs=("EX",), vertical: bool = True, direcciones: str = "100/30") -> list[tuple[str, dict]]:
+    """Formas de tomar el sismo de diseño E (factor 1) con los casos de cada dirección, en ambos sentidos:
+    [(etiqueta, {caso: factor})]. dirs: direcciones horizontales ("EX",) en 2D o ("EX", "EY") en 3D; direcciones:
+    "independientes" (NCh433 5.8.1: cada dirección por separado) o "100/30" (EX + 0,3·EY y 0,3·EX + EY); vertical:
+    con EZ, 100/30 entre el horizontal y el vertical (± 0,3·EZ, y 0,3·horizontal + EZ)."""
+    if len(dirs) == 1 or direcciones != "100/30":
+        hs = [{d: 1.0} for d in dirs]
+        h03 = [{d: 0.3} for d in dirs]
+    else:
+        a, b = dirs
+        hs = [{a: 1.0, b: 0.3}, {a: 0.3, b: 1.0}]
+        h03 = [{a: 0.3, b: 0.3}]
+    grupos = [dict(h, **({"EZ": 0.3} if vertical else {})) for h in hs]
+    if vertical:
+        grupos += [dict(h, EZ=1.0) for h in h03]
+    out = []
+    for g in grupos:
+        casos = list(g)
+        for k in range(2 ** len(casos)):
+            sg = [(-1.0 if (k >> j) & 1 else 1.0) for j in range(len(casos))]
+            d = {c: g[c] * s_ for c, s_ in zip(casos, sg)}
+            etq = " ".join(f"{'+' if d[c] > 0 else '−'}{'' if abs(d[c]) == 1 else '0,3'}{c}" for c in casos)
+            out.append((etq, d))
+    return out
+
+
+def _variantes_e(fac: dict, sismo: dict | None = None) -> list[tuple[str, dict]]:
+    """Expande una combinación con E en sus variantes (variantes_sismo; sismo: sus argumentos)."""
     fe = fac.get("E", 0.0)
     base = {k: v for k, v in fac.items() if k != "E"}
     if not fe:
         return [("", base)]
     out = []
-    for nombre, ax, az in (("EX+0,3EZ", 1.0, 0.3), ("0,3EX+EZ", 0.3, 1.0)):
-        for sx in (1, -1):
-            for sz in (1, -1):
-                d = dict(base)
-                d["EX"] = fe * ax * sx
-                d["EZ"] = fe * az * sz
-                out.append((f" [{'+' if sx > 0 else '−'}{nombre.replace('EZ', ('EZ' if sz > 0 else '(−EZ)'))}]", d))
+    for etq, d_ in variantes_sismo(**(sismo or {})):
+        d = dict(base)
+        for c, v in d_.items():
+            d[c] = d.get(c, 0.0) + fe * v
+        out.append((f" [{etq}]", d))
     return out
 
 
@@ -210,8 +234,8 @@ ASD = {"D": {"DEAD": 1.0}, "D+Lr": {"DEAD": 1.0, "LR": 1.0}, "D+W": {"DEAD": 1.0
        "D+0,75E": {"DEAD": 1.0, "E": 0.75}, "0,6D+W": {"DEAD": 0.6, "W": 1.0}, "0,6D+E": {"DEAD": 0.6, "E": 1.0}}
 
 
-def _expandir(combos: dict, vientos: list[str]) -> list[tuple[str, dict, bool]]:
-    """(nombre, factores por caso, es_eventual)."""
+def _expandir(combos: dict, vientos: list[str], sismo: dict | None = None) -> list[tuple[str, dict, bool]]:
+    """(nombre, factores por caso, es_eventual). sismo: argumentos de variantes_sismo."""
     out = []
     for cn, fac in combos.items():
         lista = [fac]
@@ -220,8 +244,8 @@ def _expandir(combos: dict, vientos: list[str]) -> list[tuple[str, dict, bool]]:
             lista = [{**{k: v for k, v in fac.items() if k != "W"}, w: fac["W"]} for w in vientos]
             nombres = [f"{cn} ({w})" for w in vientos]
         for nm, f in zip(nombres, lista):
-            for suf, g in _variantes_e(f):
-                out.append((nm + suf, g, any(k.startswith("W") or k in ("EX", "EZ") for k in g)))
+            for suf, g in _variantes_e(f, sismo):
+                out.append((nm + suf, g, any(k.startswith("W") or k in ("EX", "EY", "EZ") for k in g)))
     return out
 
 
@@ -284,7 +308,8 @@ def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf
     # ---- suelo: combinaciones de servicio ----
     q_ev = pf.q_adm_eventual or 1.33 * pf.q_adm
     servicio = []
-    lista_srv = _expandir(ASD, vientos)
+    sismo_v = {"dirs": ("EX",), "vertical": any("EZ" in a["casos"] for a in apoyos)}
+    lista_srv = _expandir(ASD, vientos, sismo_v)
     for k_s, (nombre, fac, ev) in enumerate(lista_srv):
         paso(5 + 50 * k_s / len(lista_srv), f"Suelo: combinación de servicio {k_s + 1} de {len(lista_srv)}")
         P, M, H = cargas(fac)
@@ -306,7 +331,7 @@ def analizar_fundacion(apoyos: list[dict], combos_lrfd: dict, patrones: dict, pf
 
     # ---- hormigón: combinaciones de resistencia ----
     peor = {"Mpos": (0.0, ""), "Mneg": (0.0, ""), "V": (0.0, ""), "qu": (0.0, ""), "H": (0.0, ""), "P_apoyo": {}}
-    lista_lrfd = _expandir(combos_lrfd, vientos)
+    lista_lrfd = _expandir(combos_lrfd, vientos, sismo_v)
     for k_l, (nombre, fac, _) in enumerate(lista_lrfd):
         paso(55 + 40 * k_l / len(lista_lrfd), f"Hormigón: combinación mayorada {k_l + 1} de {len(lista_lrfd)}")
         P, M, H = cargas(fac)

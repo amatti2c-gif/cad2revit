@@ -18,12 +18,12 @@ import numpy as np
 
 from .diseno_acero import FY_A270ES, Perfil
 from .eje_cargas import (A0_ZONA, SUELOS_DS61, ParametrosCargas, cmax, cp_muro_sotavento, cp_techo_barlovento,
-                         cp_techo_plano, cp_techo_sotavento, espectro_ds61, lr_techo, q_viento, reduccion_lr,
-                         sistema_sismico)
+                         cp_techo_plano, cp_techo_sotavento, criterio_e, espectro_ds61, lr_techo, q_viento,
+                         reduccion_lr, sistema_sismico)
 from .eje_pynite import (FACTOR_VERTICAL, G_ACC, VN_OSB_9_5_8D, _cqc, _reacciones, _unpartition_rapido)
 from .eje_revit import ACERO, ParametrosMuroMadera, _seccion, mallar
 
-VERSION_3D = 2
+VERSION_3D = 3
 MASA_OBJETIVO = 0.90
 MODOS_MAX = 400
 TOL = 0.003                     # m: puntos que caen sobre una barra (para partirla)
@@ -1391,9 +1391,12 @@ def cargas3d(mod: Modelo3D, p: ParametrosCargas) -> Cargas3D:
     sis = sistema_sismico(p)
     s_, t0_, tp_, n_, pp_ = SUELOS_DS61[p.suelo]
     c.resumen.append(f"Sismo NCh433:2026: zona {p.zona} (A0 {A0_ZONA[p.zona]:.2f} g), suelo {p.suelo} (S {s_}, T0 {t0_} s), "
-                     f"I {p.importancia_sismo}{' (categoría ' + p.categoria + ')' if p.categoria else ''}; {sis['texto']}; análisis modal espectral en X y en Y (CQC), cada uno con su T*; "
-                     "corte basal entre Qmín y Qmáx por dirección; vertical = 2/3 del horizontal")
-    c.resumen.append("E de diseño = máx(EX + 0,3·EY + 0,3·EZ; 0,3·EX + EY + 0,3·EZ; 0,3·EX + 0,3·EY + EZ), en ambos sentidos")
+                     f"I {p.importancia_sismo}{' (categoría ' + p.categoria + ')' if p.categoria else ''}; {sis['texto']}; "
+                     + ("método estático (6.2) para estructura de un nivel con diafragma: Q0 = 0,8·C·I·P (6.2.7), C de 6.2.3.1 "
+                        "con T* del modo de mayor masa en cada dirección, entre A0·S/6g y Cmáx; fuerzas aplicadas a las masas; "
+                        "torsión accidental ±0,10·b (6.2.8)" if p.un_nivel_diafragma else
+                        "análisis modal espectral en X y en Y (CQC), cada uno con su T*; corte basal entre Qmín y Qmáx por dirección"))
+    c.resumen.append(criterio_e(p))
     c.patrones["E"] = "QUAKE"
     c.combos["C1_1.4D"] = {"DEAD": 1.4}
     c.combos["C2_1.2D+0.5Lr"] = {"DEAD": 1.2, "LR": 0.5}
@@ -2249,7 +2252,22 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
             factor = q_max / q0
         r_est = 1 + t_est / (0.10 * SUELOS_DS61[pc.suelo][1] + t_est / sis["R0"])
         dirs[k] = {"T": t_est, "Sa": Sa, "q0": q0, "factor": factor, "R_estrella": r_est, "espectro": esp, "i_fund": i_f}
-    Sv = lambda T: FACTOR_VERTICAL * max(dirs["X"]["Sa"](T), dirs["Y"]["Sa"](T))         # noqa: E731
+    # método estático para estructuras de un nivel con diafragma (6.2.3 y 6.2.7): C con el T* de cada dirección
+    estatico = bool(pc.un_nivel_diafragma)
+    if estatico:
+        _, _, tp_s, n_s, _ = SUELOS_DS61[pc.suelo]
+        for k in "XY":
+            T_ = max(dirs[k]["T"], 1e-6)
+            C_ = 2.75 * s_suelo * a0g / sis["R"] * (tp_s / T_) ** n_s
+            C_lim = min(max(C_, s_suelo * a0g / 6), cmax(sis["R"]) * s_suelo * a0g)
+            dirs[k].update({"metodo": "estático (6.2.7)", "C_formula": C_, "C": C_lim, "C_usado": 0.8 * C_lim,
+                            "q0": 0.8 * C_lim * pc.importancia_sismo * peso, "factor": 1.0})
+        alto = float(np.ptp([q[2] for q in mod.nudos.values()])) if mod.nudos else 0.0
+        if alto > 20.0:
+            mod.avisos.append(f"Método estático: la estructura mide {alto:.1f} m de alto; NCh433 6.2.1 lo permite solo hasta "
+                              "20 m (y 5 niveles). Usa el análisis modal espectral")
+    fv = FACTOR_VERTICAL if pc.sismo_vertical else 0.0                    # sin sismo vertical: EZ = 0 (NCh433 5.8.2)
+    Sv = lambda T: fv * max(dirs["X"]["Sa"](T), dirs["Y"]["Sa"](T))                      # noqa: E731
     coef = {k: np.array([dirs[k]["factor"] * gam[k][i] * dirs[k]["Sa"](periodos[i]) / omegas[i] ** 2 for i in range(nmod)]) for k in "XY"}
     coef["Z"] = np.array([gam["Z"][i] * Sv(periodos[i]) / omegas[i] ** 2 for i in range(nmod)])
     aporta = [i for i in range(nmod) if i < pc.modos or any(masa[k] and mef[k][i] / masa[k] > 1e-4 for k in "XYZ")]
@@ -2261,6 +2279,19 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
         modos_combo.append(nombre)
     om_a = [float(omegas[i]) for i in aporta]
     cx, cy, cz = coef["X"][aporta], coef["Y"][aporta], coef["Z"][aporta]
+    d_est = {}
+    if estatico:
+        # fuerzas estáticas: aceleración horizontal uniforme C·I·g en todas las masas (un nivel: A_k = 1, 6.2.5); su
+        # respuesta entra como un «modo» más con coeficiente 1 en su dirección y 0 en las demás (la CQC la deja tal cual)
+        for k in "XY":
+            f_k = np.asarray(M11 @ r[k]).ravel() * dirs[k]["C_usado"] * pc.importancia_sismo * G_ACC
+            d_est[k] = sla.spsolve(K11.tocsc(), f_k).reshape(-1, 1)
+            m.add_load_combo(f"_EST{k}", {})
+            Analysis._store_displacements(m, d_est[k], D2 * 0, D1_idx, D2_idx, m.load_combos[f"_EST{k}"])
+        modos_combo += ["_ESTX", "_ESTY"]
+        om_a += [1.0, 1.0]
+        cero = np.zeros(len(aporta))
+        cx, cy, cz = np.r_[cero, 1.0, 0.0], np.r_[cero, 0.0, 1.0], np.r_[cz, 0.0, 0.0]
     factor_d = {k: max(dirs[k]["factor"], 1.0) / dirs[k]["factor"] for k in "XY"}  # Qmáx no reduce desplazamientos
     # masa vertical que no captan los modos: respuesta estática con Sa(0)
     r_res = r["Z"] - vecs @ gam["Z"]
@@ -2275,17 +2306,26 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
     cm = (pesos @ xyz[:, :2] / pesos.sum()) if pesos.sum() > 0 else xyz[:, :2].mean(axis=0)
     Bx, By = float(np.ptp(xyz[:, 0])) or 1.0, float(np.ptp(xyz[:, 1])) or 1.0
 
+    # modal: e = ±0,05·b (6.3.3) → 1 + 0,6·|d|/b; estático de un nivel: e = ±0,10·b (6.2.8) → 1 + 1,2·|d|/b
+    c_tor = 1.2 if estatico else 0.6
+
     def f_tor(pt, k):
         if k == "X":
-            return 1 + 0.6 * abs(pt[1] - cm[1]) / By
-        return 1 + 0.6 * abs(pt[0] - cm[0]) / Bx
+            return 1 + c_tor * abs(pt[1] - cm[1]) / By
+        return 1 + c_tor * abs(pt[0] - cm[0]) / Bx
+
+    independientes = pc.combinacion_direcciones != "100/30"
 
     def env_e(val, pt):
-        """val(combo) → array; pt: punto en planta del elemento. EX, EY (con torsión accidental), EZ y E (100/30)."""
+        """val(combo) → array; pt: punto en planta del elemento. EX, EY (con torsión accidental), EZ y E: direcciones
+        independientes (máx(EX, EY), NCh433 5.8.1) o 100/30; con sismo vertical, 100/30 entre horizontal y vertical."""
         resp = [np.asarray(val(c), float) for c in modos_combo]
         ex = _cqc([k * v for k, v in zip(cx, resp)], om_a) * f_tor(pt, "X")
         ey = _cqc([k * v for k, v in zip(cy, resp)], om_a) * f_tor(pt, "Y")
         ez = np.sqrt(_cqc([k * v for k, v in zip(cz, resp)], om_a) ** 2 + np.asarray(val("_RESZ"), float) ** 2)
+        if independientes:
+            eh = np.maximum(ex, ey)
+            return ex, ey, ez, np.maximum(eh + 0.3 * ez, 0.3 * eh + ez)
         return ex, ey, ez, np.maximum.reduce([ex + 0.3 * ey + 0.3 * ez, 0.3 * ex + ey + 0.3 * ez, 0.3 * ex + 0.3 * ey + ez])
 
     # ---- fuerzas en las barras: N, Vy, Vz, T, My (fuerte), Mz (débil) en n_puntos ----
@@ -2493,14 +2533,19 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
         casos.append({"caso": c, "tipo": cargas.patrones.get(c), "Rx": rx, "Ry": ry, "Rz": rz})
     for k in "XY":
         casos.append({"caso": f"E{k}", "tipo": "QUAKE", "corte_basal": dirs[k]["q0"] * dirs[k]["factor"],
-                      "corte_espectral": dirs[k]["q0"], "factor": dirs[k]["factor"], "T": dirs[k]["T"]})
+                      "corte_espectral": dirs[k]["q0"], "factor": dirs[k]["factor"], "T": dirs[k]["T"],
+                      "metodo": dirs[k].get("metodo", "modal espectral"), "C": dirs[k].get("C_usado")})
     # reacciones de cada apoyo (cargas de la fundación): estados puros [Rx, Ry, Rz, Mx, My, Mz]; sismo EX y EY por CQC
     # con la torsión accidental del apoyo y el signo del modo fundamental de esa dirección; EZ con la masa faltante
     gl2 = np.asarray(D2_idx).ravel().astype(int)
     pos2 = {int(g_): k for k, g_ in enumerate(gl2)}
     RK = np.asarray(K21 @ vecs[:, aporta])
+    if estatico:
+        RK = np.hstack([RK, np.asarray(K21 @ d_est["X"]), np.asarray(K21 @ d_est["Y"])])
     Rres = np.asarray(K21 @ d_res).ravel()
     i_dom = {k: aporta.index(dirs[k]["i_fund"]) if dirs[k]["i_fund"] in aporta else 0 for k in "XY"}
+    if estatico:
+        i_dom = {"X": len(aporta), "Y": len(aporta) + 1}
     i_dz = int(np.argmax(np.abs(cz))) if len(cz) else 0
     apoyos_out = []
     for n_, t_ in mod.apoyos.items():
@@ -2510,15 +2555,16 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
         cs = {c: [float(nd.RxnFX[c]), float(nd.RxnFY[c]), float(nd.RxnFZ[c]),
                   float(nd.RxnMX[c]), float(nd.RxnMY[c]), float(nd.RxnMZ[c])] for c in estaticos}
         for k, coefk in (("X", cx), ("Y", cy)):
-            modos_ = [coefk[i] * fila[:, i] for i in range(len(aporta))]
+            modos_ = [coefk[i] * fila[:, i] for i in range(len(modos_combo))]
             v = _cqc(modos_, om_a) * f_tor(mod.nudos[n_][:2], k) if modos_ else np.zeros(6)
             sg = np.sign(modos_[i_dom[k]]) if modos_ else np.ones(6)
             cs[f"E{k}"] = [float(x) for x in v * np.where(sg == 0, 1, sg)]
-        modos_z = [cz[i] * fila[:, i] for i in range(len(aporta))]
+        modos_z = [cz[i] * fila[:, i] for i in range(len(modos_combo))]
         rres = np.array([Rres[j] if j is not None else 0.0 for j in idx])
         vz = np.sqrt((_cqc(modos_z, om_a) if modos_z else np.zeros(6)) ** 2 + rres ** 2)
         dom = modos_z[i_dz] if modos_z and np.abs(modos_z[i_dz]).sum() > np.abs(rres).sum() else rres
-        cs["EZ"] = [float(x) for x in vz * np.where(np.sign(dom) == 0, 1, np.sign(dom))]
+        if pc.sismo_vertical:
+            cs["EZ"] = [float(x) for x in vz * np.where(np.sign(dom) == 0, 1, np.sign(dom))]
         pil = next((mod.origen.get(f) for f, a, b, _ in mod.barras if mod.roles.get(f) == "pilar" and n_ in (a, b)), None)
         mur = next((mod.origen.get(a_) for a_, ns, _ in mod.areas if n_ in ns), None)
         apoyos_out.append({"nudo": n_, "xyz": [float(v) for v in mod.nudos[n_]], "tipo": t_, "pilar": pil, "muro": mur,
@@ -2580,4 +2626,6 @@ def analizar3d(mod: Modelo3D, cargas: Cargas3D, pc: ParametrosCargas, *, fy: flo
         "patrones": cargas.patrones, "resumen_cargas": cargas.resumen, "avisos": mod.avisos, "sin_apoyo": mod.sin_apoyo,
         "visor": visor, "conteo": {"nudos": len(mod.nudos), "barras": len(mod.barras), "shells": len(mod.areas)},
         "apoyos": apoyos_out, "origen_xy": list(mod.origen_xy),
+        "sismo_vertical": bool(pc.sismo_vertical), "combinacion_direcciones": pc.combinacion_direcciones,
+        "metodo_sismo": "estático un nivel (6.2.7)" if estatico else "modal espectral", "criterio_sismo": criterio_e(pc),
     }

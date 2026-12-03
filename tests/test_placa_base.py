@@ -44,7 +44,13 @@ def test_combinar_sismo_y_corte_hacia_el_borde():
     """Las combinaciones con E se expanden (±EX ±0,3EY ±0,3EZ); un pedestal chico avisa por el corte hacia el borde."""
     casos = {"DEAD": [0, 0, 5, 0, 0, 0], "EX": [2, 0, 1, 0, 0, 0], "EY": [0, 1.5, 0.5, 0, 0, 0], "EZ": [0, 0, 1, 0, 0, 0]}
     cargas = PB.combinar(casos, {"1,4D": {"DEAD": 1.4}, "1,2D+1,4E": {"DEAD": 1.2, "E": 1.4}}, True)
-    assert len(cargas) == 1 + 16 and sum(1 for c in cargas if c[2]) == 16
+    # 100/30 con vertical: (EX + 0,3EY + 0,3EZ), (0,3EX + EY + 0,3EZ) y (0,3EX + 0,3EY + EZ), 8 signos cada una
+    assert len(cargas) == 1 + 24 and sum(1 for c in cargas if c[2]) == 24
+    # NCh433: direcciones independientes y sin sismo vertical: ±EX, ±EY
+    sin_v = {k: v for k, v in casos.items() if k != "EZ"}
+    c2 = PB.combinar(sin_v, {"1,2D+1,4E": {"DEAD": 1.2, "E": 1.4}}, True, direcciones="independientes")
+    assert [c[0] for c in c2] == ["1,2D+1,4E [+EX]", "1,2D+1,4E [−EX]", "1,2D+1,4E [+EY]", "1,2D+1,4E [−EY]"]
+    assert abs(c2[2][1][2] - 1.4 * 1.5 * 9806.65) < 1e-6
     col = PB.dims_columna({"forma": "Box", "d": 0.15, "bf": 0.15, "t": 0.005})
     r = PB.disenar(cargas, col, PB.ParametrosPlaca(pedestal_x=420, pedestal_y=420))
     assert r["verificaciones"]["arranque_corte"]["razon"] > 0 and isinstance(r["sugerencias"], list)

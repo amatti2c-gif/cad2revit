@@ -596,17 +596,21 @@ def desglose(casos: dict, terminos: list[tuple[str, float]], es_3d: bool) -> lis
     return out
 
 
-def terminos_combos(combos: dict, es_3d: bool) -> dict:
+def terminos_combos(combos: dict, es_3d: bool, vertical: bool = True, direcciones: str = "100/30") -> dict:
     """{nombre de la combinación (como en combinar): [(caso, factor)]}."""
     out = {}
-    combinar({}, combos, es_3d, out)
+    combinar({"EZ": [0.0] * 6} if vertical else {}, combos, es_3d, out, direcciones=direcciones)
     return out
 
 
-def combinar(casos: dict, combos: dict, es_3d: bool, terminos: dict | None = None) -> list[tuple[str, list[float], bool]]:
-    """Cargas del apoyo [P, Vx, Vy, Mx, My] (N, N·mm) por combinación; las con E se expanden en ±EX ±0,3EY ±0,3EZ
-    (y ±0,3EX ±EY) como en las fundaciones. P es compresión (+): la reacción vertical hacia arriba del apoyo.
-    Si se pasa terminos (dict), se llena con los casos y factores de cada combinación."""
+def combinar(casos: dict, combos: dict, es_3d: bool, terminos: dict | None = None,
+             direcciones: str = "100/30") -> list[tuple[str, list[float], bool]]:
+    """Cargas del apoyo [P, Vx, Vy, Mx, My] (N, N·mm) por combinación; las con E se expanden como en las fundaciones
+    (fundacion.variantes_sismo): EX y EY independientes o 100/30, con EZ solo si el análisis lo trae. P es compresión
+    (+): la reacción vertical hacia arriba del apoyo. Si se pasa terminos (dict), se llena con los casos y factores de
+    cada combinación."""
+    from .fundacion import variantes_sismo
+    var_e = variantes_sismo(("EX", "EY") if es_3d else ("EX",), "EZ" in casos, direcciones)
     def vec(caso, f):
         r = casos.get(caso)
         if r is None:
@@ -630,22 +634,15 @@ def combinar(casos: dict, combos: dict, es_3d: bool, terminos: dict | None = Non
             if terminos is not None:
                 terminos[nombre] = fijos
             continue
-        dirs = (("EX", "EY"),) if not es_3d else (("EX", "EY"), ("EY", "EX"))
-        for d1, d2 in dirs:
-            for s1 in (1, -1):
-                for s2 in ((1, -1) if es_3d else (0,)):
-                    for sz in (1, -1):
-                        v = list(base)
-                        for caso, f in ((d1, fe * s1), (d2, 0.3 * fe * s2), ("EZ", 0.3 * fe * sz)):
-                            w = vec(caso, f) if f else None
-                            if w:
-                                v = [a + b for a, b in zip(v, w)]
-                        etq = f"{'+' if s1 > 0 else '−'}{d1}" + (f" {'+' if s2 > 0 else '−'}0,3{d2}" if s2 else "") + \
-                              f" {'+' if sz > 0 else '−'}0,3EZ"
-                        out.append((f"{nombre} [{etq}]", v, True))
-                        if terminos is not None:
-                            terminos[f"{nombre} [{etq}]"] = fijos + [(cs, f) for cs, f in ((d1, fe * s1), (d2, 0.3 * fe * s2),
-                                                                                         ("EZ", 0.3 * fe * sz)) if f]
+        for etq, d_ in var_e:
+            v = list(base)
+            for caso, f in d_.items():
+                w = vec(caso, fe * f)
+                if w:
+                    v = [a + b for a, b in zip(v, w)]
+            out.append((f"{nombre} [{etq}]", v, True))
+            if terminos is not None:
+                terminos[f"{nombre} [{etq}]"] = fijos + [(cs, fe * f) for cs, f in d_.items()]
     return [(n_, [v[0] * TONF, v[1] * TONF, v[2] * TONF, v[3] * TONF * 1000, v[4] * TONF * 1000], s) for n_, v, s in out]
 
 
