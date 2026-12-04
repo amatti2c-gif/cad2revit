@@ -228,7 +228,14 @@ function camposVista(v, cambio) {
     c.push(sel("Eje", "eje", tags.map(t => [t, t])), sel("Sentido", "sentido", [["+", "normal"], ["-", "invertido"]], "+"),
       num("Profundidad visible (m)", "profundidad", "3.0"));
   }
-  if (v.tipo === "3d") c.push(sel("Desde", "direccion", DIRS_3D, "SO"));
+  if (v.tipo === "3d") {
+    const libre = v.azimut != null && v.elevacion != null;
+    c.push(h("label", {}, "Desde", h("select", { onchange: ev => {
+      if (ev.target.value === "libre") return;
+      v.direccion = ev.target.value; delete v.azimut; delete v.elevacion; cambio("direccion"); } },
+      ...(libre ? [h("option", { value: "libre", selected: true }, `girada (${(+v.azimut).toFixed(0)}°, ${(+v.elevacion).toFixed(0)}°)`)] : []),
+      ...DIRS_3D.map(([x, t]) => h("option", { value: x, selected: !libre && (v.direccion || "SO") === x }, t)))));
+  }
   if (v.tipo.startsWith("detalle")) {
     c.push(sel("Elemento", "elemento", (inf.detalle || []).map(d => [d.guid,
       `${d.zona ? d.zona + " · " : ""}${d.clase.replace("Ifc", "")}: ${d.nombre}`])));
@@ -386,7 +393,9 @@ function propiedades() {
         if (!propio) { cv.nombre = nombreAuto(cv); v.nombre = cv.nombre; }       // el nombre automático sigue a la vista
         await redibujar(v); panelIzq(); propiedades();
       }));
-      return cs.length ? [h("div", { class: "ev-sub-t" }, "Qué muestra la vista"), h("div", { class: "ev-form" }, ...cs)] : [];
+      const girar = cv.tipo === "3d" ? h("button", { class: "pri", title: "Gira el modelo con el mouse y usa esa orientación en la lámina",
+        onclick: () => intentarE(() => girar3d(v)) }, "⟳ Girar la vista 3D") : null;
+      return cs.length ? [h("div", { class: "ev-sub-t" }, "Qué muestra la vista"), h("div", { class: "ev-form" }, ...cs, girar)] : [];
     })(),
     h("p", { class: "tenue" }, `Tamaño en el papel: ${g.w.toFixed(0)} × ${g.h.toFixed(0)} mm`),
     sugerida ? h("p", { class: "tenue" }, `Sola en la hoja cabe hasta 1:${sugerida}.`) : null,
@@ -418,6 +427,44 @@ async function mover(v, x, y, guardar = true) {
   lam().vistas[v.k].pos = { x, y };
   pintar();
   if (guardar) await E.guardar();
+}
+
+// visor para girar una vista 3D: el modelo en proyección paralela, como sale en el plano
+async function girar3d(v) {
+  const { h } = E;
+  const cv = lam().vistas[v.k];
+  const inf = E.info() || {};
+  const m = await import("./orbita3d.js");
+  const zona = (inf.zonas || []).find(z => z.nombre === cv.zona) || null;
+  const iEst = (inf.estructuras || []).findIndex(z => z.nombre === cv.zona);
+  const lienzo = h("div", { class: "ev-orb-lienzo" });
+  const az = h("input", { type: "number", step: "1", style: "width:70px" }), el = h("input", { type: "number", step: "1", style: "width:70px" });
+  let visor = null;
+  const cerrar = () => { visor?.cerrar(); capa.remove(); };
+  const fijar = () => visor?.fijar(+az.value || 0, Math.max(-85, Math.min(85, +el.value || 0)));
+  az.onchange = fijar; el.onchange = fijar;
+  const esquina = (t, a) => h("button", { class: "sec", onclick: () => { az.value = a; el.value = 29.5; fijar(); } }, t);
+  const capa = h("div", { class: "ev-orb" },
+    h("div", { class: "ev-orb-caja" },
+      h("div", { class: "ev-orb-barra" }, h("strong", {}, `Girar: ${v.nombre}`),
+        h("span", { class: "tenue" }, "Arrastra para girar; así se verá en la lámina (sin perspectiva).")),
+      lienzo,
+      h("div", { class: "ev-orb-barra" },
+        h("label", {}, "Azimut (°) ", az), h("label", {}, "Elevación (°) ", el),
+        esquina("SO", 225), esquina("SE", 315), esquina("NE", 45), esquina("NO", 135),
+        h("button", { class: "sec", onclick: () => { el.value = 0; fijar(); } }, "Horizontal"),
+        h("span", { style: "flex:1" }),
+        h("button", { class: "sec", onclick: cerrar }, "Cancelar"),
+        h("button", { class: "pri", onclick: () => intentarE(async () => {
+          const d = visor.leer();
+          cv.azimut = d.az; cv.elevacion = Math.max(-85, Math.min(85, d.el)); delete cv.direccion;
+          cerrar();
+          await redibujar(v); panelIzq(); propiedades();
+          E.toast("Vista 3D girada: se está dibujando");
+        }) }, "Usar esta orientación"))));
+  E.raiz.append(capa);
+  visor = await m.abrir(lienzo, { url: E.P("/ifc/malla"), zona, estructura: iEst >= 0 ? iEst : null, estructuraDe: inf.estructura_de || {},
+    v: cv, alCambiar: d => { az.value = d.az; el.value = d.el; } });
 }
 
 async function redibujar(v) {

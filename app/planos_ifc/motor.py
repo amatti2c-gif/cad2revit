@@ -302,7 +302,12 @@ def camara_de_vista(f, v: dict, zs: list, nivs: list, ejes_l: list, cj: dict | N
         return crear_camara(f, nombre, "SECTION_VIEW", _matriz(o, zl, xl), ancho, zmax - zmin, prof, esc)
     if tipo == "3d":
         d = np.array([1.0, 1.0, -0.8]); d /= np.linalg.norm(d)                 # mira desde el SO, desde arriba
-        if v.get("direccion") in ("NE", "NO", "SE"):
+        if v.get("azimut") is not None and v.get("elevacion") is not None:
+            # orientación elegida en el editor: posición de la cámara respecto del centro (grados, ejes del IFC)
+            a_ = math.radians(float(v["azimut"]))
+            e_ = math.radians(max(-85.0, min(85.0, float(v["elevacion"]))))   # sin planta exacta: hace falta un «arriba»
+            d = -np.array([math.cos(e_) * math.cos(a_), math.cos(e_) * math.sin(a_), math.sin(e_)])
+        elif v.get("direccion") in ("NE", "NO", "SE"):
             d = {"NE": np.array([-1.0, -1.0, -0.8]), "NO": np.array([1.0, -1.0, -0.8]), "SE": np.array([-1.0, 1.0, -0.8])}[v["direccion"]]
             d /= np.linalg.norm(d)
         zl = -d
