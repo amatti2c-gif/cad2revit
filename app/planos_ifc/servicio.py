@@ -337,16 +337,16 @@ def editor_estado(d: Path, i: int, empresa: dict | None = None) -> dict:
     la = las[i]
     datos = _datos_lamina(cfg, la)
     geo = lamina.geometria(datos)
-    w_notas = lamina.RX0 - 6 - geo["util"][2]
+    w_notas = geo["w_notas"]
     vs_cfg = la.get("vistas") or []
     hechas = [vista_en_cache(d, v, cfg.get("opciones")) for v in vs_cfg]
     out = []
     listas = [(k, r) for k, r in enumerate(hechas) if r]
     # posiciones: las guardadas; las que faltan, como las pondría la lámina (solo con las vistas ya dibujadas)
     if listas:
-        pos, fac = lamina.posiciones([{**r, "pos": vs_cfg[k].get("pos")} for k, r in listas], w_notas)
+        pos, fac = lamina.posiciones([{**r, "pos": vs_cfg[k].get("pos")} for k, r in listas], w_notas, geo["notas"])
         if fac < 1:                          # el acomodo automático las reducía: en el editor van a su escala real
-            ocupados, pos = [], []
+            ocupados, pos = [list(c) for c in geo["notas"]], []
             for _, r in listas:
                 x, y = lamina.lugar_libre(ocupados, r["ancho_mm"], r["alto_mm"], geo["util"])
                 ocupados.append([x, y, x + r["ancho_mm"], y + r["alto_mm"]])

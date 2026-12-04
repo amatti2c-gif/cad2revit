@@ -307,11 +307,18 @@ def area_util(w_notas: float) -> list[float]:
     return [MX0 + 8, MY0 + 8, RX0 - 6 - w_notas, MY1 - 8]
 
 
+def area_hoja() -> list[float]:
+    """Toda la hoja disponible para las vistas: dentro del marco hasta el rótulo. Los cuadros de notas quedan como
+    obstáculos (el espacio bajo ellos también se usa)."""
+    return [MX0 + 8, MY0 + 8, RX0 - 6, MY1 - 8]
+
+
 def geometria(d: dict) -> dict:
-    """Lo fijo de la hoja para el editor: tamaño, zona útil, rótulo y cuadros de notas (mm de papel)."""
+    """Lo fijo de la hoja para el editor: tamaño, zona útil (toda la hoja hasta el rótulo), rótulo y cuadros de notas
+    (mm de papel)."""
     _, w_notas, cajas = notas_y_cajas(d)
-    return {"W": W, "H": H, "marco": [MX0, MY0, MX1, MY1], "util": area_util(w_notas), "rotulo": [RX0, MY0, MX1, MY1],
-            "notas": cajas}
+    return {"W": W, "H": H, "marco": [MX0, MY0, MX1, MY1], "util": area_hoja(), "rotulo": [RX0, MY0, MX1, MY1],
+            "notas": cajas, "w_notas": w_notas}
 
 
 def disponer(tamanos: list[tuple[float, float]], w_notas: float) -> tuple[list[tuple[float, float]], float]:
@@ -354,14 +361,15 @@ def lugar_libre(ocupados: list, w: float, h: float, util: list) -> tuple[float, 
     return x0, y0
 
 
-def posiciones(vistas: list[dict], w_notas: float) -> tuple[list[tuple[float, float]], float]:
+def posiciones(vistas: list[dict], w_notas: float, cajas_notas: list | None = None) -> tuple[list[tuple[float, float]], float]:
     """Posición de cada vista en la hoja: la guardada en el editor (pos) o, si ninguna la tiene, el acomodo automático.
-    Las que no tienen posición se ponen en el primer lugar libre. Devuelve (posiciones, factor de reducción)."""
+    Las que no tienen posición se ponen en el primer lugar libre de toda la hoja (sin tapar las notas). Devuelve
+    (posiciones, factor de reducción)."""
     if not any(v.get("pos") for v in vistas):
         return disponer([(v["ancho_mm"], v["alto_mm"]) for v in vistas], w_notas)
-    util = area_util(w_notas)
+    util = area_hoja()
     pos: list = [None] * len(vistas)
-    ocupados = []
+    ocupados = [list(c) for c in cajas_notas or []]
     for i, v in enumerate(vistas):
         if v.get("pos"):
             pos[i] = (float(v["pos"]["x"]), float(v["pos"]["y"]))
@@ -377,15 +385,16 @@ def componer(vistas: list[dict], d: dict, empresa: dict | None = None) -> tuple[
     """vistas: [{svg, ancho_mm, alto_mm, escala, pos?}] en el orden de la lámina. Con pos ({x, y} en mm, esquina superior
     izquierda) la vista va exactamente ahí (editor de láminas); sin pos, acomodo automático. Devuelve (svg, info)."""
     empresa = empresa or {}
-    s_notas, w_notas = notas(d)
-    pos, fac = posiciones(vistas, w_notas)
+    s_notas, w_notas, cajas = notas_y_cajas(d)
+    pos, fac = posiciones(vistas, w_notas, cajas)
     cuerpo = []
-    util = area_util(w_notas)
+    util = area_hoja()
     cabe = True
     for i, v in enumerate(vistas):
         x, y = pos[i]
         w, h = v["ancho_mm"] * fac, v["alto_mm"] * fac
-        cabe = cabe and util[0] - 0.5 <= x and util[1] - 0.5 <= y and x + w <= util[2] + 0.5 and y + h <= util[3] + 0.5
+        cabe = cabe and util[0] - 0.5 <= x and util[1] - 0.5 <= y and x + w <= util[2] + 0.5 and y + h <= util[3] + 0.5 \
+            and all(x + w <= a + 0.5 or x >= c - 0.5 or y + h <= b + 0.5 or y >= e - 0.5 for a, b, c, e in cajas)
         svg = _reescalar(v["svg"], fac).replace(MARCA_NUMERO, str(i + 1))
         dom = parseString(svg.encode("utf-8"))
         s = dom.documentElement

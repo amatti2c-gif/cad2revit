@@ -343,7 +343,8 @@ function revisar() {
     }
     area += Math.max(0, Math.min(r[2], u[2]) - Math.max(r[0], u[0])) * Math.max(0, Math.min(r[3], u[3]) - Math.max(r[1], u[1]));
   }
-  const pct = Math.round(100 * area / ((u[2] - u[0]) * (u[3] - u[1])));
+  const enNotas = d.hoja.notas.reduce((s, n) => s + (n[2] - n[0]) * (n[3] - n[1]), 0);   // las notas no son área para vistas
+  const pct = Math.round(100 * area / ((u[2] - u[0]) * (u[3] - u[1]) - enNotas));
   E.indic.replaceChildren(`Ocupación ${pct} %`, avisos ? E.h("span", { class: "ev-mal" }, ` · ${avisos} aviso${avisos > 1 ? "s" : ""}`) : E.h("span", { class: "ev-bien" }, " · todo cabe"));
 }
 
