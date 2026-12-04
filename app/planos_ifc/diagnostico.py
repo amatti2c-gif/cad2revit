@@ -52,6 +52,18 @@ def _r(punto, nivel, titulo, estado, detalle, ejemplos=None, requerido=False):
             "ejemplos": ejemplos or [], "requerido": requerido}
 
 
+def _de_clases(f, clases) -> list:
+    """Elementos de esas clases (con sus subclases), saltando las que no existen en el esquema del archivo (p. ej.
+    IfcSanitaryTerminal o IfcGeographicElement son de IFC4: en un IFC2X3 by_type las rechaza con error)."""
+    out = []
+    for c in clases:
+        try:
+            out += f.by_type(c)
+        except RuntimeError:
+            pass
+    return out
+
+
 def _pl(n: int, uno: str, varios: str) -> str:
     return f"{n} {uno if n == 1 else varios}"
 
@@ -76,7 +88,7 @@ def origen_modelo(f) -> dict:
 def diagnosticar(f, cj: dict, est: list, convertido_desde: str | None = None) -> dict:
     """f: IFC abierto (en metros); cj: cajas por GlobalId; est: estructuras detectadas (motor.estructuras)."""
     out = []
-    estruct = list({e.id(): e for c in ESTRUCTURALES for e in f.by_type(c)}.values())      # con sus subclases
+    estruct = list({e.id(): e for e in _de_clases(f, ESTRUCTURALES)}.values())      # con sus subclases
     proxies = f.by_type("IfcBuildingElementProxy")
     columnas = f.by_type("IfcColumn")
 
@@ -85,7 +97,7 @@ def diagnosticar(f, cj: dict, est: list, convertido_desde: str | None = None) ->
                   f"El archivo es {f.schema}." + ("" if f.schema in ("IFC4", "IFC2X3") else " La app está probada con IFC4."), requerido=True))
     out.append(_r("1.2", 1, "Unidades", "ok",
                   f"Unidades del archivo: {convertido_desde}; la app lo convirtió a metros." if convertido_desde else "El archivo está en metros."))
-    otros = [e for c in NO_ESTRUCTURAL for e in f.by_type(c)]
+    otros = _de_clases(f, NO_ESTRUCTURAL)
     out.append(_r("1.3", 1, "Solo elementos estructurales",
                   "ok" if not otros else "aviso",
                   "No hay elementos de otras disciplinas." if not otros else
