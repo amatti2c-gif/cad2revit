@@ -1065,22 +1065,24 @@
         <div class="panel"><div class="panel-tit"><span>Anotaciones (todas las vistas)</span></div>
           <p class="tenue">Cada vista puede cambiarlas en su fila (⚙).</p>
           <div id="pifc-opciones" class="pifc-opciones"></div>
-          <div class="panel-tit" style="margin-top:14px"><span>Agregar vista</span></div>
-          <div class="sap-form pifc-form">
-            <label>Lámina <select id="pifc-n-lamina"></select></label>
-            <label>Tipo <select id="pifc-n-tipo">
-              <option value="planta">Planta de nivel</option><option value="elevacion">Elevación</option>
-              <option value="corte">Corte / elevación de eje</option><option value="3d">Vista 3D</option>
-              <option value="detalle_planta">Detalle en planta</option><option value="detalle_seccion">Detalle en sección</option>
-              <option value="armadura">Detalle de armaduras (pestaña 7)</option>
-              <option value="bonsai">Vista de Bonsai (del IFC)</option></select></label>
-            <div id="pifc-n-campos" class="sap-form"></div>
-            <label>Nombre <input id="pifc-n-nombre" placeholder="automático"></label>
-            <label>Escala 1: <input id="pifc-n-escala" type="number" min="1" step="1" placeholder="automática"></label>
-          </div>
-          <div class="fila-sap"><button class="sec" id="btn-pifc-previa">Vista previa</button>
-            <button class="pri" id="btn-pifc-agregar">+ Agregar a la lámina</button></div>
         </div>
+      </div>
+      <div class="panel" id="pifc-agregar-panel"><div class="panel-tit"><span>Agregar vista a una lámina</span></div>
+        <p class="tenue">Plantas de cualquier nivel, elevaciones, cortes por eje (pórticos), vistas 3D, detalles en planta o en sección de un elemento (zapata, placa base…) y detalles de armaduras. La app crea la vista desde el modelo: no hacen falta cámaras de Bonsai.</p>
+            <div class="sap-form pifc-form">
+              <label>Lámina <select id="pifc-n-lamina"></select></label>
+              <label>Tipo <select id="pifc-n-tipo">
+                <option value="planta">Planta de nivel</option><option value="elevacion">Elevación</option>
+                <option value="corte">Corte / elevación de eje</option><option value="3d">Vista 3D</option>
+                <option value="detalle_planta">Detalle en planta</option><option value="detalle_seccion">Detalle en sección</option>
+                <option value="armadura">Detalle de armaduras (pestaña 7)</option>
+                <option value="bonsai">Vista de Bonsai (del IFC)</option></select></label>
+              <div id="pifc-n-campos" class="sap-form"></div>
+              <label>Nombre <input id="pifc-n-nombre" placeholder="automático"></label>
+              <label>Escala 1: <input id="pifc-n-escala" type="number" min="1" step="1" placeholder="automática"></label>
+            </div>
+            <div class="fila-sap"><button class="sec" id="btn-pifc-previa">Vista previa</button>
+              <button class="pri" id="btn-pifc-agregar">+ Agregar a la lámina</button></div>
       </div>
       <div class="panel"><div class="panel-tit"><span>Láminas A1</span>
           <span class="acciones"><button class="sec" id="btn-pifc-lamina">+ Lámina</button>

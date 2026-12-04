@@ -5432,6 +5432,9 @@ function pifcLaminas() {
         h("input", { class: "num", value: la.numero || "", onchange: ev => { la.numero = ev.target.value; pifcGuardar(); pifcCampos(); } }),
         h("input", { class: "tit", value: la.titulo || "", onchange: ev => { la.titulo = ev.target.value; pifcGuardar(); pifcCampos(); } }),
         h("label", { class: "tenue" }, h("input", { type: "checkbox", checked: !!la.sin_notas, onchange: ev => { la.sin_notas = ev.target.checked; pifcGuardar(); } }), " sin notas generales"),
+        h("button", { class: "sec", title: "Agregar una vista a esta lámina (planta, elevación, corte por eje, 3D, detalle, armaduras)",
+          onclick: () => { pifcCampos(); $("#pifc-n-lamina").value = i; $("#pifc-agregar-panel").scrollIntoView({ behavior: "smooth", block: "center" });
+            $("#pifc-n-tipo").focus(); } }, "+ Vista"),
         h("button", { class: "sec", title: "Ver la hoja a escala real, mover las vistas y cambiar sus escalas", onclick: () => pifcEditor(i) }, "✎ Editor"),
         h("button", { class: "pri", onclick: () => pifcGenerar([i]) }, "▶ Generar"),
         hecha ? h("img", { class: "pifc-mini", src: png, alt: `Lámina ${la.numero}`, onclick: () => {
