@@ -16,7 +16,8 @@ let E = null;            // estado del editor abierto
 export async function abrir(ctx) {
   cerrar(false);
   const raiz = document.getElementById("pifc-editor");
-  E = { ...ctx, raiz, sel: null, datos: null, vb: null, tPoll: null, previas: {}, version: Date.now(), panel: "lamina", reacomodar: null };
+  E = { ...ctx, raiz, sel: null, datos: null, vb: null, tPoll: null, previas: {}, version: Date.now(), reacomodar: null,
+    panel: (ctx.cfg().laminas[ctx.i]?.vistas || []).length ? "lamina" : "nav" };
   raiz.classList.remove("oculto");
   document.body.classList.add("sin-scroll");
   armarInterfaz();
@@ -126,7 +127,8 @@ function panelIzq() {
   const { h } = E;
   const pest = (id, txt) => h("button", { class: "ev-pest" + (E.panel === id ? " activa" : ""), onclick: () => { E.panel = id; panelIzq(); } }, txt);
   const cuerpo = E.panel === "lamina" ? listaLamina() : navegador();
-  E.izq.replaceChildren(h("div", { class: "ev-pests" }, pest("lamina", "En la lámina"), pest("nav", "Navegador")), cuerpo);
+  E.izq.replaceChildren(h("div", { class: "ev-pests" }, pest("lamina", `En la lámina (${E.datos?.vistas?.length ?? 0})`),
+    pest("nav", "+ Agregar vistas")), cuerpo);
 }
 
 function listaLamina() {
@@ -137,7 +139,7 @@ function listaLamina() {
       h("span", { class: "ev-nom" }, v.nombre, v.en_otras?.length ? h("span", { class: "ev-mini tenue" }, ` · también en ${v.en_otras.join(", ")}`) : null),
       h("span", { class: "ev-esc" }, v.sin_escala ? "S/E" : `1:${v.escala}`),
       h("button", { class: "ev-x", title: "Quitar la vista de la lámina (tecla Supr)", onclick: ev => { ev.stopPropagation(); intentarE(() => quitar(v)); } }, "✕"))),
-    E.datos.vistas.length ? null : h("p", { class: "tenue" }, "Sin vistas: agrégalas desde el navegador de proyecto."),
+    E.datos.vistas.length ? null : h("p", { class: "tenue" }, "Sin vistas: agrégalas en «+ Agregar vistas»."),
     h("p", { class: "tenue" }, "Arrastra las vistas sobre la hoja (Alt: sin ajuste a guías). Rueda: zoom; arrastrar el fondo: mover la hoja; " +
       "flechas: mover 1 mm (Mayús: 10 mm); doble clic: ver a tamaño real. Con la vista elegida, las manijas naranjas recortan la región del modelo."));
 }
@@ -157,7 +159,9 @@ function catalogo() {
     g.grupos.push(["Elevaciones", ["S", "E", "N", "O"].map(d => ({ tipo: "elevacion", zona: zn, direccion: d, nombre: `ELEVACIÓN ${dir[d]} ${zn}`, escala: 100 }))]);
     const tags = [...new Set((inf.ejes || []).filter(e => dentro(e, z)).map(e => e.tag))];
     g.grupos.push(["Cortes por eje", tags.map(t => ({ tipo: "corte", zona: zn, eje: t, nombre: `CORTE EJE ${t} ${zn}`, escala: 100 }))]);
-    g.grupos.push(["Vista 3D", [{ tipo: "3d", zona: zn, nombre: `VISTA 3D ${zn}`, escala: 200 }]]);
+    const esq = { SO: "SUROESTE", SE: "SURESTE", NE: "NORESTE", NO: "NOROESTE" };
+    g.grupos.push(["Vistas 3D", Object.entries(esq).map(([d, t]) => ({ tipo: "3d", zona: zn, ...(d === "SO" ? {} : { direccion: d }),
+      nombre: d === "SO" ? `VISTA 3D ${zn}` : `VISTA 3D ${t} ${zn}`, escala: 200 }))]);
     const cams = (inf.camaras || []).filter(c => (c.nombre || "").endsWith(zn));
     if (cams.length) g.grupos.push(["Cámaras de Bonsai", cams.map(c => ({ tipo: "bonsai", camara: c.nombre, nombre: c.nombre,
       escala: +String(c.escala || "1:100").split(":").pop() || 100 }))]);
@@ -182,7 +186,8 @@ function navegador() {
   const cat = catalogo();
   if (!cat.length) return h("p", { class: "tenue" }, "Sube un IFC para ver sus vistas.");
   return h("div", { class: "ev-nav" },
-    h("p", { class: "tenue" }, "Arrastra una vista a la hoja o usa «+». ✓: ya está en esta lámina."),
+    aMedida(),
+    h("p", { class: "tenue" }, "O elige una vista ya armada: arrástrala a la hoja o usa «+». ✓: ya está en esta lámina."),
     ...cat.map((z, zi) => h("details", { open: zi === 0 || null }, h("summary", {}, z.titulo),
       ...z.grupos.filter(([, vs]) => vs.length).map(([t, vs]) => h("details", { class: "ev-sub" }, h("summary", {}, `${t} (${vs.length})`),
         ...vs.map(v => {
@@ -194,6 +199,103 @@ function navegador() {
           it.addEventListener("dragstart", ev => { ev.dataTransfer.setData("application/x-vista", JSON.stringify(v)); ev.dataTransfer.effectAllowed = "copy"; });
           return it;
         }))))));
+}
+
+// ------------------------------------------------------------------ parámetros de una vista (agregar a medida y editar)
+const DIRS_ELEV = [["S", "Sur (mirando al norte)"], ["N", "Norte (mirando al sur)"], ["E", "Este (mirando al oeste)"], ["O", "Oeste (mirando al este)"]];
+const DIRS_3D = [["SO", "suroeste"], ["SE", "sureste"], ["NE", "noreste"], ["NO", "noroeste"]];
+const TIPOS = [["planta", "Planta de nivel"], ["elevacion", "Elevación"], ["corte", "Corte por eje (pórtico)"], ["3d", "Vista 3D"],
+  ["detalle_planta", "Detalle en planta"], ["detalle_seccion", "Detalle en sección"], ["armadura", "Armaduras de fundación"], ["bonsai", "Cámara de Bonsai"]];
+
+// campos de los parámetros de la vista v (se modifican en v); cambio() tras cada cambio
+function camposVista(v, cambio) {
+  const { h } = E;
+  const inf = E.info() || {};
+  const sel = (et, k, ops, def) => h("label", {}, et, h("select", { onchange: ev => { v[k] = ev.target.value; cambio(k); } },
+    ...ops.map(([x, t]) => h("option", { value: x, selected: String(v[k] ?? def ?? "") === String(x) }, t))));
+  const num = (et, k, ph) => h("label", {}, et, h("input", { type: "number", step: "any", style: "width:70px", placeholder: ph, value: v[k] ?? "",
+    onchange: ev => { if (ev.target.value === "") delete v[k]; else v[k] = +ev.target.value; cambio(k); } }));
+  const zonas = (inf.zonas || []).map(z => [z.nombre, z.nombre]);
+  const c = [];
+  if (["planta", "elevacion", "corte", "3d"].includes(v.tipo) && zonas.length) c.push(sel("Estructura", "zona", zonas, zonas[0][0]));
+  if (v.tipo === "planta") {
+    c.push(sel("Nivel", "nivel", (inf.niveles || []).map(n => [n.nombre, `${n.nombre} (${n.z >= 0 ? "+" : ""}${n.z.toFixed(2)})`])));
+    c.push(num("Corte sobre el nivel (m)", "corte", "1.0"), num("Profundidad visible (m)", "profundidad", "hasta abajo"));
+  }
+  if (v.tipo === "elevacion") c.push(sel("Lado", "direccion", DIRS_ELEV, "S"));
+  if (v.tipo === "corte") {
+    const tags = [...new Set((inf.ejes || []).map(x => x.tag))];
+    c.push(sel("Eje", "eje", tags.map(t => [t, t])), sel("Sentido", "sentido", [["+", "normal"], ["-", "invertido"]], "+"),
+      num("Profundidad visible (m)", "profundidad", "3.0"));
+  }
+  if (v.tipo === "3d") c.push(sel("Desde", "direccion", DIRS_3D, "SO"));
+  if (v.tipo.startsWith("detalle")) {
+    c.push(sel("Elemento", "elemento", (inf.detalle || []).map(d => [d.guid,
+      `${d.zona ? d.zona + " · " : ""}${d.clase.replace("Ifc", "")}: ${d.nombre}`])));
+    c.push(num("Margen (m)", "margen", "0.25"));
+    if (v.tipo === "detalle_seccion") c.push(sel("Corte paralelo a", "direccion", [["X", "X"], ["Y", "Y"]], "X"));
+  }
+  if (v.tipo === "armadura") c.push((E.armaduras() || []).length ? sel("Sección", "fuente", E.armaduras().map(a => [a.fuente, a.nombre]))
+    : h("p", { class: "tenue" }, "No hay fundaciones analizadas."));
+  if (v.tipo === "bonsai") c.push(sel("Cámara", "camara", (inf.camaras || []).map(k => [k.nombre, k.nombre])));
+  if (["planta", "elevacion", "corte", "3d"].includes(v.tipo)) c.push(num("Margen alrededor (m)", "margen", "2.0"));
+  return c;
+}
+
+// completa los valores por defecto de los selects (los que se ven elegidos) y el nombre automático
+function completarVista(v) {
+  const inf = E.info() || {};
+  const z0 = (inf.zonas || [])[0]?.nombre;
+  if (["planta", "elevacion", "corte", "3d"].includes(v.tipo) && !v.zona && z0) v.zona = z0;
+  if (v.tipo === "planta" && !v.nivel) v.nivel = (inf.niveles || [])[0]?.nombre;
+  if (v.tipo === "elevacion" && !v.direccion) v.direccion = "S";
+  if (v.tipo === "corte" && !v.eje) v.eje = (inf.ejes || [])[0]?.tag;
+  if (v.tipo.startsWith("detalle") && !v.elemento) v.elemento = (inf.detalle || [])[0]?.guid;
+  if (v.tipo === "armadura" && !v.fuente) { const a = (E.armaduras() || [])[0]; if (a) { v.fuente = a.fuente; v.elemento = a.elemento; } }
+  if (v.tipo === "bonsai" && !v.camara) v.camara = (inf.camaras || [])[0]?.nombre;
+  if (v.tipo === "armadura") { const a = (E.armaduras() || []).find(x => x.fuente === v.fuente); if (a) v.elemento = a.elemento; }
+  if (!E.nuevaNombreFijo) v.nombre = nombreAuto(v);
+  if (!E.nuevaEscalaFija) v.escala = v.tipo.startsWith("detalle") || v.tipo === "armadura" ? 10 : v.tipo === "3d" ? 200 : 100;
+  return v;
+}
+
+// nombre automático de una vista según lo que muestra
+function nombreAuto(v) {
+  const inf = E.info() || {};
+  const dir = { S: "SUR", N: "NORTE", E: "ESTE", O: "OESTE" }, esq = { SE: "SURESTE", NE: "NORESTE", NO: "NOROESTE" };
+  const det = (inf.detalle || []).find(d => d.guid === v.elemento);
+  const zn = v.zona ? ` ${v.zona}` : "";
+  const auto = {
+    planta: `PLANTA ${v.nivel || ""}${zn}`, elevacion: `ELEVACIÓN ${dir[v.direccion] || ""}${zn}`, corte: `CORTE EJE ${v.eje || ""}${zn}`,
+    "3d": `VISTA 3D ${esq[v.direccion] ? esq[v.direccion] + " " : ""}${(v.zona || "").trim()}`,
+    detalle_planta: `DETALLE ${det?.nombre || ""} (PLANTA)`, detalle_seccion: `DETALLE ${det?.nombre || ""} (SECCIÓN)`,
+    armadura: `DETALLE ARMADURAS ${((E.armaduras() || []).find(a => a.fuente === v.fuente)?.nombre || "").split(" · ").pop()}`,
+    bonsai: v.camara || "" }[v.tipo];
+  return (auto || "").trim().toUpperCase();
+}
+
+// formulario «Vista a medida»: cualquier tipo con sus parámetros, directo a la hoja
+function aMedida() {
+  const { h } = E;
+  const inf = E.info() || {};
+  if (!E.nueva) { E.nueva = completarVista({ tipo: "planta" }); E.nuevaNombreFijo = false; E.nuevaEscalaFija = false; }
+  const v = E.nueva;
+  const tipos = TIPOS.filter(([t]) => t !== "bonsai" || (inf.camaras || []).length).filter(([t]) => t !== "armadura" || (E.armaduras() || []).length);
+  const rehacer = () => { completarVista(v); panelIzq(); };
+  const caja = h("details", { class: "ev-medida", open: true }, h("summary", {}, "Vista a medida"),
+    h("div", { class: "ev-form" },
+      h("label", {}, "Tipo", h("select", { onchange: ev => {
+        E.nueva = completarVista({ tipo: ev.target.value }); E.nuevaNombreFijo = false; E.nuevaEscalaFija = false; panelIzq(); } },
+        ...tipos.map(([t, txt]) => h("option", { value: t, selected: v.tipo === t }, txt)))),
+      ...camposVista(v, rehacer),
+      h("label", {}, "Nombre", h("input", { value: v.nombre || "", onchange: ev => { v.nombre = ev.target.value.trim(); E.nuevaNombreFijo = !!v.nombre; if (!v.nombre) rehacer(); } })),
+      h("label", {}, "Escala 1:", h("select", { onchange: ev => { v.escala = +ev.target.value; E.nuevaEscalaFija = true; } },
+        ...[...new Set([...ESCALAS, v.escala])].sort((a, b) => a - b).map(s => h("option", { value: s, selected: s === v.escala }, String(s))))),
+      h("button", { class: "pri", title: "Se dibuja en un espacio libre de la hoja; luego puedes moverla, recortarla o cambiar su escala",
+        onclick: () => intentarE(async () => {
+          const nueva = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined && x !== ""));
+          await agregar(nueva); E.nueva = null; E.panel = "lamina"; panelIzq(); }) }, "+ Agregar a la hoja")));
+  return caja;
 }
 
 async function agregar(v, pos = null) {
@@ -275,6 +377,16 @@ function propiedades() {
       ...opciones.map(s => h("option", { value: s, selected: s === v.escala }, String(s))))),
     v.sin_escala ? h("p", { class: "tenue" }, "Vista 3D: en la lámina va «sin escala», pero la escala define su tamaño.") : null,
     h("div", { class: "ev-fila" }, num("X (mm)", g.x, x => mover(v, x, g.y)), num("Y (mm)", g.y, y => mover(v, g.x, y))),
+    ...(() => {
+      const cv = lam().vistas[v.k];
+      if (!cv || cv.tipo === "armadura") return [];
+      const auto = nombreAuto(cv), propio = (cv.nombre || "").trim().toUpperCase() !== auto;
+      const cs = camposVista(cv, () => intentarE(async () => {
+        if (!propio) { cv.nombre = nombreAuto(cv); v.nombre = cv.nombre; }       // el nombre automático sigue a la vista
+        await redibujar(v); panelIzq(); propiedades();
+      }));
+      return cs.length ? [h("div", { class: "ev-sub-t" }, "Qué muestra la vista"), h("div", { class: "ev-form" }, ...cs)] : [];
+    })(),
     h("p", { class: "tenue" }, `Tamaño en el papel: ${g.w.toFixed(0)} × ${g.h.toFixed(0)} mm`),
     sugerida ? h("p", { class: "tenue" }, `Sola en la hoja cabe hasta 1:${sugerida}.`) : null,
     v.aviso ? h("p", { class: "ev-mal" }, "⚠ " + v.aviso) : (v.listo ? h("p", { class: "ev-bien" }, "✓ Cabe sin tocar nada") : null),
@@ -305,6 +417,14 @@ async function mover(v, x, y, guardar = true) {
   lam().vistas[v.k].pos = { x, y };
   pintar();
   if (guardar) await E.guardar();
+}
+
+async function redibujar(v) {
+  // cambió un parámetro (nivel, corte, eje, lado…): se vuelve a dibujar en el mismo lugar
+  await E.guardar();
+  E.previas[v.k] = { ...geo(v), pendiente: true, escalaVieja: v.escala };
+  pintar();
+  await preparar();
 }
 
 async function renombrar(v, nombre) {
