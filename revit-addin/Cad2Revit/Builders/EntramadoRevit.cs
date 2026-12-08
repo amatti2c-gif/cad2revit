@@ -157,6 +157,45 @@ namespace Cad2Revit
                 alto = Mt(w.get_Parameter(BuiltInParameter.WALL_USER_HEIGHT_PARAM)?.AsDouble() ?? 0);
             if (alto < 0.3) throw new Exception($"altura del muro {alto:0.00} m");
 
+            // restos de entramados anteriores dentro de este muro que no llevan su marca: piezas importadas
+            // desde la app, o de muros que ya no existen (p. ej. pies derechos que quedaron en un vano)
+            {
+                double ax0 = Mt(linea.GetEndPoint(0).X), ay0 = Mt(linea.GetEndPoint(0).Y);
+                double ax1 = Mt(linea.GetEndPoint(1).X), ay1 = Mt(linea.GetEndPoint(1).Y);
+                double lL = Math.Sqrt(Math.Pow(ax1 - ax0, 2) + Math.Pow(ay1 - ay0, 2));
+                double vx = (ax1 - ax0) / lL, vy = (ay1 - ay0) / lL, semi = Mt(w.Width) / 2 + 0.02;
+                var catsE = new ElementMulticategoryFilter(new List<BuiltInCategory>
+                    { BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_StructuralFraming });
+                var restos = new List<ElementId>();
+                foreach (var e in new FilteredElementCollector(_doc).WhereElementIsNotElementType().WherePasses(catsE))
+                {
+                    var c = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "";
+                    bool ajeno;
+                    if (c.StartsWith(Marca + "entramado")) ajeno = true;
+                    else if (c.StartsWith(MarcaEntramadoRevit))
+                    {
+                        var partes = c.Substring(MarcaEntramadoRevit.Length).Split(' ');
+                        ajeno = !(long.TryParse(partes[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long idm)
+                                  && _doc.GetElement(new ElementId(idm)) is Wall);
+                    }
+                    else continue;
+                    if (!ajeno) continue;
+                    var bbE = e.get_BoundingBox(null);
+                    if (bbE == null) continue;
+                    var q = (bbE.Min + bbE.Max) / 2;
+                    double t = (Mt(q.X) - ax0) * vx + (Mt(q.Y) - ay0) * vy;
+                    double d = Math.Abs((Mt(q.X) - ax0) * vy - (Mt(q.Y) - ay0) * vx);
+                    double z = Mt(q.Z);
+                    if (d <= semi && t > 0.05 && t < lL - 0.05 && z > zBase - 0.05 && z < zBase + alto + 0.05)
+                        restos.Add(e.Id);
+                }
+                if (restos.Count > 0)
+                {
+                    _doc.Delete(restos);
+                    _inf.Advertencia($"Muro {w.Id}: se borraron {restos.Count} pieza(s) de un entramado anterior que no era de este muro (importado o de un muro que ya no existe)");
+                }
+            }
+
             // espesor de las piezas: el del núcleo estructural del muro (si no se fijó otro)
             var conf = new ConfEntramado
             {
@@ -248,7 +287,7 @@ namespace Cad2Revit
                         double tc = Math.Abs(den) > 1e-9
                             ? tq - ((Mt(pe.X) - a[0]) * uy - (Mt(pe.Y) - a[1]) * ux) / den * (cx * ux + cy * uy)
                             : tq;
-                        if (tc > 0.02 && tc < largo - 0.02) encuentros.Add(tc);
+                        if (tc > 0.02 && tc < largo - 0.02 && !encuentros.Any(x => Math.Abs(x - tc) < 0.05)) encuentros.Add(tc);
                     }
                 }
             }
