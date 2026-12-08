@@ -102,6 +102,7 @@ namespace Cad2Revit
             // intermedios cada «SeparacionPies» desde el inicio y el último espacio con lo que quede; si ese espacio
             // queda muy chico (menos de 15 cm entre centros), no se pone el intermedio: queda solo el de borde
             const double MinUltimo = 0.15;
+            const double MinCercano = 0.20;
             for (double t = s0 + c.SeparacionPies; t < s1 - bb / 2 - MinUltimo + Tol; t += c.SeparacionPies)
                 verticales.Add(new Vertical { T = t, Z0 = zb, Z1 = ZtEn(t), Rol = "pie_derecho" });
 
@@ -147,6 +148,14 @@ namespace Cad2Revit
                     Horizontal(v.T0, v.T1, v.ZSup + bb / 2, "dintel");
                     if (!v.Puerta) Horizontal(v.T0, v.T1, v.ZInf - bb / 2, "alfeizar");
                 }
+            }
+
+            // pie derecho de la modulación muy pegado a uno obligado (jamba, encuentro, esquina o borde): sobra; se quita
+            // si quedan a menos de 20 cm entre ejes (evita grupos de 3-4 pies derechos juntos junto a vanos y encuentros)
+            {
+                var fijos = new HashSet<string> { "pie_borde", "pie_encuentro", "pie_esquina", "jamba" };
+                var obligados = verticales.Where(x => fijos.Contains(x.Rol)).Select(x => x.T).ToList();
+                verticales.RemoveAll(x => x.Rol == "pie_derecho" && obligados.Any(t => Math.Abs(t - x.T) < MinCercano - Tol));
             }
 
             // ninguna pieza dentro de un vano: con vanos que se cruzan (una puerta y un elemento que atraviesa el muro),
