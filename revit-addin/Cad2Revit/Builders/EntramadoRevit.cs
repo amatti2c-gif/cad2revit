@@ -423,7 +423,8 @@ namespace Cad2Revit
             }
             double zTope = perfil.Count >= 2 ? perfil.Max(x => x.z) : zBase + alto;
             var obs = ObstaculosEnMuro(w, a, ux, uy, largo, zBase, zTope, PerfilEn);
-            vanos.AddRange(obs.Vanos);
+            // (los elementos que atraviesan el muro —perfiles, costaneras— no son vanos: no llevan jambas ni dinteles;
+            // las piezas que chocan con ellos se cortan a su paso, más abajo)
             // tope del entramado: bajo las vigas que corren dentro del muro en su parte alta (horizontales o inclinadas)
             Func<double, double> topeEn = t =>
             {
@@ -460,7 +461,7 @@ namespace Cad2Revit
                              string.Join(", ", tramos.Select(tr => $"{tr.s0:0.00}–{tr.s1:0.00} m")) +
                              $" (pies derechos cada {conf.SeparacionPies * 100:0} cm desde el inicio de cada tramo)");
             // vanos que quedan detrás de un pilar o del borde del muro: la jamba queda en la cara del pilar/borde
-            int nPropios = vanos.Count - obs.Vanos.Count;
+            int nPropios = vanos.Count;
             foreach (var v in vanos.Take(nPropios))
             {
                 bool libre = tramos.Any(tr => v.T0 >= tr.s0 + conf.B - 0.005 && v.T1 <= tr.s1 - conf.B + 0.005);
@@ -572,6 +573,47 @@ namespace Cad2Revit
                 }
                 _inf.Advertencia($"Muro {w.Id}: {obs.Diagonales.Count} diagonal(es) en el plano del muro: se cortaron {cortadas} pieza(s) a su paso");
             }
+            // elementos que atraviesan el muro: el entramado mantiene su modulación y solo se cortan las piezas que
+            // chocan con ellos (con 5 mm de holgura); no se agregan jambas ni dinteles alrededor de cada perfil
+            if (obs.Vanos.Count > 0)
+            {
+                const double g = 0.005;
+                int cortadasO = 0;
+                double T(double[] q) => (q[0] - a[0]) * ux + (q[1] - a[1]) * uy;
+                double[] P(double t, double z) => new[] { a[0] + ux * t, a[1] + uy * t, z };
+                foreach (var ob in obs.Vanos)
+                {
+                    var nuevas = new List<PiezaDef>();
+                    foreach (var p in piezas)
+                    {
+                        double ti = T(p.Inicio), tf = T(p.Fin), zi = p.Inicio[2], zf = p.Fin[2];
+                        PiezaDef Copia(double[] i, double[] f, string rol) => new PiezaDef { Rol = rol, Inicio = i, Fin = f, Ancho = p.Ancho, Profundidad = p.Profundidad };
+                        if (Math.Abs(tf - ti) < 1e-4)
+                        {
+                            double z0 = Math.Min(zi, zf), z1 = Math.Max(zi, zf);
+                            bool choca = ti + conf.B / 2 > ob.T0 - g && ti - conf.B / 2 < ob.T1 + g && z1 > ob.ZInf - g && z0 < ob.ZSup + g;
+                            if (!choca) { nuevas.Add(p); continue; }
+                            cortadasO++;
+                            string rol = p.Rol == "pie_derecho" ? "pie_derecho_corto" : p.Rol;
+                            if (ob.ZInf - g - z0 > 0.05) nuevas.Add(Copia(P(ti, z0), P(ti, ob.ZInf - g), rol));
+                            if (z1 - (ob.ZSup + g) > 0.05) nuevas.Add(Copia(P(ti, ob.ZSup + g), P(ti, z1), rol));
+                        }
+                        else if (Math.Abs(zf - zi) < 1e-4)
+                        {
+                            double t0 = Math.Min(ti, tf), t1 = Math.Max(ti, tf);
+                            bool choca = zi + conf.B / 2 > ob.ZInf - g && zi - conf.B / 2 < ob.ZSup + g && t1 > ob.T0 - g && t0 < ob.T1 + g;
+                            if (!choca) { nuevas.Add(p); continue; }
+                            cortadasO++;
+                            if (ob.T0 - g - t0 > 0.05) nuevas.Add(Copia(P(t0, zi), P(ob.T0 - g, zi), p.Rol));
+                            if (t1 - (ob.T1 + g) > 0.05) nuevas.Add(Copia(P(ob.T1 + g, zi), P(t1, zi), p.Rol));
+                        }
+                        else nuevas.Add(p);
+                    }
+                    piezas = nuevas;
+                }
+                if (cortadasO > 0)
+                    _inf.Advertencia($"Muro {w.Id}: se cortaron {cortadasO} pieza(s) al paso de los elementos que atraviesan el muro");
+            }
             // revisión final: ninguna pieza puede pasar por un vano (puerta, ventana o abertura)
             // (un vano que llega al borde superior se revisa solo hasta bajo la solera superior y su dintel)
             double sol = conf.Soleras ? conf.B : 0;
@@ -586,7 +628,7 @@ namespace Cad2Revit
             int quitadas = piezas.RemoveAll(p => !marco.Contains(p.Rol) && revisar.Any(v => Invade(p, v, a, ux, uy, conf.B)));
             if (quitadas > 0)
                 _inf.Advertencia($"Muro {w.Id}: se quitaron {quitadas} pieza(s) que pasaban por un vano");
-            var vanosLeidos = vanos.Count - obs.Vanos.Count;
+            var vanosLeidos = vanos.Count;
             _inf.Advertencia($"Muro {w.Id}: {vanosLeidos} vano(s) leídos" + (vanosLeidos > 0 ? ": " + string.Join("; ",
                 vanos.Take(vanosLeidos).Select(v => $"{v.T0:0.00}-{v.T1:0.00} m, z {v.ZInf - zBase:0.00}-{v.ZSup - zBase:0.00} m")) : ""));
             // piezas repetidas: vanos que coinciden (p. ej. un elemento que atraviesa el muro justo donde hay una ventana)
