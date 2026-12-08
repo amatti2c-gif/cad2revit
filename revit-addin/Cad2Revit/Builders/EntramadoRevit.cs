@@ -81,7 +81,7 @@ namespace Cad2Revit
         /// tiene, las del núcleo del tipo; si no, todo el muro). Devuelve el desplazamiento (m) del centro del núcleo
         /// respecto de la línea de ubicación del muro, en la dirección de w.Orientation (hacia el exterior), y el
         /// espesor de las piezas (hConf si se fijó; si no, el de las capas estructurales).</summary>
-        private static (double desp, double grosor) NucleoMuro(Wall o, double hConf)
+        private static (double desp, double grosor, double despCentro) NucleoMuro(Wall o, double hConf)
         {
             double W = Mt(o.Width), c0 = 0, c1 = W, est = 0;
             var cs = o.WallType?.GetCompoundStructure();
@@ -110,13 +110,30 @@ namespace Cad2Revit
                 _ => W / 2,                // eje del muro
             };
             double grosor = hConf > 0 ? hConf : est > 0 ? est : Math.Min(W, 0.14);
-            return (dLoc - (c0 + c1) / 2, grosor);
+            return (dLoc - (c0 + c1) / 2, grosor, dLoc - W / 2);
+        }
+
+        /// <summary>Si un punto (pies) está dentro de la planta de un muro recto (todo su espesor, entre sus extremos ±ext m).</summary>
+        private static bool EnMuro(Wall o, XYZ q, double ext)
+        {
+            if (!(o.Location is LocationCurve lc) || !(lc.Curve is Line l)) return false;
+            var (_, _, dc) = NucleoMuro(o, 0);
+            XYZ or = o.Orientation;
+            double hn = Math.Sqrt(or.X * or.X + or.Y * or.Y);
+            if (hn < 1e-9) return false;
+            double x0 = Mt(l.GetEndPoint(0).X) + or.X / hn * dc, y0 = Mt(l.GetEndPoint(0).Y) + or.Y / hn * dc;
+            double x1 = Mt(l.GetEndPoint(1).X) + or.X / hn * dc, y1 = Mt(l.GetEndPoint(1).Y) + or.Y / hn * dc;
+            double L = Math.Sqrt(Math.Pow(x1 - x0, 2) + Math.Pow(y1 - y0, 2));
+            if (L < 1e-6) return false;
+            double ux = (x1 - x0) / L, uy = (y1 - y0) / L;
+            double t = (Mt(q.X) - x0) * ux + (Mt(q.Y) - y0) * uy, d = Math.Abs((Mt(q.X) - x0) * uy - (Mt(q.Y) - y0) * ux);
+            return d <= Mt(o.Width) / 2 + 0.02 && t >= -ext && t <= L + ext;
         }
 
         /// <summary>Eje del entramado de un muro en planta (m): su línea de ubicación llevada al centro del núcleo.</summary>
         private static (double[] a, double[] b, double grosor) EjeEntramado(Wall o, Line l, double hConf)
         {
-            var (desp, grosor) = NucleoMuro(o, hConf);
+            var (desp, grosor, _) = NucleoMuro(o, hConf);
             XYZ or = o.Orientation;
             double hn = Math.Sqrt(or.X * or.X + or.Y * or.Y);
             double dx = hn > 1e-9 ? or.X / hn * desp : 0, dy = hn > 1e-9 ? or.Y / hn * desp : 0;
@@ -157,72 +174,76 @@ namespace Cad2Revit
                 alto = Mt(w.get_Parameter(BuiltInParameter.WALL_USER_HEIGHT_PARAM)?.AsDouble() ?? 0);
             if (alto < 0.3) throw new Exception($"altura del muro {alto:0.00} m");
 
-            // restos de entramados anteriores dentro de este muro que no llevan su marca: piezas importadas
-            // desde la app, o de muros que ya no existen (p. ej. pies derechos que quedaron en un vano)
+            // restos de entramados anteriores en este muro que no son del entramado actual de ningún muro: piezas
+            // importadas desde la app, de muros que ya no existen, o de madera sin la marca de cad2revit (comentario
+            // borrado o cambiado). Si quedaran, se rodearían como «elementos que atraviesan el muro» o cortarían el
+            // muro como pilares, y el entramado nuevo saldría deformado (vanos falsos, esquinas sin resolver)
             {
-                double ax0 = Mt(linea.GetEndPoint(0).X), ay0 = Mt(linea.GetEndPoint(0).Y);
-                double ax1 = Mt(linea.GetEndPoint(1).X), ay1 = Mt(linea.GetEndPoint(1).Y);
-                double lL = Math.Sqrt(Math.Pow(ax1 - ax0, 2) + Math.Pow(ay1 - ay0, 2));
-                double vx = (ax1 - ax0) / lL, vy = (ay1 - ay0) / lL, semi = Mt(w.Width) / 2 + 0.02;
                 double zMaxM = Math.Max(zBase + alto, w.get_BoundingBox(null) is BoundingBoxXYZ bw ? Mt(bw.Max.Z) : 0);   // frontón: hasta la cumbrera
                 var catsE = new ElementMulticategoryFilter(new List<BuiltInCategory>
                     { BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_StructuralFraming });
                 var restos = new List<ElementId>();
                 var sinMarca = new List<string>();
-                foreach (var e in new FilteredElementCollector(_doc).WhereElementIsNotElementType().WherePasses(catsE))
+                var cajaW = w.get_BoundingBox(null);
+                var cercaW = cajaW == null ? null : new BoundingBoxIntersectsFilter(
+                    new Outline(cajaW.Min - new XYZ(1.5, 1.5, 0.5), cajaW.Max + new XYZ(1.5, 1.5, 0.5)));
+                var vecinos = todos.Where(o => o.Id != w.Id).ToList();
+                var col = new FilteredElementCollector(_doc).WhereElementIsNotElementType().WherePasses(catsE);
+                if (cercaW != null) col = col.WherePasses(cercaW);
+                foreach (var e in col)
                 {
                     var c = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "";
-                    bool ajeno;
-                    if (c.StartsWith(Marca + "entramado")) ajeno = true;
+                    bool marcada;
+                    if (c.StartsWith(Marca + "entramado")) marcada = true;
                     else if (c.StartsWith(MarcaEntramadoRevit))
                     {
                         var partes = c.Substring(MarcaEntramadoRevit.Length).Split(' ');
-                        ajeno = !(long.TryParse(partes[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long idm)
-                                  && _doc.GetElement(new ElementId(idm)) is Wall);
+                        if (long.TryParse(partes[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long idm)
+                            && _doc.GetElement(new ElementId(idm)) is Wall) continue;   // entramado vigente de otro muro
+                        marcada = true;
                     }
+                    else if (c.StartsWith("cad2revit-entramado")) continue;            // entramado de piso
                     else
                     {
-                        // sin marca (comentario borrado o cambiado): pieza de madera de entramado que queda entera dentro
-                        // del espesor del muro; las vigas o pilares reales que lo cruzan salen de él y no se tocan
                         var fam = (e as FamilyInstance)?.Symbol?.FamilyName ?? "";
                         bool madera = fam.IndexOf("Lumber", StringComparison.OrdinalIgnoreCase) >= 0
                                       || fam.IndexOf("Madera", StringComparison.OrdinalIgnoreCase) >= 0
                                       || fam == confBase.FamiliaVertical?.Familia || fam == confBase.FamiliaHorizontal?.Familia;
                         if (!madera) continue;
-                        var ptsE = PuntosGeometria(e);
-                        if (ptsE.Count == 0) continue;
-                        bool dentro = ptsE.All(r =>
-                        {
-                            double tr = (Mt(r.X) - ax0) * vx + (Mt(r.Y) - ay0) * vy;
-                            double dr = Math.Abs((Mt(r.X) - ax0) * vy - (Mt(r.Y) - ay0) * vx);
-                            return dr <= semi && tr > -0.02 && tr < lL + 0.02 && Mt(r.Z) > zBase - 0.05 && Mt(r.Z) < zMaxM + 0.05;
-                        });
-                        // un pilar de madera más ancho que un pie derecho (poste real) no se toca
-                        if (e.Category?.Id == new ElementId(BuiltInCategory.OST_StructuralColumns))
-                        {
-                            var ts = ptsE.Select(r => (Mt(r.X) - ax0) * vx + (Mt(r.Y) - ay0) * vy).ToList();
-                            if (ts.Max() - ts.Min() > 0.07) dentro = false;
-                        }
-                        if (dentro) { restos.Add(e.Id); sinMarca.Add(e.Id.ToString()); }
-                        continue;
+                        marcada = false;
                     }
-                    if (!ajeno) continue;
                     var bbE = e.get_BoundingBox(null);
                     if (bbE == null) continue;
-                    var q = (bbE.Min + bbE.Max) / 2;
-                    double t = (Mt(q.X) - ax0) * vx + (Mt(q.Y) - ay0) * vy;
-                    double d = Math.Abs((Mt(q.X) - ax0) * vy - (Mt(q.Y) - ay0) * vx);
-                    double z = Mt(q.Z);
-                    if (d <= semi && t > 0.05 && t < lL - 0.05 && z > zBase - 0.05 && z < zMaxM + 0.05)
-                        restos.Add(e.Id);
+                    var centro = (bbE.Min + bbE.Max) / 2;
+                    double zc = Mt(centro.Z);
+                    // su centro en este muro (incluida la esquina, donde se cruzan los espesores)
+                    if (zc < zBase - 0.05 || zc > zMaxM + 0.05 || !EnMuro(w, centro, 0.3)) continue;
+                    if (!marcada)
+                    {
+                        // sin marca: entera dentro de este muro o de los muros que se le unen (las vigas o pilares
+                        // reales que lo cruzan salen de los muros y no se tocan; tampoco un poste más ancho que un pie derecho)
+                        var pts = PuntosGeometria(e);
+                        if (pts.Count == 0) continue;
+                        if (!pts.All(r => Mt(r.Z) > zBase - 0.05 && Mt(r.Z) < zMaxM + 0.05 &&
+                                          (EnMuro(w, r, 0.02) || vecinos.Any(o => EnMuro(o, r, 0.02))))) continue;
+                        if (e.Category?.Id == new ElementId(BuiltInCategory.OST_StructuralColumns))
+                        {
+                            // lado menor de su sección (medido a lo largo de este muro y en su normal): pie derecho ≤ 6 cm
+                            var dl = linea.Direction;
+                            double hl = Math.Sqrt(dl.X * dl.X + dl.Y * dl.Y), lx = dl.X / hl, ly = dl.Y / hl;
+                            var tl = pts.Select(r => Mt(r.X) * lx + Mt(r.Y) * ly).ToList();
+                            var nl = pts.Select(r => Mt(r.X) * ly - Mt(r.Y) * lx).ToList();
+                            if (Math.Min(tl.Max() - tl.Min(), nl.Max() - nl.Min()) > 0.06) continue;
+                        }
+                        sinMarca.Add(e.Id.ToString());
+                    }
+                    restos.Add(e.Id);
                 }
                 if (restos.Count > 0)
                 {
                     _doc.Delete(restos);
-                    _inf.Advertencia($"Muro {w.Id}: se borraron {restos.Count} pieza(s) de un entramado anterior que no era de este muro (importado o de un muro que ya no existe)");
-                    if (sinMarca.Count > 0)
-                        _inf.Advertencia($"Muro {w.Id}: entre ellas, {sinMarca.Count} pieza(s) de madera sin la marca de cad2revit, enteras dentro del muro: " +
-                                         string.Join(", ", sinMarca));
+                    _inf.Advertencia($"Muro {w.Id}: se borraron {restos.Count} pieza(s) de un entramado anterior que no era el actual de ningún muro" +
+                                     (sinMarca.Count > 0 ? $" ({sinMarca.Count} de madera sin la marca de cad2revit: {string.Join(", ", sinMarca)})" : ""));
                 }
             }
 
@@ -258,6 +279,7 @@ namespace Cad2Revit
             {
                 double r = 0;
                 double? rEsq = null;
+                string quienCorta = "";
                 foreach (var o in todos)
                 {
                     if (o.Id == w.Id || !(o.Location is LocationCurve olc) || !(olc.Curve is Line ol)) continue;
@@ -285,9 +307,14 @@ namespace Cad2Revit
                         rEsq = rEsq == null ? re : Math.Min(rEsq.Value, re);
                         continue;
                     }
-                    r = Math.Max(r, Math.Max(0, (mitad - s * sd) / Math.Abs(k)));
+                    double rv = Math.Max(0, (mitad - s * sd) / Math.Abs(k));
+                    if (rv > r) { r = rv; quienCorta = $"{o.Id}" + (esquina ? " (esquina, el principal es ese muro por ser más largo)" : " (en T)"); }
                 }
                 // si además otro muro lo corta en ese extremo, manda el corte (sin doble pie derecho)
+                if (rEsq != null && r > 1e-9)
+                    _inf.Advertencia($"Muro {w.Id}: un extremo es esquina, pero el muro {quienCorta} también lo corta ahí: termina en su cara, sin doble pie derecho");
+                else if (r > 1e-9)
+                    _inf.Advertencia($"Muro {w.Id}: un extremo llega al muro {quienCorta}: termina en su cara con pie derecho de borde");
                 return rEsq != null && r <= 1e-9 ? (rEsq.Value, true) : (r, false);
             }
             var (r0, doble0) = Recorte(a, -ux, -uy);
