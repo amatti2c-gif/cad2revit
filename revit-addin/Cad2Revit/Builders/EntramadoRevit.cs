@@ -113,6 +113,12 @@ namespace Cad2Revit
             return (dLoc - (c0 + c1) / 2, grosor, dLoc - W / 2);
         }
 
+        private static string Desc(Wall o)
+        {
+            var (_, g, _) = NucleoMuro(o, 0);
+            return $"{o.Id} «{o.WallType?.Name}», {Mt(o.Width) * 1000:0} mm, núcleo {g * 1000:0} mm, largo {Mt((o.Location as LocationCurve)?.Curve?.Length ?? 0):0.00} m";
+        }
+
         /// <summary>Si un punto (pies) está dentro de la planta de un muro recto (todo su espesor, entre sus extremos ±ext m).</summary>
         private static bool EnMuro(Wall o, XYZ q, double ext)
         {
@@ -279,7 +285,7 @@ namespace Cad2Revit
             {
                 double r = 0;
                 double? rEsq = null;
-                string quienCorta = "";
+                string quienCorta = "", conQuien = "";
                 foreach (var o in todos)
                 {
                     if (o.Id == w.Id || !(o.Location is LocationCurve olc) || !(olc.Curve is Line ol)) continue;
@@ -305,14 +311,15 @@ namespace Cad2Revit
                         // hasta la cara exterior del vecino (recorte negativo: se alarga si el muro termina en su eje)
                         double re = (-mitad - s * sd) / Math.Abs(k);
                         rEsq = rEsq == null ? re : Math.Min(rEsq.Value, re);
+                        conQuien = Desc(o);
                         continue;
                     }
                     double rv = Math.Max(0, (mitad - s * sd) / Math.Abs(k));
-                    if (rv > r) { r = rv; quienCorta = $"{o.Id}" + (esquina ? " (esquina, el principal es ese muro por ser más largo)" : " (en T)"); }
+                    if (rv > r) { r = rv; quienCorta = Desc(o) + (esquina ? " (esquina, el principal es ese muro por ser más largo)" : " (en T)"); }
                 }
                 // si además otro muro lo corta en ese extremo, manda el corte (sin doble pie derecho)
                 if (rEsq != null && r > 1e-9)
-                    _inf.Advertencia($"Muro {w.Id}: un extremo es esquina, pero el muro {quienCorta} también lo corta ahí: termina en su cara, sin doble pie derecho");
+                    _inf.Advertencia($"Muro {w.Id}: un extremo es esquina con el muro {conQuien}, pero el muro {quienCorta} también lo corta ahí: termina en su cara, sin doble pie derecho");
                 else if (r > 1e-9)
                     _inf.Advertencia($"Muro {w.Id}: un extremo llega al muro {quienCorta}: termina en su cara con pie derecho de borde");
                 return rEsq != null && r <= 1e-9 ? (rEsq.Value, true) : (r, false);
@@ -473,8 +480,9 @@ namespace Cad2Revit
                     _inf.Advertencia($"Muro {w.Id}: entramado también sobre la viga (a {zSobre - zBase:0.00} m), hasta el borde superior del muro");
             }
             if (obs.Pilares.Count + obs.Vigas.Count + obs.Vanos.Count > 0)
-                _inf.Advertencia($"Muro {w.Id}: entramado ajustado a {obs.Pilares.Count} pilar(es), {obs.Vigas.Count} viga(s) en su parte alta " +
+                _inf.Advertencia($"Muro {w.Id}: entramado ajustado a {obs.Pilares.Count} pilar(es)" + (obs.NombresPilares.Count > 0 ? $" ({string.Join("; ", obs.NombresPilares)})" : "") + $", {obs.Vigas.Count} viga(s) en su parte alta " +
                                  $"y {obs.Vanos.Count} elemento(s) que lo atraviesan" +
+                                 (obs.NombresVanos.Count > 0 ? $" ({string.Join("; ", obs.NombresVanos)})" : "") +
                                  (obs.Ignorados.Count > 0 ? $"; no se consideraron: {string.Join(", ", obs.Ignorados)}" : ""));
             // diagonales: las piezas verticales que cruzan se cortan a ambos lados de la diagonal; las horizontales que
             // la cruzan, también (queda la diagonal libre)
@@ -706,10 +714,19 @@ namespace Cad2Revit
             public List<(double t0, double t1, double z0, double z1)> Vigas = new(); // en la parte alta: cara inferior en t0 y t1
             public List<(double z0, double z1)> CaraSuperior = new();               // de cada viga, en t0 y t1
             public List<(double t0, double t1, double zSup)> Bases = new();         // vigas en la base: el entramado parte sobre ellas
-            public List<VanoMuro> Vanos = new();                                    // el resto: se rodea como un vano
+            public List<VanoMuro> Vanos = new();
+            public List<string> NombresVanos = new();
+            public List<string> NombresPilares = new();                                    // el resto: se rodea como un vano
             // diagonales en el plano del muro: eje (t, z) de extremo a extremo y medio alto vertical de su sección
             public List<(double ta, double za, double tb, double zb, double medio)> Diagonales = new();
             public List<string> Ignorados = new();
+        }
+
+        private static string Nombre(Element e)
+        {
+            var fi = e as FamilyInstance;
+            var com = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString();
+            return $"{e.Id} {fi?.Symbol?.FamilyName} {fi?.Symbol?.Name}" + (string.IsNullOrEmpty(com) ? "" : $" «{com}»");
         }
 
         private Obstaculos ObstaculosEnMuro(Wall w, double[] a, double ux, double uy, double largo, double zBase, double zTope,
@@ -759,8 +776,8 @@ namespace Cad2Revit
                     // lo remata (hasta 0,8 m bajo el borde)
                     double arriba = perfil == null ? zTope
                         : Enumerable.Range(0, 5).Select(k => perfil(t0 + (t1 - t0) * k / 4.0)).Min();
-                    if (z0 <= zBase + 0.30 && z1 >= Math.Min(zTope, arriba) - 0.80) o.Pilares.Add((t0, t1));
-                    else o.Vanos.Add(new VanoMuro { T0 = t0, T1 = t1, ZInf = Math.Max(z0, zBase), ZSup = Math.Min(z1, zTope), Puerta = z0 <= zBase + 0.01 });
+                    if (z0 <= zBase + 0.30 && z1 >= Math.Min(zTope, arriba) - 0.80) { o.Pilares.Add((t0, t1)); o.NombresPilares.Add(Nombre(e)); }
+                    else { o.Vanos.Add(new VanoMuro { T0 = t0, T1 = t1, ZInf = Math.Max(z0, zBase), ZSup = Math.Min(z1, zTope), Puerta = z0 <= zBase + 0.01 }); o.NombresVanos.Add(Nombre(e)); }
                     continue;
                 }
                 // viga: ¿corre dentro del muro (paralela) o lo cruza?
@@ -816,6 +833,7 @@ namespace Cad2Revit
                     }
                 }
                 o.Vanos.Add(new VanoMuro { T0 = t0, T1 = t1, ZInf = Math.Max(z0, zBase), ZSup = Math.Min(z1, zTope), Puerta = z0 <= zBase + 0.01 });
+                o.NombresVanos.Add(Nombre(e));
             }
             return o;
         }
