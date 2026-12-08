@@ -149,6 +149,60 @@ namespace Cad2Revit
                 }
             }
 
+            // ninguna pieza dentro de un vano: con vanos que se cruzan (una puerta y un elemento que atraviesa el muro),
+            // las jambas, dinteles o alféizares de uno no pueden pasar por el hueco del otro; se cortan en él
+            if (vanos.Count > 0)
+            {
+                var vs = new List<Vertical>();
+                foreach (var x in verticales)
+                {
+                    var partes = new List<(double z0, double z1)> { (x.Z0, x.Z1) };
+                    foreach (var v in vanos)
+                    {
+                        if (!(v.T0 + 0.005 < x.T && x.T < v.T1 - 0.005)) continue;
+                        double h0 = v.Puerta ? double.NegativeInfinity : v.ZInf - bb, h1 = v.ZSup + bb;
+                        var nuevas = new List<(double, double)>();
+                        foreach (var (z0, z1) in partes)
+                        {
+                            if (z1 <= h0 + Tol || z0 >= h1 - Tol) { nuevas.Add((z0, z1)); continue; }
+                            if (z0 < h0) nuevas.Add((z0, h0));
+                            if (z1 > h1) nuevas.Add((h1, z1));
+                        }
+                        partes = nuevas;
+                    }
+                    bool igual = partes.Count == 1 && Math.Abs(partes[0].z0 - x.Z0) < Tol && Math.Abs(partes[0].z1 - x.Z1) < Tol;
+                    foreach (var (z0, z1) in partes)
+                        vs.Add(new Vertical { T = x.T, Z0 = z0, Z1 = z1, Rol = igual ? x.Rol : "pie_derecho_corto" });
+                }
+                verticales = vs;
+                var hs = new List<PiezaDef>();
+                foreach (var pz in piezas)
+                {
+                    double z = pz.Inicio[2];
+                    if (Math.Abs(pz.Fin[2] - z) > 1e-4) { hs.Add(pz); continue; }
+                    double T(double[] q) => (q[0] - a[0]) * ux + (q[1] - a[1]) * uy;
+                    var tramosH = new List<(double t0, double t1)> { (Math.Min(T(pz.Inicio), T(pz.Fin)), Math.Max(T(pz.Inicio), T(pz.Fin))) };
+                    foreach (var v in vanos)
+                    {
+                        if (!(z > v.ZInf + 0.005 && z < v.ZSup - 0.005)) continue;    // a la altura del hueco
+                        var nuevos = new List<(double, double)>();
+                        foreach (var (t0, t1) in tramosH)
+                        {
+                            if (t1 <= v.T0 + Tol || t0 >= v.T1 - Tol) { nuevos.Add((t0, t1)); continue; }
+                            if (t0 < v.T0) nuevos.Add((t0, v.T0));
+                            if (t1 > v.T1) nuevos.Add((v.T1, t1));
+                        }
+                        tramosH = nuevos;
+                    }
+                    if (tramosH.Count == 1 && Math.Abs(tramosH[0].t1 - tramosH[0].t0 - Math.Abs(T(pz.Fin) - T(pz.Inicio))) < Tol) { hs.Add(pz); continue; }
+                    foreach (var (t0, t1) in tramosH)
+                        if (t1 - t0 > 0.02)
+                            hs.Add(new PiezaDef { Rol = pz.Rol, Inicio = P(t0, z), Fin = P(t1, z), Ancho = pz.Ancho, Profundidad = pz.Profundidad });
+                }
+                piezas.Clear();
+                piezas.AddRange(hs);
+            }
+
             verticales = verticales.Where(x => x.Z1 - x.Z0 > 0.02).OrderBy(x => x.T).ToList();
             foreach (var x in verticales)
                 piezas.Add(new PiezaDef { Rol = x.Rol, Inicio = P(x.T, x.Z0), Fin = P(x.T, x.Z1), Ancho = bb, Profundidad = hh });
