@@ -1223,6 +1223,13 @@ function pintarDetalleEst() {
       });
       return h("div", { class: "piso" },
         h("div", {}, h("strong", {}, n), " · resultado: ", chipTipo(inf.final, inf.eleccion !== "auto", inf.tipo_muro)),
+        inf.muro_quitado?.length ? h("div", { class: "nocumple", style: "margin:4px 0" },
+          `⚠ El muro de este tramo está eliminado en tus cambios (${inf.muro_quitado.map(k => est.ed.quitar[k]?.id || `n.º ${k + 1}`).join(", ")}): `
+          + "en el modelo no hay muro aquí, ni sus puertas o ventanas. ",
+          h("button", { class: "sec", style: "padding:1px 8px;font-size:12px", disabled: est.ocupado, onclick: () => {
+            [...inf.muro_quitado].sort((x, y) => y - x).forEach(k => est.ed.quitar.splice(k, 1));
+            guardarEdiciones(`Tramo ${t.id}: muro restaurado`);
+          } }, "Restaurar el muro")) : null,
         h("div", { class: "tenue" }, `Propuesta: ${nombreTipologia(inf.propuesta)}. ${inf.motivo}.`),
         h("label", {}, "Solo este piso", sel));
     }));

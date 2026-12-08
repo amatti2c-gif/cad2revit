@@ -494,6 +494,8 @@ def _ediciones_muros(modelo: dict, cfg, adv: list, hechos_q: set, hechos_e: set,
                 hallados = {pieza["id"]}
         if hallados:
             hechos_q.add(i)
+            for hid in hallados:                  # qué «quitar» (índice en muros_quitar) sacó cada muro
+                modelo.setdefault("_quitados_por", {}).setdefault(hid, []).append(i - 1)
         elif avisar and i not in hechos_q:
             adv.append(f"Muro quitado {i} ({q.get('nivel')}): ya no está en el modelo; no hay nada que quitar")
         fuera |= hallados
@@ -1202,6 +1204,19 @@ def construir_modelo(cfg: Configuracion) -> dict:
         modelo["tramos"] = tramos_mod.proponer(modelo, cfg, [p["nivel"] for p in plantas], siguiente,
                                                cota, adv, marcos_mod)
     _ediciones_muros(modelo, cfg, adv, hechos_q, hechos_e, avisar=True)
+    # tramos con muro o tabique cuyo muro se quitó en la app: el panel de estructuración lo muestra (y permite
+    # restaurarlo) en vez de dar por hecho que el muro está
+    quitados_por = modelo.pop("_quitados_por", {})
+    vivos = {m["id"] for m in modelo["muros"]}
+    for tr in modelo.get("tramos") or []:
+        for niv, an in (tr.get("niveles") or {}).items():
+            ids = an.get("muros") or []
+            if an.get("final") in ("tabique", "muro") and ids and not any(i in vivos for i in ids):
+                idx = sorted({k for i in ids for k in quitados_por.get(i, [])})
+                if idx:
+                    an["muro_quitado"] = idx
+                    adv.append(f"Tramo {tr['id']} ({niv}): tiene elegido {an['final']}, pero su muro se quitó en la app "
+                               "(restáuralo en el panel del tramo o en la lista de cambios)")
     _realojar(modelo, adv)
     _muros_a_ejes(modelo, adv)
     _centrar_en_vanos_de_ejes(modelo, adv)
