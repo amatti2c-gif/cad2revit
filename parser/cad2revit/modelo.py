@@ -1214,9 +1214,14 @@ def construir_modelo(cfg: Configuracion) -> dict:
             if an.get("final") in ("tabique", "muro") and ids and not any(i in vivos for i in ids):
                 idx = sorted({k for i in ids for k in quitados_por.get(i, [])})
                 if idx:
+                    # el resultado es lo que hay en el modelo: sin muro (la elección queda en final_elegido)
                     an["muro_quitado"] = idx
-                    adv.append(f"Tramo {tr['id']} ({niv}): tiene elegido {an['final']}, pero su muro se quitó en la app "
-                               "(restáuralo en el panel del tramo o en la lista de cambios)")
+                    an["final_elegido"], an["tipo_muro_elegido"] = an["final"], an.get("tipo_muro")
+                    an["final"], an["tipo_muro"] = "ninguno", None
+                    an["motivo"] = (f"Elegiste {an['final_elegido']}, pero su muro está eliminado en tus cambios: "
+                                    "en el modelo no hay muro aquí")
+                    adv.append(f"Tramo {tr['id']} ({niv}): tiene elegido {an['final_elegido']}, pero su muro se quitó en "
+                               "la app; queda sin muro (restáuralo en el panel del tramo o en la lista de cambios)")
     _realojar(modelo, adv)
     _muros_a_ejes(modelo, adv)
     _centrar_en_vanos_de_ejes(modelo, adv)
