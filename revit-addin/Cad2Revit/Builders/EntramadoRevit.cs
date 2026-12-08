@@ -77,6 +77,53 @@ namespace Cad2Revit
 
         private static double Mt(double pies) => UnitUtils.ConvertFromInternalUnits(pies, UnitTypeId.Meters);
 
+        /// <summary>Dónde va el entramado en el espesor de un muro: el centro de su núcleo (capas estructurales; si no
+        /// tiene, las del núcleo del tipo; si no, todo el muro). Devuelve el desplazamiento (m) del centro del núcleo
+        /// respecto de la línea de ubicación del muro, en la dirección de w.Orientation (hacia el exterior), y el
+        /// espesor de las piezas (hConf si se fijó; si no, el de las capas estructurales).</summary>
+        private static (double desp, double grosor) NucleoMuro(Wall o, double hConf)
+        {
+            double W = Mt(o.Width), c0 = 0, c1 = W, est = 0;
+            var cs = o.WallType?.GetCompoundStructure();
+            if (cs != null)
+            {
+                var ls = cs.GetLayers();
+                var idx = Enumerable.Range(0, ls.Count).Where(i => ls[i].Function == MaterialFunctionAssignment.Structure).ToList();
+                int i0 = idx.Count > 0 ? idx.Min() : cs.GetFirstCoreLayerIndex();
+                int i1 = idx.Count > 0 ? idx.Max() : cs.GetLastCoreLayerIndex();
+                if (i0 >= 0 && i1 >= i0 && i1 < ls.Count)
+                {
+                    // capas ordenadas del exterior al interior: distancias desde la cara exterior
+                    c0 = Mt(ls.Take(i0).Sum(l => l.Width));
+                    c1 = Mt(ls.Take(i1 + 1).Sum(l => l.Width));
+                }
+                est = Mt(idx.Sum(i => ls[i].Width));
+            }
+            // línea de ubicación, medida desde la cara exterior
+            double dLoc = (o.get_Parameter(BuiltInParameter.WALL_KEY_REF_PARAM)?.AsInteger() ?? 0) switch
+            {
+                1 => (c0 + c1) / 2,        // eje del núcleo
+                2 => 0,                    // cara de acabado exterior
+                3 => W,                    // cara de acabado interior
+                4 => c0,                   // cara exterior del núcleo
+                5 => c1,                   // cara interior del núcleo
+                _ => W / 2,                // eje del muro
+            };
+            double grosor = hConf > 0 ? hConf : est > 0 ? est : Math.Min(W, 0.14);
+            return (dLoc - (c0 + c1) / 2, grosor);
+        }
+
+        /// <summary>Eje del entramado de un muro en planta (m): su línea de ubicación llevada al centro del núcleo.</summary>
+        private static (double[] a, double[] b, double grosor) EjeEntramado(Wall o, Line l, double hConf)
+        {
+            var (desp, grosor) = NucleoMuro(o, hConf);
+            XYZ or = o.Orientation;
+            double hn = Math.Sqrt(or.X * or.X + or.Y * or.Y);
+            double dx = hn > 1e-9 ? or.X / hn * desp : 0, dy = hn > 1e-9 ? or.Y / hn * desp : 0;
+            XYZ p0 = l.GetEndPoint(0), p1 = l.GetEndPoint(1);
+            return (new[] { Mt(p0.X) + dx, Mt(p0.Y) + dy }, new[] { Mt(p1.X) + dx, Mt(p1.Y) + dy }, grosor);
+        }
+
         private void EntramadoDeMuro(Wall w, List<Wall> todos, ConfEntramado confBase)
         {
             if (!(w.Location is LocationCurve lc) || !(lc.Curve is Line linea))
@@ -94,8 +141,8 @@ namespace Cad2Revit
             if (previos.Count > 0) _doc.Delete(previos);
 
             // geometría del muro (m)
-            XYZ pa = linea.GetEndPoint(0), pb = linea.GetEndPoint(1);
-            double[] a = { Mt(pa.X), Mt(pa.Y) }, b = { Mt(pb.X), Mt(pb.Y) };
+            // eje del entramado: la línea de ubicación llevada al centro del núcleo (donde van las piezas)
+            var (a, b, _) = EjeEntramado(w, linea, confBase.H);
             double largo = Math.Sqrt(Math.Pow(b[0] - a[0], 2) + Math.Pow(b[1] - a[1], 2));
             double ux = (b[0] - a[0]) / largo, uy = (b[1] - a[1]) / largo;
             double baseOff = w.get_Parameter(BuiltInParameter.WALL_BASE_OFFSET)?.AsDouble() ?? 0;
@@ -146,9 +193,12 @@ namespace Cad2Revit
                 {
                     if (o.Id == w.Id || !(o.Location is LocationCurve olc) || !(olc.Curve is Line ol)) continue;
                     var q = new XYZ(U.M(p[0]), U.M(p[1]), ol.GetEndPoint(0).Z);
-                    double mitad = Mt(o.Width) / 2;
-                    if (Mt(ol.Distance(q)) > mitad + 0.02) continue;
-                    XYZ o0 = ol.GetEndPoint(0), od = ol.Direction;
+                    double mitadTotal = Mt(o.Width) / 2;
+                    if (Mt(ol.Distance(q)) > mitadTotal + espEste / 2 + 0.02) continue;
+                    // el encuentro se resuelve entre entramados: eje y espesor del núcleo del vecino (no sus revestimientos)
+                    var (oa, _, gO) = EjeEntramado(o, ol, confBase.H);
+                    double mitad = gO / 2;
+                    XYZ o0 = new XYZ(U.M(oa[0]), U.M(oa[1]), 0), od = ol.Direction;
                     double hn = Math.Sqrt(od.X * od.X + od.Y * od.Y);
                     if (hn < 1e-9) continue;
                     double nx = -od.Y / hn, ny = od.X / hn;                    // normal horizontal del muro vecino
@@ -158,7 +208,7 @@ namespace Cad2Revit
                     double s = Math.Sign(k);
                     // esquina: el extremo de este muro queda junto a un extremo del vecino
                     bool esquina = new[] { ol.GetEndPoint(0), ol.GetEndPoint(1) }.Any(e =>
-                        Math.Sqrt(Math.Pow(Mt(e.X) - p[0], 2) + Math.Pow(Mt(e.Y) - p[1], 2)) <= mitad + espEste / 2 + 0.03);
+                        Math.Sqrt(Math.Pow(Mt(e.X) - p[0], 2) + Math.Pow(Mt(e.Y) - p[1], 2)) <= mitadTotal + espEste / 2 + 0.03);
                     if (esquina && Principal(o, Mt(ol.Length)))
                     {
                         // hasta la cara exterior del vecino (recorte negativo: se alarga si el muro termina en su eje)
@@ -185,7 +235,8 @@ namespace Cad2Revit
                 XYZ od2 = ol2.Direction;
                 double hn2 = Math.Sqrt(od2.X * od2.X + od2.Y * od2.Y);
                 if (hn2 < 1e-9 || Math.Abs(od2.X / hn2 * uy - od2.Y / hn2 * ux) < 0.5) continue;   // casi paralelo
-                foreach (var pe in new[] { ol2.GetEndPoint(0), ol2.GetEndPoint(1) })
+                var (ea, eb, _) = EjeEntramado(o, ol2, confBase.H);
+                foreach (var pe in new[] { new XYZ(U.M(ea[0]), U.M(ea[1]), 0), new XYZ(U.M(eb[0]), U.M(eb[1]), 0) })
                 {
                     double tq = (Mt(pe.X) - a[0]) * ux + (Mt(pe.Y) - a[1]) * uy;
                     double dq = Math.Abs((Mt(pe.X) - a[0]) * uy - (Mt(pe.Y) - a[1]) * ux);
