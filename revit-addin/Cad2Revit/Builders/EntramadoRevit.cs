@@ -164,9 +164,11 @@ namespace Cad2Revit
                 double ax1 = Mt(linea.GetEndPoint(1).X), ay1 = Mt(linea.GetEndPoint(1).Y);
                 double lL = Math.Sqrt(Math.Pow(ax1 - ax0, 2) + Math.Pow(ay1 - ay0, 2));
                 double vx = (ax1 - ax0) / lL, vy = (ay1 - ay0) / lL, semi = Mt(w.Width) / 2 + 0.02;
+                double zMaxM = Math.Max(zBase + alto, w.get_BoundingBox(null) is BoundingBoxXYZ bw ? Mt(bw.Max.Z) : 0);   // frontón: hasta la cumbrera
                 var catsE = new ElementMulticategoryFilter(new List<BuiltInCategory>
                     { BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_StructuralFraming });
                 var restos = new List<ElementId>();
+                var sinMarca = new List<string>();
                 foreach (var e in new FilteredElementCollector(_doc).WhereElementIsNotElementType().WherePasses(catsE))
                 {
                     var c = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "";
@@ -178,7 +180,32 @@ namespace Cad2Revit
                         ajeno = !(long.TryParse(partes[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long idm)
                                   && _doc.GetElement(new ElementId(idm)) is Wall);
                     }
-                    else continue;
+                    else
+                    {
+                        // sin marca (comentario borrado o cambiado): pieza de madera de entramado que queda entera dentro
+                        // del espesor del muro; las vigas o pilares reales que lo cruzan salen de él y no se tocan
+                        var fam = (e as FamilyInstance)?.Symbol?.FamilyName ?? "";
+                        bool madera = fam.IndexOf("Lumber", StringComparison.OrdinalIgnoreCase) >= 0
+                                      || fam.IndexOf("Madera", StringComparison.OrdinalIgnoreCase) >= 0
+                                      || fam == confBase.FamiliaVertical?.Familia || fam == confBase.FamiliaHorizontal?.Familia;
+                        if (!madera) continue;
+                        var ptsE = PuntosGeometria(e);
+                        if (ptsE.Count == 0) continue;
+                        bool dentro = ptsE.All(r =>
+                        {
+                            double tr = (Mt(r.X) - ax0) * vx + (Mt(r.Y) - ay0) * vy;
+                            double dr = Math.Abs((Mt(r.X) - ax0) * vy - (Mt(r.Y) - ay0) * vx);
+                            return dr <= semi && tr > -0.02 && tr < lL + 0.02 && Mt(r.Z) > zBase - 0.05 && Mt(r.Z) < zMaxM + 0.05;
+                        });
+                        // un pilar de madera más ancho que un pie derecho (poste real) no se toca
+                        if (e.Category?.Id == new ElementId(BuiltInCategory.OST_StructuralColumns))
+                        {
+                            var ts = ptsE.Select(r => (Mt(r.X) - ax0) * vx + (Mt(r.Y) - ay0) * vy).ToList();
+                            if (ts.Max() - ts.Min() > 0.07) dentro = false;
+                        }
+                        if (dentro) { restos.Add(e.Id); sinMarca.Add(e.Id.ToString()); }
+                        continue;
+                    }
                     if (!ajeno) continue;
                     var bbE = e.get_BoundingBox(null);
                     if (bbE == null) continue;
@@ -186,13 +213,16 @@ namespace Cad2Revit
                     double t = (Mt(q.X) - ax0) * vx + (Mt(q.Y) - ay0) * vy;
                     double d = Math.Abs((Mt(q.X) - ax0) * vy - (Mt(q.Y) - ay0) * vx);
                     double z = Mt(q.Z);
-                    if (d <= semi && t > 0.05 && t < lL - 0.05 && z > zBase - 0.05 && z < zBase + alto + 0.05)
+                    if (d <= semi && t > 0.05 && t < lL - 0.05 && z > zBase - 0.05 && z < zMaxM + 0.05)
                         restos.Add(e.Id);
                 }
                 if (restos.Count > 0)
                 {
                     _doc.Delete(restos);
                     _inf.Advertencia($"Muro {w.Id}: se borraron {restos.Count} pieza(s) de un entramado anterior que no era de este muro (importado o de un muro que ya no existe)");
+                    if (sinMarca.Count > 0)
+                        _inf.Advertencia($"Muro {w.Id}: entre ellas, {sinMarca.Count} pieza(s) de madera sin la marca de cad2revit, enteras dentro del muro: " +
+                                         string.Join(", ", sinMarca));
                 }
             }
 
