@@ -481,6 +481,40 @@ namespace Cad2Revit
             var vanosLeidos = vanos.Count - obs.Vanos.Count;
             _inf.Advertencia($"Muro {w.Id}: {vanosLeidos} vano(s) leídos" + (vanosLeidos > 0 ? ": " + string.Join("; ",
                 vanos.Take(vanosLeidos).Select(v => $"{v.T0:0.00}-{v.T1:0.00} m, z {v.ZInf - zBase:0.00}-{v.ZSup - zBase:0.00} m")) : ""));
+            // piezas repetidas: vanos que coinciden (p. ej. un elemento que atraviesa el muro justo donde hay una ventana)
+            // dan dinteles, alféizares o pies derechos en el mismo lugar; se deja una sola pieza (Revit avisa de
+            // «instancias idénticas» y las contaría dos veces). También se quita la que queda contenida en otra igual.
+            {
+                bool Vert(PiezaDef p) => RolesVerticales.Contains(p.Rol);
+                bool Contenida(PiezaDef p, PiezaDef q)
+                {
+                    if (Vert(p) != Vert(q)) return false;
+                    const double e = 0.003;
+                    double dx = q.Fin[0] - q.Inicio[0], dy = q.Fin[1] - q.Inicio[1], dz = q.Fin[2] - q.Inicio[2];
+                    double L2 = dx * dx + dy * dy + dz * dz;
+                    if (L2 < 1e-9) return false;
+                    foreach (var r in new[] { p.Inicio, p.Fin })
+                    {
+                        double k = ((r[0] - q.Inicio[0]) * dx + (r[1] - q.Inicio[1]) * dy + (r[2] - q.Inicio[2]) * dz) / L2;
+                        double L = Math.Sqrt(L2);
+                        if (k < -e / L || k > 1 + e / L) return false;
+                        double px = q.Inicio[0] + k * dx - r[0], py = q.Inicio[1] + k * dy - r[1], pz = q.Inicio[2] + k * dz - r[2];
+                        if (px * px + py * py + pz * pz > e * e) return false;
+                    }
+                    return true;
+                }
+                var unicas = new List<PiezaDef>();
+                foreach (var p in piezas.OrderByDescending(x =>
+                             Math.Pow(x.Fin[0] - x.Inicio[0], 2) + Math.Pow(x.Fin[1] - x.Inicio[1], 2) + Math.Pow(x.Fin[2] - x.Inicio[2], 2)))
+                    if (!unicas.Any(q => Contenida(p, q))) unicas.Add(p);
+                int repetidas = piezas.Count - unicas.Count;
+                if (repetidas > 0)
+                {
+                    var conservar = new HashSet<PiezaDef>(unicas);
+                    piezas = piezas.Where(conservar.Contains).ToList();      // mismo orden de antes
+                    _inf.Advertencia($"Muro {w.Id}: se quitaron {repetidas} pieza(s) repetidas (vanos o elementos que coinciden)");
+                }
+            }
             if (piezas.Count == 0) { _inf.Advertencia($"Muro {w.Id}: muy corto para entramado"); return; }
 
             // familias de madera con la sección pedida (las mismas del entramado de la app)
