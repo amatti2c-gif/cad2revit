@@ -113,6 +113,26 @@ namespace Cad2Revit
             return (dLoc - (c0 + c1) / 2, grosor, dLoc - W / 2);
         }
 
+        /// <summary>Dos muros paralelos en el mismo lugar (sus espesores se tocan y se traslapan a lo largo).</summary>
+        private static bool Superpuestos(Wall o1, Wall o2)
+        {
+            if (!(o1.Location is LocationCurve c1) || !(c1.Curve is Line l1) || !(o2.Location is LocationCurve c2) || !(c2.Curve is Line l2)) return false;
+            XYZ d1 = l1.Direction;
+            double h1 = Math.Sqrt(d1.X * d1.X + d1.Y * d1.Y);
+            if (h1 < 1e-9) return false;
+            double ux = d1.X / h1, uy = d1.Y / h1;
+            XYZ d2 = l2.Direction;
+            double h2 = Math.Sqrt(d2.X * d2.X + d2.Y * d2.Y);
+            if (h2 < 1e-9 || Math.Abs(d2.X / h2 * uy - d2.Y / h2 * ux) > 0.02) return false;
+            double x0 = Mt(l1.GetEndPoint(0).X), y0 = Mt(l1.GetEndPoint(0).Y);
+            double T(XYZ q) => (Mt(q.X) - x0) * ux + (Mt(q.Y) - y0) * uy;
+            double D(XYZ q) => Math.Abs((Mt(q.X) - x0) * uy - (Mt(q.Y) - y0) * ux);
+            double dist = (D(l2.GetEndPoint(0)) + D(l2.GetEndPoint(1))) / 2;
+            if (dist > (Mt(o1.Width) + Mt(o2.Width)) / 2 + 0.01) return false;
+            double a0 = 0, a1 = Mt(l1.Length), b0 = Math.Min(T(l2.GetEndPoint(0)), T(l2.GetEndPoint(1))), b1 = Math.Max(T(l2.GetEndPoint(0)), T(l2.GetEndPoint(1)));
+            return Math.Min(a1, b1) - Math.Max(a0, b0) > 0.10;
+        }
+
         private static string Desc(Wall o)
         {
             var (_, g, _) = NucleoMuro(o, 0);
@@ -156,6 +176,26 @@ namespace Cad2Revit
             }
             var nivel = _doc.GetElement(w.LevelId) as Level
                         ?? throw new Exception("el muro no tiene nivel de base");
+            // muros con que se resuelven los encuentros: los que están a la altura de este muro, salvo los que tienen
+            // encima, en el mismo lugar, un muro del mismo tipo que este (p. ej. el muro de hormigón importado bajo tu
+            // muro de marco plataforma): el encuentro es entre los muros de entramado, no con el duplicado
+            var cajaM = w.get_BoundingBox(null);
+            var ignorados = new List<string>();
+            var vecinosEnc = todos.Where(o =>
+            {
+                if (o.Id == w.Id) return false;
+                var bo = o.get_BoundingBox(null);
+                if (cajaM == null || bo == null) return true;
+                if (bo.Min.X > cajaM.Max.X + 3 || bo.Max.X < cajaM.Min.X - 3 || bo.Min.Y > cajaM.Max.Y + 3 || bo.Max.Y < cajaM.Min.Y - 3) return false;   // lejos
+                if (Math.Min(cajaM.Max.Z, bo.Max.Z) - Math.Max(cajaM.Min.Z, bo.Min.Z) < U.M(0.10)) return false;           // a otra altura
+                if (o.WallType?.Id != w.WallType?.Id &&
+                    todos.Any(o2 => o2.Id != o.Id && o2.WallType?.Id == w.WallType?.Id && Superpuestos(o, o2)))
+                {
+                    ignorados.Add(o.Id.ToString());
+                    return false;
+                }
+                return true;
+            }).ToList();
             // borrar el entramado anterior de este muro
             var marca = MarcaEntramadoRevit + w.Id;
             var previos = new FilteredElementCollector(_doc).WhereElementIsNotElementType()
@@ -286,7 +326,7 @@ namespace Cad2Revit
                 double r = 0;
                 double? rEsq = null;
                 string quienCorta = "", conQuien = "";
-                foreach (var o in todos)
+                foreach (var o in vecinosEnc)
                 {
                     if (o.Id == w.Id || !(o.Location is LocationCurve olc) || !(olc.Curve is Line ol)) continue;
                     var q = new XYZ(U.M(p[0]), U.M(p[1]), ol.GetEndPoint(0).Z);
@@ -324,6 +364,9 @@ namespace Cad2Revit
                     _inf.Advertencia($"Muro {w.Id}: un extremo llega al muro {quienCorta}: termina en su cara con pie derecho de borde");
                 return rEsq != null && r <= 1e-9 ? (rEsq.Value, true) : (r, false);
             }
+            if (ignorados.Count > 0)
+                _inf.Advertencia($"Muro {w.Id}: en los encuentros no se consideraron {ignorados.Count} muro(s) que tienen encima, en el mismo lugar, " +
+                                 $"un muro «{w.WallType?.Name}» (duplicados): {string.Join(", ", ignorados)}");
             var (r0, doble0) = Recorte(a, -ux, -uy);
             var (r1, doble1) = Recorte(b, ux, uy);
             if (doble0 || doble1)
@@ -332,7 +375,7 @@ namespace Cad2Revit
             // encuentros: muros cuyo extremo llega a la cara de este (en T o en esquina): t del eje del muro que llega
             var encuentros = new List<double>();
             double espW = Mt(w.Width);
-            foreach (var o in todos)
+            foreach (var o in vecinosEnc)
             {
                 if (o.Id == w.Id || !(o.Location is LocationCurve olc2) || !(olc2.Curve is Line ol2)) continue;
                 XYZ od2 = ol2.Direction;
