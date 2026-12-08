@@ -37,10 +37,13 @@ namespace Cad2Revit
 
         /// <param name="tope">altura superior del entramado en cada t (bajo una viga o un techo inclinado); null = zTope</param>
         /// <param name="quiebres">t donde cambia la pendiente de <paramref name="tope"/> (para la solera superior)</param>
+        /// <param name="dobleInicio">esquina en el inicio, con este muro de largo hasta la cara exterior del otro: doble pie
+        /// derecho (el otro muro llega con su pie derecho de borde contra ellos)</param>
+        /// <param name="dobleFin">lo mismo en el final</param>
         public static List<PiezaDef> Generar(double[] a, double[] b, double zBase, double zTope, double recorte0,
                                              double recorte1, List<VanoMuro> aberturas, ConfEntramado c,
                                              Func<double, double> tope = null, IEnumerable<double> quiebres = null,
-                                             IEnumerable<double> encuentros = null)
+                                             IEnumerable<double> encuentros = null, bool dobleInicio = false, bool dobleFin = false)
         {
             var piezas = new List<PiezaDef>();
             double largo = Math.Sqrt(Math.Pow(b[0] - a[0], 2) + Math.Pow(b[1] - a[1], 2));
@@ -101,6 +104,15 @@ namespace Cad2Revit
             const double MinUltimo = 0.15;
             for (double t = s0 + c.SeparacionPies; t < s1 - bb / 2 - MinUltimo + Tol; t += c.SeparacionPies)
                 verticales.Add(new Vertical { T = t, Z0 = zb, Z1 = ZtEn(t), Rol = "pie_derecho" });
+
+            // esquina: doble pie derecho (el de borde más otro pegado a él); quita un intermedio que quede encima
+            void Doble(double t)
+            {
+                verticales.RemoveAll(x => x.Rol == "pie_derecho" && Math.Abs(x.T - t) < bb + 0.03);
+                verticales.Add(new Vertical { T = t, Z0 = zb, Z1 = ZtEn(t), Rol = "pie_esquina" });
+            }
+            if (dobleInicio && s1 - s0 > 4 * bb) Doble(s0 + 1.5 * bb);
+            if (dobleFin && s1 - s0 > 4 * bb) Doble(s1 - 1.5 * bb);
 
             // encuentros con otros muros (en T o en esquina, sin pilar): un pie derecho en el eje del muro que llega, para
             // que su pie derecho de borde tenga dónde fijarse; reemplaza a los intermedios que quedan encima

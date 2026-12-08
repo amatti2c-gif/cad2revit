@@ -130,10 +130,18 @@ namespace Cad2Revit
 
             // encuentros: cuánto recortar en cada extremo para terminar en la cara del muro vecino
             // (hasta la cara del muro vecino que da hacia este, según dónde termine realmente este muro: en su eje, antes o
-            // más allá de él)
-            double Recorte(double[] p, double sx, double sy)            // (sx, sy): dirección hacia afuera desde el extremo
+            // más allá de él).
+            // Esquina (los dos muros terminan en el encuentro): el muro principal (el más largo; a igual largo, el de menor
+            // Id) sigue hasta la cara exterior del otro y termina con doble pie derecho; el otro se recorta en la cara
+            // interior del principal y llega con su pie derecho de borde. En T, el muro que llega termina en la cara del
+            // muro pasante con su pie derecho de borde (y el pasante lleva un pie derecho en el eje del que llega).
+            double espEste = Mt(w.Width);
+            bool Principal(Wall o, double largoO) =>
+                largo > largoO + 0.01 || (Math.Abs(largo - largoO) <= 0.01 && w.Id.Value < o.Id.Value);
+            (double r, bool doble) Recorte(double[] p, double sx, double sy)   // (sx, sy): dirección hacia afuera desde el extremo
             {
                 double r = 0;
+                double? rEsq = null;
                 foreach (var o in todos)
                 {
                     if (o.Id == w.Id || !(o.Location is LocationCurve olc) || !(olc.Curve is Line ol)) continue;
@@ -148,11 +156,26 @@ namespace Cad2Revit
                     double k = -(sx * nx + sy * ny);                           // avance hacia adentro de este muro, en la normal
                     if (Math.Abs(k) < 0.2) continue;                           // casi paralelos: no es un encuentro de extremo
                     double s = Math.Sign(k);
+                    // esquina: el extremo de este muro queda junto a un extremo del vecino
+                    bool esquina = new[] { ol.GetEndPoint(0), ol.GetEndPoint(1) }.Any(e =>
+                        Math.Sqrt(Math.Pow(Mt(e.X) - p[0], 2) + Math.Pow(Mt(e.Y) - p[1], 2)) <= mitad + espEste / 2 + 0.03);
+                    if (esquina && Principal(o, Mt(ol.Length)))
+                    {
+                        // hasta la cara exterior del vecino (recorte negativo: se alarga si el muro termina en su eje)
+                        double re = (-mitad - s * sd) / Math.Abs(k);
+                        rEsq = rEsq == null ? re : Math.Min(rEsq.Value, re);
+                        continue;
+                    }
                     r = Math.Max(r, Math.Max(0, (mitad - s * sd) / Math.Abs(k)));
                 }
-                return r;
+                // si además otro muro lo corta en ese extremo, manda el corte (sin doble pie derecho)
+                return rEsq != null && r <= 1e-9 ? (rEsq.Value, true) : (r, false);
             }
-            double r0 = Recorte(a, -ux, -uy), r1 = Recorte(b, ux, uy);
+            var (r0, doble0) = Recorte(a, -ux, -uy);
+            var (r1, doble1) = Recorte(b, ux, uy);
+            if (doble0 || doble1)
+                _inf.Advertencia($"Muro {w.Id}: esquina en {(doble0 && doble1 ? "ambos extremos" : doble0 ? "el inicio" : "el final")}: " +
+                                 "llega hasta la cara exterior del otro muro con doble pie derecho");
             // encuentros: muros cuyo extremo llega a la cara de este (en T o en esquina): t del eje del muro que llega
             var encuentros = new List<double>();
             double espW = Mt(w.Width);
@@ -262,7 +285,8 @@ namespace Cad2Revit
                     double zb = zBase;
                     foreach (var (b0, b1, zs) in obs.Bases) if (tm >= b0 && tm <= b1) zb = Math.Max(zb, zs);
                     var vanosAqui = zb > zBase ? VanosDesde(vanos, zb) : vanos;
-                    piezas.AddRange(GeneradorEntramado.Generar(a, b, zb, zTope, s0, largo - s1, vanosAqui, conf, topeEn, quiebres, encuentros));
+                    piezas.AddRange(GeneradorEntramado.Generar(a, b, zb, zTope, s0, largo - s1, vanosAqui, conf, topeEn, quiebres, encuentros,
+                        doble0 && Math.Abs(s0 - r0) < 1e-6, doble1 && Math.Abs(s1 - (largo - r1)) < 1e-6));
                 }
             }
             if (obs.Bases.Count > 0)
@@ -295,7 +319,8 @@ namespace Cad2Revit
                 {
                     double a0 = Math.Max(t0, vt0), a1 = Math.Min(t1, vt1);
                     if (a1 - a0 > 2 * conf.B + 0.02)
-                        piezas.AddRange(GeneradorEntramado.Generar(a, b, zSobre, zTope, a0, largo - a1, vanosArriba, conf, topeArriba, quiebres, encuentros));
+                        piezas.AddRange(GeneradorEntramado.Generar(a, b, zSobre, zTope, a0, largo - a1, vanosArriba, conf, topeArriba, quiebres, encuentros,
+                            doble0 && Math.Abs(a0 - r0) < 1e-6, doble1 && Math.Abs(a1 - (largo - r1)) < 1e-6));
                 }
                 if (piezas.Count > antes)
                     _inf.Advertencia($"Muro {w.Id}: entramado también sobre la viga (a {zSobre - zBase:0.00} m), hasta el borde superior del muro");
@@ -359,7 +384,7 @@ namespace Cad2Revit
             }).Where(v => v.ZSup - v.ZInf > 0.05).ToList();
             // (las piezas que encajonan el vano —jambas, dinteles, alféizares y soleras— se conservan siempre: si el vano
             // pasa detrás de un pilar o del borde del muro, la jamba queda en el borde y lo cierra)
-            var marco = new HashSet<string> { "pie_borde", "pie_encuentro", "jamba", "dintel", "alfeizar", "solera_superior", "solera_inferior" };
+            var marco = new HashSet<string> { "pie_borde", "pie_encuentro", "pie_esquina", "jamba", "dintel", "alfeizar", "solera_superior", "solera_inferior" };
             int quitadas = piezas.RemoveAll(p => !marco.Contains(p.Rol) && revisar.Any(v => Invade(p, v, a, ux, uy, conf.B)));
             if (quitadas > 0)
                 _inf.Advertencia($"Muro {w.Id}: se quitaron {quitadas} pieza(s) que pasaban por un vano");
