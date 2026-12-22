@@ -1726,8 +1726,7 @@ $("#btn-ejecutar").addEventListener("click", () => intentar(async () => {
   b.disabled = true; b.textContent = "Procesando…";
   try {
     await guardarTodo();
-    const r = await api("POST", P("/corridas"), { notas: $("#notas-corrida").value });
-    $("#notas-corrida").value = "";
+    const r = await api("POST", P("/corridas"), {});
     await cargarCorridas(r.n);
     irA("resultado");
     toast(r.ok ? `Corrida ${r.n} lista` : `Corrida ${r.n} con errores`, !r.ok);
