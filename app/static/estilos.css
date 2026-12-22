@@ -579,3 +579,11 @@ body.sin-scroll { overflow: hidden; }
 /* peso sísmico: filas de totales */
 #m3d-peso tr.fila-total td { font-weight: 600; border-top: 1px solid var(--borde, #ccc); }
 #m3d-peso-chequeos { margin: 6px 0; padding-left: 18px; }
+
+/* pestaña Análisis y diseño: secciones (cargas, análisis, diseño por material) con un mismo formato */
+.sap-seccion { font-size: 16px; margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 2px solid var(--borde, #ddd); color: #1f4e9c; }
+.sap-cols3 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.panel.material > h4 { margin: 12px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .03em; color: #555; }
+.panel.material .sap-form { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); column-gap: 24px; }
+.panel.material #form-hormigon h4 { grid-column: 1 / -1; margin: 6px 0 0; font-size: 12.5px; color: #555; }
+.panel.material .guia-muro { margin-top: 10px; }

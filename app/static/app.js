@@ -2097,7 +2097,7 @@ async function abrirEjeSapSin(nombre) {
   $("#sap-ancho").placeholder = r.eje.ancho_tributario != null ? r.eje.ancho_tributario + " (tributario de Revit)" : "1";
   $("#sap-contenido").classList.remove("oculto");
   $("#sap-resultados").classList.add("oculto");
-  $("#sap-nube").classList.add("oculto");
+  $("#sap-nube").classList.add("oculto"); document.querySelectorAll(".res-2d").forEach(x => x.classList.add("oculto"));
   $("#sap-leyenda-razon").classList.add("oculto");
   sapTablaElementos();
   await sapActualizar();
@@ -2478,7 +2478,7 @@ function sapMostrarNube(d) {
   for (const a of d.acero) for (const b of a.barras) sap.razones[b] = a.razon;
   const malas = d.acero.filter(a => a.razon > 1).length, mmalas = d.madera.filter(m => m.FU > 1 || m.FU_anclaje > 1).length;
   const defs = d.deformaciones || [], dmalas = defs.filter(x => x.razon > 1).length;
-  $("#sap-nube").classList.remove("oculto");
+  $("#sap-nube").classList.remove("oculto"); document.querySelectorAll(".res-2d").forEach(x => x.classList.remove("oculto"));
   $("#sap-leyenda-razon").classList.remove("oculto");
   $("#sap-nube-resumen").replaceChildren(
     `${d.nota} · ${d.fecha.slice(0, 16).replace("T", " ")} · T* = ${f3(d.T)} s (masa participante X ${(100 * d.masa_participante_x).toFixed(0)} %) · ` +
@@ -3765,7 +3765,7 @@ async function cargarModelos3d(elegir) {
   const n = elegir || m3d.nombre;
   if (lista.some(e => e.nombre === n)) sel.value = n;
   if (sel.value) await abrirModelo3d(sel.value);
-  else { $("#m3d-panel").classList.add("oculto"); $("#m3d-res").classList.add("oculto"); m3d.nombre = null; }
+  else { $("#m3d-panel").classList.add("oculto"); $("#m3d-res").classList.add("oculto"); document.querySelectorAll(".res-3d").forEach(x => x.classList.add("oculto")); m3d.nombre = null; }
 }
 
 async function abrirModelo3d(nombre) {
@@ -3781,7 +3781,7 @@ async function abrirModelo3dSin(nombre) {
   $("#sap-contenido").classList.remove("oculto");
   $("#m3d-panel").classList.remove("oculto");
   m3d.res = null; m3d.vigente = false;
-  $("#m3d-res").classList.add("oculto");
+  $("#m3d-res").classList.add("oculto"); document.querySelectorAll(".res-3d").forEach(x => x.classList.add("oculto"));
   await m3dActualizar();
   try { m3dMostrarRes(await api("GET", M3("/resultado")), true); } catch { /* sin análisis */ }
 }
@@ -4081,7 +4081,7 @@ function m3dMostrarRes(r, guardado) {
   const pc = x => x == null ? "—" : (100 * x).toFixed(0) + " %";
   const celda = x => h("td", { class: x == null ? "" : (x > 1 ? "nocumple" : "cumple") }, f2(x));
   const tabla = (id, cab, filas) => $(id).replaceChildren(h("thead", {}, h("tr", {}, ...cab.map(t => h("th", {}, t)))), h("tbody", {}, ...filas));
-  $("#m3d-res").classList.remove("oculto");
+  $("#m3d-res").classList.remove("oculto"); document.querySelectorAll(".res-3d").forEach(x => x.classList.remove("oculto"));
   const mp = r.masa_participante, dX = r.direcciones.X, dY = r.direcciones.Y;
   const malos = r.acero.filter(a => a.razon > 1).length + r.madera.filter(m => m.FU > 1).length + r.deformaciones.filter(d => d.razon > 1).length;
   $("#m3d-resumen").replaceChildren(

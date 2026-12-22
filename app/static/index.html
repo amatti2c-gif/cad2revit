@@ -284,8 +284,144 @@
             <span style="color:#999">┄ excluido</span> <span style="color:#d0702a">┄ sin apoyo (no se modela)</span></div>
           <div class="sap-sel" id="sap-sel"></div>
         </div>
-        <div class="sap-cols">
-          <div class="panel"><div class="panel-tit"><span>Muros de marco plataforma (por defecto)</span></div>
+        <h2 class="sap-seccion">Cargas según la norma</h2>
+        <div class="panel"><div class="sap-form">
+              <label>Comuna (rellena la zona sísmica y, si está confirmado, el viento)
+                <select id="sel-comuna"><option value="">— elegir para rellenar —</option></select>
+                <span id="comuna-nota" class="tenue"></span></label>
+              <label>Categoría de ocupación (NCh1537 Tabla 1; fija I del sismo y del viento)
+                <select data-sap="cargas.categoria" id="sel-categoria">
+                  <option value="">— manual (I abajo) —</option>
+                  <option value="I">I: bajo riesgo: instalaciones agrícolas, bodegas menores, provisorias (I sismo 0,6; viento 0,87)</option>
+                  <option value="II">II: corrientes: viviendas, oficinas, comercio, bodegas (1,0; 1,0)</option>
+                  <option value="III">III: gran ocupación: colegios, salas de reunión (1,2; 1,15)</option>
+                  <option value="IV">IV: esenciales: hospitales, bomberos, policía (1,2; 1,15)</option></select></label>
+        </div></div>
+        <div class="sap-cols sap-cols3">
+          <div class="panel"><div class="panel-tit"><span>Peso propio y sobrecargas <span class="tenue">· NCh1537</span></span></div>
+            <div class="sap-form">
+              <label>Ancho colaborante (m; carga/m² → carga/m) <input data-sap="cargas.ancho_colaborante" id="sap-ancho" type="number" step="any"></label>
+              <label>Peso del techo (kgf/m²) <input data-sap="cargas.peso_techo" data-f="0.001" type="number" step="any" value="30"></label>
+              <label class="solo3d">Cubierta (3D, si el modelo no trae el techo de Revit)
+                <select data-sap="cargas.sin_cubierta"><option value="false" selected>con cubierta: peso, Lr y succión por ancho tributario</option>
+                  <option value="true">estructura sin cubierta: viento solo en las barras</option></select></label>
+              <label class="solo3d">Peso de cerramientos (kgf/m²; 3D: muros y paneles sin rigidez) <input data-sap="cargas.peso_cerramiento" data-f="0.001" type="number" step="any" value="15"></label>
+              <label>Peso del muro (kgf/m²) <input data-sap="muro.peso" data-f="0.001" type="number" step="any" value="50"></label>
+              <label>Sobrecarga de techo Lo (kgf/m²) <input data-sap="cargas.lo_techo" data-f="0.001" type="number" step="any" value="102"></label>
+              <label>Reducción de Lr (NCh1537 §8.2: área y pendiente)
+                <select data-sap="cargas.reducir_lr"><option value="true" selected>sí, según cálculo</option><option value="false">no (Lo completa)</option></select></label>
+            </div>
+          </div>
+          <div class="panel"><div class="panel-tit"><span>Viento <span class="tenue">· NCh432</span></span></div>
+            <div class="sap-form">
+              <label>I viento (NCh432) <input data-sap="cargas.importancia_viento" type="number" step="any" value="1"></label>
+              <label>Viento V (m/s; NCh432: Ancud y Castro 40, Calera de Tango 35) <input data-sap="cargas.v_viento" type="number" step="any" value="40"></label>
+              <label>Exposición <select data-sap="cargas.exposicion"><option>B</option><option selected>C</option><option>D</option></select></label>
+              <label>B: ancho del edificio normal al viento (m) <input data-sap="cargas.ancho_edificio" type="number" step="any" placeholder="≤ L: Cp −0,5"></label>
+              <label>Kzt <input data-sap="cargas.kzt" type="number" step="any" value="1"></label>
+              <label>GCpi (±) <input data-sap="cargas.gcpi" type="number" step="any" value="0.18"></label>
+            </div>
+          </div>
+          <div class="panel"><div class="panel-tit"><span>Sismo <span class="tenue">· NCh433:2026</span></span></div>
+            <div class="sap-form">
+              <label>Zona sísmica (NCh433:2026 Tabla 1; Ancud y Castro: 3) <select data-sap="cargas.zona"><option>1</option><option>2</option><option selected>3</option></select></label>
+              <label>Suelo (NCh433:2026 Tabla 2) <select data-sap="cargas.suelo"><option>A</option><option>B</option><option selected>C</option><option>D</option><option>E</option></select></label>
+              <label>I (Tabla 6: categoría I 0,6; II 1,0; III y IV 1,2) <input data-sap="cargas.importancia_sismo" type="number" step="any" value="1.0"></label>
+              <label class="solo3d">% de Lr en el peso sísmico (NCh433 5.5.1; techos: 0) <input data-sap="cargas.pct_lr_sismo" type="number" step="any" min="0" max="100" value="0"></label>
+              <label title="NCh433:2026 5.8.2: la acción vertical solo se exige en aleros, marquesinas, balcones y elementos vulnerables a ella">Sismo vertical
+                <select data-sap="cargas.sismo_vertical"><option value="false" selected>no incluir (NCh433 5.8.2)</option><option value="true">incluir: EZ = 2/3 del espectro horizontal</option></select></label>
+              <label class="solo3d" title="NCh433:2026 5.8.1 y 6.3.5.1: cada dirección se analiza por separado">Combinación de las direcciones X e Y
+                <select data-sap="cargas.combinacion_direcciones"><option value="independientes" selected>independientes: EX o EY (NCh433 5.8.1)</option><option value="100/30">100/30: EX + 0,3·EY (ASCE 7, más exigente)</option></select></label>
+              <label class="solo3d" title="NCh433:2026 6.2.1 (hasta 5 niveles y 20 m) y 6.2.7: estructura de un nivel con diafragma en el nivel superior">Método sísmico
+                <select data-sap="cargas.un_nivel_diafragma"><option value="false" selected>modal espectral (6.3)</option><option value="true">estático, un nivel con diafragma: 0,8·C (6.2.7)</option></select></label>
+              <label>Sistema de acero (Tabla 5) <select data-sap="cargas.sistema_acero"><option value="ninguno">solo gravitacional</option><option value="OMF" selected>OMF: marcos corrientes a momento (R 3,5; R0 3,5)</option><option value="IMF">IMF: marcos intermedios (R 5; R0 6)</option><option value="SMF">SMF: marcos especiales (R 7; R0 11)</option><option value="OCBF">OCBF: concéntricos corrientes (R 3; R0 3)</option><option value="SCBF">SCBF: concéntricos especiales (R 5,5; R0 8)</option><option value="EBF">EBF: excéntricos (R 6; R0 10)</option></select></label>
+              <label>Sistema de madera (Tabla 5) <select data-sap="cargas.sistema_madera"><option value="marco_plataforma" selected>marco plataforma (R 6,5; R0 7; 0,0025·h)</option><option value="madera_general">muros y sistemas arriostrados generales (R 5,5; R0 7; 0,002·h)</option><option value="CLT">CLT (R 2; R0 2)</option><option value="ninguno">ninguno</option></select></label>
+              <label>R0 (vacío = Tabla 5; manda el subsistema de menor R0, 5.7.2) <input data-sap="cargas.r0" type="number" step="any" placeholder="según sistema"></label>
+              <label>R (vacío = Tabla 5; para Cmáx) <input data-sap="cargas.r" type="number" step="any" placeholder="según sistema"></label>
+              <label>Torsión accidental: distancia del eje al centro de masas (m; usa B de arriba; vacío = eje de borde, × 1,3) <input data-sap="cargas.distancia_cm" type="number" step="any"></label>
+            </div>
+          </div>
+        </div>
+        <div class="panel solo2d"><div class="panel-tit"><span>Cargas y combinaciones <span class="tenue">· NCh3171</span></span></div>
+          <ul id="sap-cargas"></ul><ul id="sap-avisos" class="advertencias"></ul></div>
+
+        <h2 class="sap-seccion">Análisis</h2>
+        <div class="panel"><div class="panel-tit"><span>Opciones del modelo</span></div>
+            <div class="sap-form">
+              <label>Tamaño de malla (m) <input data-sap="malla" type="number" step="any" value="0.5"></label>
+              <label>Base de pilares <select data-sap="apoyo_pilares"><option value="rotula">fija (rotulada)</option><option value="empotrado">empotrada</option><option value="deslizante">deslizante</option></select></label>
+              <label>Modos (mínimo; se agregan hasta 90 % de masa en X y Z) <input data-sap="cargas.modos" type="number" step="1" value="12"></label>
+              <label>Matriz de masa <select data-sap="diseno.masa"><option value="concentrada" selected>concentrada en los nudos (como SAP2000)</option>
+                <option value="consistente">consistente</option></select></label>
+            </div>
+        </div>
+<details class="panel plegable solo2d"><summary><strong>Elementos del eje</strong>
+            <span class="tenue">— incluir o quitar elementos, base de pilares y ajustes de cada muro</span></summary>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-elementos"></table></div></details>
+        <div class="panel solo3d oculto" id="m3d-res"><div class="panel-tit"><span>Análisis 3D (PyNite) · NCh433:2026 espectral en X e Y (CQC), NCh3171</span></div>
+          <p id="m3d-resumen"></p>
+          <details id="m3d-peso-caja" class="oculto"><summary><strong>Peso sísmico: desglose y validación</strong> <span id="m3d-peso-sum"></span></summary>
+            <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-peso"></table></div>
+            <ul id="m3d-peso-chequeos"></ul><p class="tenue" id="m3d-peso-nota"></p></details>
+          <h3>Modos de vibrar, de mayor a menor masa traslacional</h3>
+          <div class="sap-cols">
+            <div><h4>Dirección X</h4><div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-modos-x"></table></div></div>
+            <div><h4>Dirección Y</h4><div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-modos-y"></table></div></div>
+          </div>
+          <p class="tenue" id="m3d-modos-nota"></p>
+          <h3>Reacciones basales por estado de carga (sin mayorar) y corte basal sísmico</h3>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-casos"></table></div>
+        </div>
+        <div class="panel solo2d oculto" id="sap-nube"><div class="panel-tit"><span>Análisis en la nube (PyNite) · NCh433:2026 espectral, NCh3171</span></div>
+          <p id="sap-nube-resumen"></p>
+          <h3>Modelo PyNite</h3>
+          <div class="fila-sap"><label>Ver <select id="visor-modo"></select></label>
+            <label>Escala <input id="visor-escala" type="range" min="0" max="100" value="50"></label>
+            <span id="visor-info" class="tenue"></span></div>
+          <svg id="visor-lienzo" viewBox="0 0 100 50"></svg>
+          <h3>Reacciones basales totales por estado de carga puro (sin mayorar)</h3>
+          <p class="tenue" id="sap-nube-casos-nota"></p>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-casos"></table></div>
+          <details><summary>Desplazamientos y esfuerzos máximos por estado de carga</summary>
+            <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-casos-max"></table></div></details>
+          <details><summary>Cargas aplicadas a cada elemento por estado de carga (tonf/m)</summary>
+            <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-cargas"></table></div></details>
+        </div>
+
+        <h2 class="sap-seccion">Diseño por material</h2>
+        <div class="panel material">
+          <div class="panel-tit"><span>Acero estructural <span class="tenue">· AISC 360-16 LRFD · AISC 341</span></span></div>
+            <h4>Parámetros de diseño</h4>
+            <div class="sap-form">
+              <label>Acero: Fy (MPa; A270ES = 270) <input data-sap="diseno.fy_mpa" type="number" step="any" value="270"></label>
+              <label>Acero: largo de pandeo y Lb fuera del plano (m; vacío = largo completo del elemento; en el plano se usa la distancia entre los elementos de acero que llegan) <input data-sap="diseno.lb" type="number" step="any"></label>
+              <label>Ry del acero (AISC 341; A36/A270ES ≈ 1,5, A572 Gr50 = 1,1) <input data-sap="diseno.ry" type="number" step="any" value="1.5"></label>
+            </div>
+            <div class="solo2d"><h4>Secciones de acero (m)</h4>
+            <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-secciones"></table></div></div>
+            <h4>Resultados</h4>
+            <div class="solo3d res-3d oculto">
+              <h4>Flexión en los dos ejes (H1-1), por elemento de Revit</h4>
+              <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-acero"></table></div>
+            </div>
+            <div class="solo2d res-2d oculto">
+              <h4>Por elemento de Revit</h4>
+              <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-acero"></table></div>
+              <h4>Pilares con la carga sísmica amplificada Ω0·E (NCh433:2026 5.3.3; AISC 341-22 D1.4a)</h4>
+          <p class="tenue">Ω0 = 3 en marcos a momento y 2 en arriostrados. Se exige cuando Pu/φPn &gt; 0,4 con las combinaciones
+            con sismo; la verificación es a carga axial, sin momentos.</p>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-omega"></table></div>
+          <h4>Columna fuerte – viga débil (AISC 341-16 E3.4a)</h4>
+          <p class="tenue">ΣM*pc / ΣM*pb &gt; 1,0 en cada nudo pilar–viga, con M*pc = Zc·(Fyc − Puc/Ag) y M*pb = 1,1·Ry·Fy·Zb (sin el
+            término Muv). Exigido en marcos especiales a momento; la excepción E3.4a(a) aplica a pilares del último piso o de
+            edificios de un piso con Puc &lt; 0,3·Fy·Ag.</p>
+          <p class="tenue" id="sap-nube-cfvd-nota"></p>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-cfvd"></table></div>
+            </div>
+        </div>
+        <div class="panel material">
+          <div class="panel-tit"><span>Madera: muros de marco plataforma <span class="tenue">· Manual de marco plataforma · NCh1198 · tensiones admisibles NCh3171 §9.2</span></span></div>
+            <h4>Parámetros de diseño</h4>
             <div class="sap-form">
               <label>Clavado perimetral OSB (mm) <select data-sap="muro.espaciamiento_clavos"><option>150</option><option selected>100</option><option>50</option></select></label>
               <label>Caras con OSB <select data-sap="muro.tableros"><option selected>1</option><option>2</option></select></label>
@@ -302,67 +438,8 @@
               <label>Rigidez del hold-down si es automático (tonf/m; HD12 = 1337) <input data-sap="muro.k_anclaje" type="number" step="any" value="1337"></label>
               <label>Unión al pilar: tracción admisible (tonf) <input data-sap="muro.t_union_pilar" type="number" step="any" placeholder="indicar (pernos al pilar)"></label>
               <label>Unión al pilar: rigidez (tonf/m) <input data-sap="muro.k_union_pilar" type="number" step="any" value="1337"></label>
-              <label>Peso del muro (kgf/m²) <input data-sap="muro.peso" data-f="0.001" type="number" step="any" value="50"></label>
-              <label>Tamaño de malla (m) <input data-sap="malla" type="number" step="any" value="0.5"></label>
-              <label>Base de pilares <select data-sap="apoyo_pilares"><option value="rotula">fija (rotulada)</option><option value="empotrado">empotrada</option><option value="deslizante">deslizante</option></select></label>
             </div>
-</div>
-          <div class="panel"><div class="panel-tit"><span>Cargas (NCh1537, NCh432, NCh433:2026)</span></div>
-            <div class="sap-form">
-              <label>Ancho colaborante (m; carga/m² → carga/m) <input data-sap="cargas.ancho_colaborante" id="sap-ancho" type="number" step="any"></label>
-              <label>Peso del techo (kgf/m²) <input data-sap="cargas.peso_techo" data-f="0.001" type="number" step="any" value="30"></label>
-              <label class="solo3d">Cubierta (3D, si el modelo no trae el techo de Revit)
-                <select data-sap="cargas.sin_cubierta"><option value="false" selected>con cubierta: peso, Lr y succión por ancho tributario</option>
-                  <option value="true">estructura sin cubierta: viento solo en las barras</option></select></label>
-              <label class="solo3d">Peso de cerramientos (kgf/m²; 3D: muros y paneles sin rigidez) <input data-sap="cargas.peso_cerramiento" data-f="0.001" type="number" step="any" value="15"></label>
-              <label>Sobrecarga de techo Lo (kgf/m²) <input data-sap="cargas.lo_techo" data-f="0.001" type="number" step="any" value="102"></label>
-              <label>Reducción de Lr (NCh1537 §8.2: área y pendiente)
-                <select data-sap="cargas.reducir_lr"><option value="true" selected>sí, según cálculo</option><option value="false">no (Lo completa)</option></select></label>
-              <label>Comuna (rellena la zona sísmica y, si está confirmado, el viento)
-                <select id="sel-comuna"><option value="">— elegir para rellenar —</option></select>
-                <span id="comuna-nota" class="tenue"></span></label>
-              <label>Categoría de ocupación (NCh1537 Tabla 1; fija I del sismo y del viento)
-                <select data-sap="cargas.categoria" id="sel-categoria">
-                  <option value="">— manual (I abajo) —</option>
-                  <option value="I">I: bajo riesgo: instalaciones agrícolas, bodegas menores, provisorias (I sismo 0,6; viento 0,87)</option>
-                  <option value="II">II: corrientes: viviendas, oficinas, comercio, bodegas (1,0; 1,0)</option>
-                  <option value="III">III: gran ocupación: colegios, salas de reunión (1,2; 1,15)</option>
-                  <option value="IV">IV: esenciales: hospitales, bomberos, policía (1,2; 1,15)</option></select></label>
-              <label>I viento (NCh432) <input data-sap="cargas.importancia_viento" type="number" step="any" value="1"></label>
-              <label>Viento V (m/s; NCh432: Ancud y Castro 40, Calera de Tango 35) <input data-sap="cargas.v_viento" type="number" step="any" value="40"></label>
-              <label>Exposición <select data-sap="cargas.exposicion"><option>B</option><option selected>C</option><option>D</option></select></label>
-              <label>B: ancho del edificio normal al viento (m) <input data-sap="cargas.ancho_edificio" type="number" step="any" placeholder="≤ L: Cp −0,5"></label>
-              <label>Kzt <input data-sap="cargas.kzt" type="number" step="any" value="1"></label>
-              <label>GCpi (±) <input data-sap="cargas.gcpi" type="number" step="any" value="0.18"></label>
-              <label>Zona sísmica (NCh433:2026 Tabla 1; Ancud y Castro: 3) <select data-sap="cargas.zona"><option>1</option><option>2</option><option selected>3</option></select></label>
-              <label>Suelo (NCh433:2026 Tabla 2) <select data-sap="cargas.suelo"><option>A</option><option>B</option><option selected>C</option><option>D</option><option>E</option></select></label>
-              <label>I (Tabla 6: categoría I 0,6; II 1,0; III y IV 1,2) <input data-sap="cargas.importancia_sismo" type="number" step="any" value="1.0"></label>
-              <label class="solo3d">% de Lr en el peso sísmico (NCh433 5.5.1; techos: 0) <input data-sap="cargas.pct_lr_sismo" type="number" step="any" min="0" max="100" value="0"></label>
-              <label title="NCh433:2026 5.8.2: la acción vertical solo se exige en aleros, marquesinas, balcones y elementos vulnerables a ella">Sismo vertical
-                <select data-sap="cargas.sismo_vertical"><option value="false" selected>no incluir (NCh433 5.8.2)</option><option value="true">incluir: EZ = 2/3 del espectro horizontal</option></select></label>
-              <label class="solo3d" title="NCh433:2026 5.8.1 y 6.3.5.1: cada dirección se analiza por separado">Combinación de las direcciones X e Y
-                <select data-sap="cargas.combinacion_direcciones"><option value="independientes" selected>independientes: EX o EY (NCh433 5.8.1)</option><option value="100/30">100/30: EX + 0,3·EY (ASCE 7, más exigente)</option></select></label>
-              <label class="solo3d" title="NCh433:2026 6.2.1 (hasta 5 niveles y 20 m) y 6.2.7: estructura de un nivel con diafragma en el nivel superior">Método sísmico
-                <select data-sap="cargas.un_nivel_diafragma"><option value="false" selected>modal espectral (6.3)</option><option value="true">estático, un nivel con diafragma: 0,8·C (6.2.7)</option></select></label>
-              <label>Sistema de acero (Tabla 5) <select data-sap="cargas.sistema_acero"><option value="ninguno">solo gravitacional</option><option value="OMF" selected>OMF: marcos corrientes a momento (R 3,5; R0 3,5)</option><option value="IMF">IMF: marcos intermedios (R 5; R0 6)</option><option value="SMF">SMF: marcos especiales (R 7; R0 11)</option><option value="OCBF">OCBF: concéntricos corrientes (R 3; R0 3)</option><option value="SCBF">SCBF: concéntricos especiales (R 5,5; R0 8)</option><option value="EBF">EBF: excéntricos (R 6; R0 10)</option></select></label>
-              <label>Sistema de madera (Tabla 5) <select data-sap="cargas.sistema_madera"><option value="marco_plataforma" selected>marco plataforma (R 6,5; R0 7; 0,0025·h)</option><option value="madera_general">muros y sistemas arriostrados generales (R 5,5; R0 7; 0,002·h)</option><option value="CLT">CLT (R 2; R0 2)</option><option value="ninguno">ninguno</option></select></label>
-              <label>R0 (vacío = Tabla 5; manda el subsistema de menor R0, 5.7.2) <input data-sap="cargas.r0" type="number" step="any" placeholder="según sistema"></label>
-              <label>R (vacío = Tabla 5; para Cmáx) <input data-sap="cargas.r" type="number" step="any" placeholder="según sistema"></label>
-              <label>Torsión accidental: distancia del eje al centro de masas (m; usa B de arriba; vacío = eje de borde, × 1,3) <input data-sap="cargas.distancia_cm" type="number" step="any"></label>
-              <label>Modos (mínimo; se agregan hasta 90 % de masa en X y Z) <input data-sap="cargas.modos" type="number" step="1" value="12"></label>
-              <label>Matriz de masa <select data-sap="diseno.masa"><option value="concentrada" selected>concentrada en los nudos (como SAP2000)</option>
-                <option value="consistente">consistente</option></select></label>
-              <label>Acero: Fy (MPa; A270ES = 270) <input data-sap="diseno.fy_mpa" type="number" step="any" value="270"></label>
-              <label>Acero: largo de pandeo y Lb fuera del plano (m; vacío = largo completo del elemento; en el plano se usa la distancia entre los elementos de acero que llegan) <input data-sap="diseno.lb" type="number" step="any"></label>
-              <label>Ry del acero (AISC 341; A36/A270ES ≈ 1,5, A572 Gr50 = 1,1) <input data-sap="diseno.ry" type="number" step="any" value="1.5"></label>
-              <label>Flecha vigas, carga total: L / <input data-sap="diseno.viga_total" type="number" step="any" value="240"></label>
-              <label>Flecha vigas, Lr o W sola: L / <input data-sap="diseno.viga_variable" type="number" step="any" value="360"></label>
-              <label>Lateral pilares y muros con viento: H / <input data-sap="diseno.lateral_viento" type="number" step="any" value="200"></label>
-              <label>Deriva sísmica (NCh433:2026 5.9.2 y Tabla 5): ·H <input data-sap="diseno.deriva_sismo" type="number" step="any" placeholder="según sistema (Tabla 5)"></label>
-            </div></div>
-        </div>
-        <div class="panel">
-          <details class="guia-muro"><summary>¿Qué datos pide el muro? Esquema y valores del Manual de marco plataforma</summary>
+            <details class="guia-muro"><summary>¿Qué datos pide el muro? Esquema y valores del Manual de marco plataforma</summary>
             <svg viewBox="0 0 900 435" class="esquema-muro" role="img" aria-label="Esquema de un muro de marco plataforma y sus datos">
   <defs><pattern id="osb" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0 8 L8 0" stroke="#c9a56a" stroke-width="1"/></pattern>
     <marker id="fl" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#333"/></marker></defs>
@@ -420,85 +497,62 @@
             <p class="tenue">La rigidez del segmento sale de la Ec. 2.22 del Manual con H, L, ①–⑤ y la rigidez del anclaje
               (⑥ o ⑦); la tracción del anclaje es T = V·H/L′ − (carga gravitacional)·L/(2·L′) (Ec. 3.30–3.31).</p>
           </details>
-        </div>
-        <details class="panel plegable solo2d"><summary><strong>Elementos del eje</strong>
-            <span class="tenue">— incluir o quitar elementos, base de pilares y ajustes de cada muro</span></summary>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-elementos"></table></div></details>
-        <div class="panel solo2d"><div class="panel-tit"><span>Secciones de acero (m)</span></div>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-secciones"></table></div></div>
-        <div class="sap-cols solo2d">
-          <div class="panel"><div class="panel-tit"><span>Rigidez de los muros (Manual de madera, Ec. 2.22)</span></div>
-            <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-muros"></table></div></div>
-          <div class="panel"><div class="panel-tit"><span>Cargas y combinaciones (NCh3171)</span></div>
-            <ul id="sap-cargas"></ul><ul id="sap-avisos" class="advertencias"></ul></div>
-        </div>
-        <div class="panel solo3d oculto" id="m3d-res"><div class="panel-tit"><span>Análisis 3D (PyNite) · NCh433:2026 espectral en X e Y (CQC), NCh3171</span></div>
-          <p id="m3d-resumen"></p>
-          <details id="m3d-peso-caja" class="oculto"><summary><strong>Peso sísmico: desglose y validación</strong> <span id="m3d-peso-sum"></span></summary>
-            <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-peso"></table></div>
-            <ul id="m3d-peso-chequeos"></ul><p class="tenue" id="m3d-peso-nota"></p></details>
-          <h3>Modos de vibrar, de mayor a menor masa traslacional</h3>
-          <div class="sap-cols">
-            <div><h4>Dirección X</h4><div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-modos-x"></table></div></div>
-            <div><h4>Dirección Y</h4><div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-modos-y"></table></div></div>
-          </div>
-          <p class="tenue" id="m3d-modos-nota"></p>
-          <h3>Reacciones basales por estado de carga (sin mayorar) y corte basal sísmico</h3>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-casos"></table></div>
-          <h3>Acero AISC 360-16 LRFD, flexión en los dos ejes (H1-1), por elemento de Revit</h3>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-acero"></table></div>
-          <h3>Muros de madera: corte en su plano y anclaje al volcamiento (Manual; tensiones admisibles)</h3>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-madera"></table></div>
-          <h3>Deformaciones: deriva sísmica y lateral por viento de pilares; flecha de vigas</h3>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-deform"></table></div></div>
-        <div class="panel solo2d oculto" id="sap-nube"><div class="panel-tit"><span>Análisis en la nube (PyNite) · NCh433:2026 espectral, NCh3171</span></div>
-          <p id="sap-nube-resumen"></p>
-          <h3>Modelo PyNite</h3>
-          <div class="fila-sap"><label>Ver <select id="visor-modo"></select></label>
-            <label>Escala <input id="visor-escala" type="range" min="0" max="100" value="50"></label>
-            <span id="visor-info" class="tenue"></span></div>
-          <svg id="visor-lienzo" viewBox="0 0 100 50"></svg>
-          <h3>Reacciones basales totales por estado de carga puro (sin mayorar)</h3>
-          <p class="tenue" id="sap-nube-casos-nota"></p>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-casos"></table></div>
-          <details><summary>Desplazamientos y esfuerzos máximos por estado de carga</summary>
-            <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-casos-max"></table></div></details>
-          <details><summary>Cargas aplicadas a cada elemento por estado de carga (tonf/m)</summary>
-            <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-cargas"></table></div></details>
-          <h3>Acero AISC 360-16 LRFD (por elemento de Revit)</h3>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-acero"></table></div>
-          <h3>Muros de madera: corte y anclaje al volcamiento (Manual, Ec. 3.29–3.31; tensiones admisibles NCh3171 §9.2)</h3>
-          <p class="tenue">T = V·H/L′ − (carga gravitacional)·L/(2·L′), con la peor combinación de servicio (controla 0,6D + W o 0,6D + E). Bordes unidos al pilar: el pilar de acero toma T a través de la unión; bordes en un vano: hold-down del catálogo del Manual.</p>
+            <h4>Resultados</h4>
+            <div class="solo2d"><h4>Rigidez de los muros (Ec. 2.22)</h4>
+              <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-muros"></table></div></div>
+            <div class="solo3d res-3d oculto">
+              <h4>Corte en su plano y anclaje al volcamiento</h4>
+              <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-madera"></table></div>
+            </div>
+            <div class="solo2d res-2d oculto">
+              <h4>Corte y anclaje al volcamiento (Ec. 3.29–3.31)</h4>
+              <p class="tenue">T = V·H/L′ − (carga gravitacional)·L/(2·L′), con la peor combinación de servicio (controla 0,6D + W o 0,6D + E). Bordes unidos al pilar: el pilar de acero toma T a través de la unión; bordes en un vano: hold-down del catálogo del Manual.</p>
           <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-madera"></table></div>
-          <h3>Pilares con la carga sísmica amplificada Ω0·E (NCh433:2026 5.3.3; AISC 341-22 D1.4a)</h3>
-          <p class="tenue">Ω0 = 3 en marcos a momento y 2 en arriostrados. Se exige cuando Pu/φPn &gt; 0,4 con las combinaciones
-            con sismo; la verificación es a carga axial, sin momentos.</p>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-omega"></table></div>
-          <h3>Columna fuerte – viga débil (AISC 341-16 E3.4a)</h3>
-          <p class="tenue">ΣM*pc / ΣM*pb &gt; 1,0 en cada nudo pilar–viga, con M*pc = Zc·(Fyc − Puc/Ag) y M*pb = 1,1·Ry·Fy·Zb (sin el
-            término Muv). Exigido en marcos especiales a momento; la excepción E3.4a(a) aplica a pilares del último piso o de
-            edificios de un piso con Puc &lt; 0,3·Fy·Ag.</p>
-          <p class="tenue" id="sap-nube-cfvd-nota"></p>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-cfvd"></table></div>
-          <h3>Deformaciones (servicio): flecha de vigas, desplazamiento lateral de pilares y muros</h3>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-deform"></table></div></div>
-        <div class="panel"><div class="panel-tit"><span>Verificación de hormigón armado ACI 318-19 (viga o columna rectangular)</span>
+            </div>
+        </div>
+        <div class="panel material">
+          <div class="panel-tit"><span>Hormigón armado <span class="tenue">· ACI 318-19 · viga o columna rectangular</span></span>
             <span class="acciones"><button class="sec" id="btn-hormigon">Verificar</button></span></div>
-          <div class="sap-form" id="form-hormigon">
-            <label>b (mm) <input data-h="b" type="number" step="any" value="300"></label>
-            <label>h (mm) <input data-h="h" type="number" step="any" value="500"></label>
-            <label>Recubrimiento al centro de barra (mm) <input data-h="recubrimiento" type="number" step="any" value="50"></label>
-            <label>f'c (MPa) <input data-h="fc" type="number" step="any" value="25"></label>
-            <label>fy (MPa) <input data-h="fy" type="number" step="any" value="420"></label>
-            <label>As inferior / tracción (mm²) <input data-h="as_inf" type="number" step="any" value="942"></label>
-            <label>As superior (mm²) <input data-h="as_sup" type="number" step="any" value="0"></label>
-            <label>Av estribo, todas las ramas (mm²) <input data-h="av" type="number" step="any" value="157"></label>
-            <label>s estribos (mm) <input data-h="s" type="number" step="any" value="150"></label>
-            <label>Mu (kN·m) <input data-h="Mu" type="number" step="any" value="0"></label>
-            <label>Vu (kN) <input data-h="Vu" type="number" step="any" value="0"></label>
-            <label>Pu (kN, + compresión; columna) <input data-h="Pu" type="number" step="any" value="0"></label>
-          </div>
-          <div id="res-hormigon"></div></div>
+            <h4>Parámetros de diseño</h4>
+            <p class="tenue">Los elementos de hormigón del modelo de Revit no entran al análisis (se listan en los avisos del análisis); verifica aquí su sección con los esfuerzos mayorados. Las fundaciones se diseñan en la pestaña «Fundaciones».</p>
+            <div class="sap-form" id="form-hormigon">
+              <label>f'c (MPa) <input data-h="fc" type="number" step="any" value="25"></label>
+              <label>fy (MPa) <input data-h="fy" type="number" step="any" value="420"></label>
+              <label>Recubrimiento al centro de barra (mm) <input data-h="recubrimiento" type="number" step="any" value="50"></label>
+              <h4>Sección y armaduras</h4>
+              <label>b (mm) <input data-h="b" type="number" step="any" value="300"></label>
+              <label>h (mm) <input data-h="h" type="number" step="any" value="500"></label>
+              <label>As inferior / tracción (mm²) <input data-h="as_inf" type="number" step="any" value="942"></label>
+              <label>As superior (mm²) <input data-h="as_sup" type="number" step="any" value="0"></label>
+              <label>Av estribo, todas las ramas (mm²) <input data-h="av" type="number" step="any" value="157"></label>
+              <label>s estribos (mm) <input data-h="s" type="number" step="any" value="150"></label>
+              <h4>Esfuerzos mayorados</h4>
+              <label>Mu (kN·m) <input data-h="Mu" type="number" step="any" value="0"></label>
+              <label>Vu (kN) <input data-h="Vu" type="number" step="any" value="0"></label>
+              <label>Pu (kN, + compresión; columna) <input data-h="Pu" type="number" step="any" value="0"></label>
+            </div>
+            <h4>Resultados</h4>
+            <div id="res-hormigon"><p class="tenue">Ingresa la sección y sus esfuerzos y presiona «Verificar».</p></div>
+        </div>
+        <div class="panel material">
+          <div class="panel-tit"><span>Deformaciones (servicio) <span class="tenue">· NCh433:2026 5.9.2 · NCh3171</span></span></div>
+            <h4>Parámetros de diseño</h4>
+            <div class="sap-form">
+              <label>Flecha vigas, carga total: L / <input data-sap="diseno.viga_total" type="number" step="any" value="240"></label>
+              <label>Flecha vigas, Lr o W sola: L / <input data-sap="diseno.viga_variable" type="number" step="any" value="360"></label>
+              <label>Lateral pilares y muros con viento: H / <input data-sap="diseno.lateral_viento" type="number" step="any" value="200"></label>
+              <label>Deriva sísmica (NCh433:2026 5.9.2 y Tabla 5): ·H <input data-sap="diseno.deriva_sismo" type="number" step="any" placeholder="según sistema (Tabla 5)"></label>
+            </div>
+            <h4>Resultados</h4>
+            <div class="solo3d res-3d oculto">
+              <h4>Deriva sísmica y lateral por viento de pilares; flecha de vigas</h4>
+              <div class="tabla-wrap"><table class="tabla sap-tabla" id="m3d-deform"></table></div>
+            </div>
+            <div class="solo2d res-2d oculto">
+              <h4>Flecha de vigas, desplazamiento lateral de pilares y muros</h4>
+              <div class="tabla-wrap"><table class="tabla sap-tabla" id="sap-nube-deform"></table></div>
+            </div>
+        </div>
         <details class="panel solo2d" id="sap-borrador"><summary><strong>Borrador: SAP2000 (opcional)</strong>
             <span class="tenue">— el mismo modelo en SAP2000 con el agente local (sap2000-toolkit) o como .s2k</span></summary>
           <div class="fila-sap"><span id="sap-agente" class="tenue"></span>
