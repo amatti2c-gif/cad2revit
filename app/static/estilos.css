@@ -587,3 +587,5 @@ body.sin-scroll { overflow: hidden; }
 .panel.material .sap-form { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); column-gap: 24px; }
 .panel.material #form-hormigon h4 { grid-column: 1 / -1; margin: 6px 0 0; font-size: 12.5px; color: #555; }
 .panel.material .guia-muro { margin-top: 10px; }
+.sap-form-gen { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); column-gap: 32px; }
+.sap-form-gen select { width: 260px; flex: none; }

@@ -285,10 +285,9 @@
           <div class="sap-sel" id="sap-sel"></div>
         </div>
         <h2 class="sap-seccion">Cargas según la norma</h2>
-        <div class="panel"><div class="sap-form">
+        <div class="panel"><div class="sap-form sap-form-gen">
               <label>Comuna (rellena la zona sísmica y, si está confirmado, el viento)
-                <select id="sel-comuna"><option value="">— elegir para rellenar —</option></select>
-                <span id="comuna-nota" class="tenue"></span></label>
+                <select id="sel-comuna"><option value="">— elegir para rellenar —</option></select></label>
               <label>Categoría de ocupación (NCh1537 Tabla 1; fija I del sismo y del viento)
                 <select data-sap="cargas.categoria" id="sel-categoria">
                   <option value="">— manual (I abajo) —</option>
@@ -296,7 +295,8 @@
                   <option value="II">II: corrientes: viviendas, oficinas, comercio, bodegas (1,0; 1,0)</option>
                   <option value="III">III: gran ocupación: colegios, salas de reunión (1,2; 1,15)</option>
                   <option value="IV">IV: esenciales: hospitales, bomberos, policía (1,2; 1,15)</option></select></label>
-        </div></div>
+        </div>
+          <span id="comuna-nota" class="tenue"></span></div>
         <div class="sap-cols sap-cols3">
           <div class="panel"><div class="panel-tit"><span>Peso propio y sobrecargas <span class="tenue">· NCh1537</span></span></div>
             <div class="sap-form">
