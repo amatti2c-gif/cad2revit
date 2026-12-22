@@ -583,8 +583,8 @@
           cambiar en la tabla: con él la placa se predimensiona para que quepa (50 mm libres al borde) y el anclaje para su alto.</p>
         <div id="pb-estado" class="tenue"></div>
       </div>
-      <div class="sap-cols">
-        <div class="panel"><div class="panel-tit"><span>Pilares del modelo</span>
+      <h2 class="sap-seccion">Elementos</h2>
+      <div class="panel"><div class="panel-tit"><span>Pilares del modelo</span>
             <span class="acciones"><button class="sec" id="btn-pb-todos">Todos</button>
               <button class="sec" id="btn-pb-ninguno">Ninguno</button></span></div>
           <p class="tenue pb-nota"><strong>Una sola placa por cada sección de pilar</strong>: una fila por sección, con la envolvente
@@ -593,12 +593,15 @@
             marcar o desmarcar alguno. Px va en la dirección x del modelo (el largo N de la placa) y Py en y; en <em>cursiva</em> lo
             que viene de la fundación y en negrita lo que cambies. Clic en una fila para verla en los esquemas.</p>
           <div class="tabla-wrap pb-tabla-pilares"><table class="tabla" id="pb-pilares"></table></div>
-        </div>
-        <div class="panel"><div class="panel-tit"><span id="pb-par-tit">Parámetros</span>
-            <span class="acciones"><button class="sec" id="btn-pb-copiar" title="Usa estos parámetros en todas las secciones">Copiar a todas las secciones</button></span></div>
-          <p class="tenue pb-nota">Cada sección de pilar (cada placa) tiene sus propios parámetros: se editan los de la fila
+      </div>
+      <h2 class="sap-seccion">Diseño por material</h2>
+      <div class="panel material">
+        <div class="panel-tit"><span>Acero y hormigón: placa base y pernos de anclaje <span class="tenue">· AISC Design Guide 1 (3.ª ed.) · ACI 318-19 cap. 17</span></span>
+          <span class="acciones"><button class="sec" id="btn-pb-copiar" title="Usa estos parámetros en todas las secciones">Copiar a todas las secciones</button></span></div>
+        <h4 id="pb-par-tit">Parámetros de diseño</h4>
+        <p class="tenue pb-nota">Cada sección de pilar (cada placa) tiene sus propios parámetros: se editan los de la fila
             marcada en la tabla de arriba.</p>
-          <div class="sap-form pb-form">
+        <div class="sap-form pb-form">
             <div class="mc-sub">Hormigón</div>
             <label>f'c (MPa) <input data-pb="fc" type="number" step="1"></label>
             <label>Hormigón agrietado <select data-pb="agrietado"><option value="true">sí (ψc = 1,0)</option><option value="false">no</option></select></label>
@@ -622,16 +625,14 @@
             <label>Roce placa-hormigón (DG1 4-30) <select data-pb="roce"><option value="false">no considerar</option><option value="true">considerar (μ = 0,4)</option></select></label>
             <label>Sismo: hormigón en tracción × 0,75 <select data-pb="sismo_075"><option value="true">sí (ACI 17.10.5.4)</option><option value="false">no</option></select></label>
           </div>
-          <div class="fila-sap"><button class="pri" id="btn-pb-disenar">▶ Diseñar placas</button></div>
-        </div>
-      </div>
-      <div class="panel"><div class="panel-tit"><span>Esquemas y predimensionamiento</span><span class="tenue" id="pb-ref"></span></div>
-        <p class="tenue">Cada cota está enlazada a su parámetro: al escribir en un campo se marca su cota y el esquema se
+        <div class="fila-sap"><button class="pri" id="btn-pb-disenar">▶ Diseñar placas</button></div>
+        <details class="guia-muro" open><summary>Esquemas y predimensionamiento <span class="tenue" id="pb-ref"></span></summary>
+          <p class="tenue">Cada cota está enlazada a su parámetro: al escribir en un campo se marca su cota y el esquema se
           actualiza; con un clic en una cota se va a su campo. Disposición según DG1 4.5.3 y tabla 4-3: perno a la cara del
           pilar con holgura para la golilla y la soldadura, y 50 mm libres desde la perforación al borde de la placa.</p>
-        <div id="pb-esquemas" class="pb-esquemas"></div>
-      </div>
-      <div class="panel"><div class="panel-tit"><span>Placas base</span><span class="tenue" id="pb-norma"></span></div>
+          <div id="pb-esquemas" class="pb-esquemas"></div>
+        </details>
+        <h4>Resultados <span class="tenue" id="pb-norma"></span></h4>
         <div class="tabla-wrap"><table class="tabla" id="pb-resultados"></table></div>
         <div id="pb-detalle"></div>
       </div>
@@ -668,9 +669,94 @@
         <div id="fun-avance" class="sap-avance oculto"><div class="sap-avance-barra"><div id="fun-avance-relleno" class="relleno-avance"></div></div>
           <span id="fun-avance-txt"></span></div>
       </div>
-      <div class="sap-cols">
-        <div class="panel"><div class="panel-tit"><span>Geometría</span>
-            <span class="tenue">· en azul: dato de Revit de la fundación elegida; en naranja: cambiado en la app (↺ vuelve al de Revit)</span></div>
+      <div class="fun-elementos">
+      <h2 class="sap-seccion">Elementos</h2>
+      <div class="panel oculto" id="fun-esquema3d-panel">
+        <div class="panel-tit"><span>Esquema 3D de las fundaciones</span>
+          <span class="acciones"><span class="tenue">arrastra para girar, rueda para acercar</span></span></div>
+        <div id="fun-visor3d" class="m3d-visor"></div>
+        <div id="fun-esquema3d-estado" class="sap-leyenda" title="Con resultados del análisis: verde = la fundación pasa todas sus verificaciones (suelo, estabilidad y hormigón); rojo = alguna no pasa"></div>
+        <div class="tenue sap-leyenda"><span style="color:#8d8d8d">▮ cimiento / zapata / sobrecimiento</span>
+          <span style="color:#6d6d6d">▮ dado</span> <span style="color:#c9bfa6">▮ radier (no se modela)</span>
+          <span style="color:#2d6cdf">━ tramos del emparrillado (línea media)</span>
+          <span style="color:#1b6e20">▼ apoyo del modelo 3D sobre una fundación</span> <span style="color:#d0302a">▼ apoyo fuera de las fundaciones</span></div>
+        <ul id="fun-esquema3d-avisos" class="advertencias"></ul>
+        <details id="fun-editar" class="fun-editar">
+          <summary>Agregar o eliminar elementos de la fundación</summary>
+          <p class="tenue">Los cambios son de la app: el archivo de Revit se conserva. Un elemento eliminado no entra a la
+            modelación; uno agregado entra como si viniera de Revit (se une a los que toca y apoya en el suelo).</p>
+          <div class="fila-sap fun-agregar">
+            <label>Elemento <select id="fun-ag-clase">
+              <option value="zapata">zapata aislada</option><option value="viga">viga de fundación</option>
+              <option value="zapata_corrida">zapata corrida</option><option value="muro">sobrecimiento (pedestal)</option></select></label>
+            <label><span id="fun-ag-lbl-desde">Centro</span> <select id="fun-ag-desde"></select></label>
+            <span id="fun-ag-xy1"><label>X (m) <input id="fun-ag-x1" type="number" step="any"></label>
+              <label>Y (m) <input id="fun-ag-y1" type="number" step="any"></label></span>
+            <span id="fun-ag-hasta-w"><label>Hasta <select id="fun-ag-hasta"></select></label>
+              <span id="fun-ag-xy2"><label>X (m) <input id="fun-ag-x2" type="number" step="any"></label>
+                <label>Y (m) <input id="fun-ag-y2" type="number" step="any"></label></span></span>
+            <label>Ancho B (cm) <input id="fun-ag-ancho" type="number" step="any" value="60"></label>
+            <label id="fun-ag-lbl-largo">Largo L (cm) <input id="fun-ag-largo" type="number" step="any" value="60"></label>
+            <label>Alto h (cm) <input id="fun-ag-alto" type="number" step="any" value="40"></label>
+            <label>Cota superior (m) <input id="fun-ag-zsup" type="number" step="any"></label>
+            <button type="button" id="btn-fun-agregar">Agregar</button>
+          </div>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="fun-elementos"></table></div>
+        </details>
+      </div>
+      <div class="panel oculto" id="fun-lineas-panel">
+        <div class="panel-tit"><span>Fundaciones del modelo 3D</span></div>
+        <div class="fila-sap">
+          <button type="button" class="sec" id="btn-fun-ant" title="Fundación anterior">◀</button>
+          <label>Fundación <select id="sel-linea-fun"></select></label>
+          <button type="button" class="sec" id="btn-fun-sig" title="Fundación siguiente">▶</button>
+          <label><input type="checkbox" id="chk-fun-malas"> solo las que no cumplen</label>
+          <span id="fun-cuenta" class="tenue"></span>
+        </div>
+        <p id="fun-tipo"></p>
+        <svg id="fun-planta" viewBox="0 0 100 40" role="img" aria-label="Planta de las fundaciones con la presión de contacto"></svg>
+        <div id="fun-planta-leyenda" class="tenue sap-leyenda"></div>
+        <details id="fun-todas"><summary id="fun-todas-tit">Resumen de todas las fundaciones</summary>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="fun-lineas"></table></div></details>
+        <p id="fun-nota-lineas" class="tenue"></p>
+      </div>
+      <div class="panel oculto" id="fun-res">
+        <div class="panel-tit"><span>Resultados de la fundación</span></div>
+        <p id="fun-resumen"></p>
+      </div>
+      </div>
+      <h2 class="sap-seccion">Diseño por material</h2>
+      <div class="panel material">
+        <div class="panel-tit"><span>Suelo: presiones y estabilidad <span class="tenue">· NCh433:2026 7.2.1 · NCh3171 9.2.1 · combinaciones de servicio</span></span></div>
+          <h4>Parámetros de diseño</h4>
+            <div class="sap-form">
+              <label>Balasto ks (kgf/cm³) <input data-sap="fundacion.ks" type="number" step="any" value="3"></label>
+              <label>Presión admisible estática (tonf/m²) <input data-sap="fundacion.q_adm" type="number" step="any" value="15"></label>
+              <label>Presión admisible eventual, viento o sismo (tonf/m²) <input data-sap="fundacion.q_adm_eventual" type="number" step="any" placeholder="1,33 × estática"></label>
+              <label>Peso unitario del suelo (tonf/m³) <input data-sap="fundacion.gamma_suelo" type="number" step="any" value="1.8"></label>
+              <label>Coeficiente de roce suelo-hormigón <input data-sap="fundacion.roce" type="number" step="any" value="0.4"></label>
+              <label title="Rankine: Kp = tan²(45° + φ/2)">Ángulo de roce interno del suelo φ (°) <input data-sap="fundacion.phi_suelo" type="number" step="any" value="30"></label>
+              <label title="Fracción del empuje pasivo que se considera en el deslizamiento (movilizarlo entero exige desplazamientos grandes); 0 = sin empuje pasivo. Solo actúa bajo el nivel del terreno">Empuje pasivo considerado (% de Kp) <input data-sap="fundacion.fraccion_pasivo" data-f="0.01" type="number" step="any" value="50"></label>
+              <label title="1,0: zapatas corridas conectadas entre sí; el cálculo por eje, sin esa continuidad ni el empuje pasivo, es conservador">FS mínimo al deslizamiento <input data-sap="fundacion.fs_deslizamiento" type="number" step="any" value="1.0"></label>
+              <label title="Momento estabilizante / momento volcante del sistema de fundación, alrededor del borde de su huella; combinaciones con D completa">FS mínimo al volcamiento (D completa) <input data-sap="fundacion.fs_volcamiento" type="number" step="any" value="1.2"></label>
+              <label title="Área en compresión y volcamiento de las zapatas: cada dirección de análisis por separado (uniaxial) o con las dos excentricidades juntas">Verificación de zapatas
+                <select data-sap="fundacion.una_direccion"><option value="false" selected>biaxial: X e Y juntas (recomendado)</option><option value="true">una dirección a la vez (X o Y)</option></select></label>
+              <label title="NCh433:2026 7.2.1">Área mínima en compresión, D completa (%) <input data-sap="fundacion.pct_compresion" data-f="0.01" type="number" step="any" value="80"></label>
+              <label title="NCh3171:2010 9.2.1, NOTA: fundaciones superficiales aisladas con 0,6D + W y 0,6D + E: FS al volcamiento mayor que 1,5 y/o área comprimida mínima de 50 % (basta una)">Con 0,6D (NCh3171): FS al volcamiento mayor que <input data-sap="fundacion.fs_volcamiento_06d" type="number" step="any" value="1.5"></label>
+              <label title="NCh3171:2010 9.2.1, NOTA">… o área comprimida mínima (%) <input data-sap="fundacion.pct_compresion_06d" data-f="0.01" type="number" step="any" value="50"></label>
+            </div>
+          <h4>Resultados</h4>
+        <div class="fun-res-parte oculto">
+          <div class="fila-sap solo-suelo"><label>Presiones de <select id="fun-combo"></select></label><span id="fun-combo-info" class="tenue"></span></div>
+          <svg id="fun-lienzo" class="solo-suelo" viewBox="0 0 100 40"></svg>
+          <p id="fun-servicio-estado" class="solo-suelo"></p>
+        <div class="tabla-wrap solo-suelo"><table class="tabla sap-tabla" id="fun-servicio"></table></div>
+        </div>
+      </div>
+      <div class="panel material">
+        <div class="panel-tit"><span>Hormigón armado: zapata y pedestal <span class="tenue">· ACI 318-19 · combinaciones mayoradas</span></span></div>
+          <h4>Parámetros de diseño</h4>
+          <div class="mc-sub">Geometría <span class="tenue">· en azul: dato de Revit de la fundación elegida; en naranja: cambiado en la app (↺ vuelve al de Revit)</span></div>
           <details class="guia-muro" open><summary>¿Qué es cada dato? Esquema de la fundación</summary>
             <svg viewBox="0 0 900 300" class="esquema-fun" role="img" aria-label="Esquema de los datos de geometría de la fundación">
   <defs><marker id="flf" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#333"/></marker>
@@ -737,27 +823,12 @@
               <label>⑦ Recubrimiento (cm) <input data-sap="fundacion.recubrimiento" data-f="0.01" type="number" step="any" value="5"></label>
               <label>⑧ Ancho de la placa o muro que apoya (cm) <input data-sap="fundacion.ancho_apoyo" data-f="0.01" type="number" step="any" value="20"></label>
           </div>
-          <div class="panel-tit"><span>Suelo y materiales</span></div>
-          <div class="sap-form">
-              <label>Balasto ks (kgf/cm³) <input data-sap="fundacion.ks" type="number" step="any" value="3"></label>
-              <label>Presión admisible estática (tonf/m²) <input data-sap="fundacion.q_adm" type="number" step="any" value="15"></label>
-              <label>Presión admisible eventual, viento o sismo (tonf/m²) <input data-sap="fundacion.q_adm_eventual" type="number" step="any" placeholder="1,33 × estática"></label>
-              <label>Peso unitario del suelo (tonf/m³) <input data-sap="fundacion.gamma_suelo" type="number" step="any" value="1.8"></label>
-              <label>Coeficiente de roce suelo-hormigón <input data-sap="fundacion.roce" type="number" step="any" value="0.4"></label>
-              <label title="Rankine: Kp = tan²(45° + φ/2)">Ángulo de roce interno del suelo φ (°) <input data-sap="fundacion.phi_suelo" type="number" step="any" value="30"></label>
-              <label title="Fracción del empuje pasivo que se considera en el deslizamiento (movilizarlo entero exige desplazamientos grandes); 0 = sin empuje pasivo. Solo actúa bajo el nivel del terreno">Empuje pasivo considerado (% de Kp) <input data-sap="fundacion.fraccion_pasivo" data-f="0.01" type="number" step="any" value="50"></label>
-              <label title="1,0: zapatas corridas conectadas entre sí; el cálculo por eje, sin esa continuidad ni el empuje pasivo, es conservador">FS mínimo al deslizamiento <input data-sap="fundacion.fs_deslizamiento" type="number" step="any" value="1.0"></label>
-              <label title="Momento estabilizante / momento volcante del sistema de fundación, alrededor del borde de su huella; combinaciones con D completa">FS mínimo al volcamiento (D completa) <input data-sap="fundacion.fs_volcamiento" type="number" step="any" value="1.2"></label>
-              <label title="Área en compresión y volcamiento de las zapatas: cada dirección de análisis por separado (uniaxial) o con las dos excentricidades juntas">Verificación de zapatas
-                <select data-sap="fundacion.una_direccion"><option value="false" selected>biaxial: X e Y juntas (recomendado)</option><option value="true">una dirección a la vez (X o Y)</option></select></label>
-              <label title="NCh433:2026 7.2.1">Área mínima en compresión, D completa (%) <input data-sap="fundacion.pct_compresion" data-f="0.01" type="number" step="any" value="80"></label>
-              <label title="NCh3171:2010 9.2.1, NOTA: fundaciones superficiales aisladas con 0,6D + W y 0,6D + E: FS al volcamiento mayor que 1,5 y/o área comprimida mínima de 50 % (basta una)">Con 0,6D (NCh3171): FS al volcamiento mayor que <input data-sap="fundacion.fs_volcamiento_06d" type="number" step="any" value="1.5"></label>
-              <label title="NCh3171:2010 9.2.1, NOTA">… o área comprimida mínima (%) <input data-sap="fundacion.pct_compresion_06d" data-f="0.01" type="number" step="any" value="50"></label>
+          <div class="mc-sub">Materiales</div>
+            <div class="sap-form">
               <label>f'c (MPa) <input data-sap="fundacion.fc" type="number" step="any" value="25"></label>
               <label>fy (MPa) <input data-sap="fundacion.fy" type="number" step="any" value="420"></label>
-          </div></div>
-        <div class="panel"><div class="panel-tit"><span>Armaduras (corte del sobrecimiento)</span>
-            <span class="acciones"><label class="link">Cargar lectura (.armaduras.json)<input id="inp-lectura-fun" type="file" accept=".json,application/json" hidden></label>
+            </div>
+          <div class="mc-sub fila-sap">Armaduras (corte del sobrecimiento) <span class="acciones"><label class="link">Cargar lectura (.armaduras.json)<input id="inp-lectura-fun" type="file" accept=".json,application/json" hidden></label>
               <button class="sec" id="btn-arm-revit">Desde Revit</button></span></div>
           <div class="fun-esquema-caja"><div class="tenue">Corte del sobrecimiento con los datos ingresados (a escala)</div>
             <svg id="fun-esquema" viewBox="0 0 100 100" role="img" aria-label="Corte del sobrecimiento con su armadura"></svg></div>
@@ -776,69 +847,14 @@
               <label>Zapata: diámetro (mm) <input data-sap="fundacion.armaduras.fun_diametro_mm" type="number" step="any" value="10"></label>
               <label>Zapata: estribo φ (mm) <input data-sap="fundacion.armaduras.fun_estribo_diametro_mm" type="number" step="any" value="8"></label>
               <label>Zapata: estribo @ (cm) <input data-sap="fundacion.armaduras.fun_estribo_separacion_cm" type="number" step="any" value="20"></label>
-          </div></div>
-      </div>
-      <div class="panel oculto" id="fun-esquema3d-panel">
-        <div class="panel-tit"><span>Esquema 3D de las fundaciones</span>
-          <span class="acciones"><span class="tenue">arrastra para girar, rueda para acercar</span></span></div>
-        <div id="fun-visor3d" class="m3d-visor"></div>
-        <div id="fun-esquema3d-estado" class="sap-leyenda" title="Con resultados del análisis: verde = la fundación pasa todas sus verificaciones (suelo, estabilidad y hormigón); rojo = alguna no pasa"></div>
-        <div class="tenue sap-leyenda"><span style="color:#8d8d8d">▮ cimiento / zapata / sobrecimiento</span>
-          <span style="color:#6d6d6d">▮ dado</span> <span style="color:#c9bfa6">▮ radier (no se modela)</span>
-          <span style="color:#2d6cdf">━ tramos del emparrillado (línea media)</span>
-          <span style="color:#1b6e20">▼ apoyo del modelo 3D sobre una fundación</span> <span style="color:#d0302a">▼ apoyo fuera de las fundaciones</span></div>
-        <ul id="fun-esquema3d-avisos" class="advertencias"></ul>
-        <details id="fun-editar" class="fun-editar">
-          <summary>Agregar o eliminar elementos de la fundación</summary>
-          <p class="tenue">Los cambios son de la app: el archivo de Revit se conserva. Un elemento eliminado no entra a la
-            modelación; uno agregado entra como si viniera de Revit (se une a los que toca y apoya en el suelo).</p>
-          <div class="fila-sap fun-agregar">
-            <label>Elemento <select id="fun-ag-clase">
-              <option value="zapata">zapata aislada</option><option value="viga">viga de fundación</option>
-              <option value="zapata_corrida">zapata corrida</option><option value="muro">sobrecimiento (pedestal)</option></select></label>
-            <label><span id="fun-ag-lbl-desde">Centro</span> <select id="fun-ag-desde"></select></label>
-            <span id="fun-ag-xy1"><label>X (m) <input id="fun-ag-x1" type="number" step="any"></label>
-              <label>Y (m) <input id="fun-ag-y1" type="number" step="any"></label></span>
-            <span id="fun-ag-hasta-w"><label>Hasta <select id="fun-ag-hasta"></select></label>
-              <span id="fun-ag-xy2"><label>X (m) <input id="fun-ag-x2" type="number" step="any"></label>
-                <label>Y (m) <input id="fun-ag-y2" type="number" step="any"></label></span></span>
-            <label>Ancho B (cm) <input id="fun-ag-ancho" type="number" step="any" value="60"></label>
-            <label id="fun-ag-lbl-largo">Largo L (cm) <input id="fun-ag-largo" type="number" step="any" value="60"></label>
-            <label>Alto h (cm) <input id="fun-ag-alto" type="number" step="any" value="40"></label>
-            <label>Cota superior (m) <input id="fun-ag-zsup" type="number" step="any"></label>
-            <button type="button" id="btn-fun-agregar">Agregar</button>
           </div>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="fun-elementos"></table></div>
-        </details>
-      </div>
-      <div class="panel oculto" id="fun-lineas-panel">
-        <div class="panel-tit"><span>Fundaciones del modelo 3D</span></div>
-        <div class="fila-sap">
-          <button type="button" class="sec" id="btn-fun-ant" title="Fundación anterior">◀</button>
-          <label>Fundación <select id="sel-linea-fun"></select></label>
-          <button type="button" class="sec" id="btn-fun-sig" title="Fundación siguiente">▶</button>
-          <label><input type="checkbox" id="chk-fun-malas"> solo las que no cumplen</label>
-          <span id="fun-cuenta" class="tenue"></span>
+          <h4>Resultados</h4>
+        <div class="fun-res-parte oculto">
+          <div class="mc-sub">Zapata como viga de fundación y ala transversal</div>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="fun-viga"></table></div>
+          <div class="mc-sub solo-suelo">Pedestal como muro (ACI 318-19 cap. 11)</div>
+          <div class="tabla-wrap solo-suelo"><table class="tabla sap-tabla" id="fun-pedestal"></table></div>
         </div>
-        <p id="fun-tipo"></p>
-        <svg id="fun-planta" viewBox="0 0 100 40" role="img" aria-label="Planta de las fundaciones con la presión de contacto"></svg>
-        <div id="fun-planta-leyenda" class="tenue sap-leyenda"></div>
-        <details id="fun-todas"><summary id="fun-todas-tit">Resumen de todas las fundaciones</summary>
-          <div class="tabla-wrap"><table class="tabla sap-tabla" id="fun-lineas"></table></div></details>
-        <p id="fun-nota-lineas" class="tenue"></p>
-      </div>
-      <div class="panel oculto" id="fun-res">
-        <div class="panel-tit"><span>Resultados</span></div>
-        <p id="fun-resumen"></p>
-        <div class="fila-sap solo-suelo"><label>Presiones de <select id="fun-combo"></select></label><span id="fun-combo-info" class="tenue"></span></div>
-        <svg id="fun-lienzo" class="solo-suelo" viewBox="0 0 100 40"></svg>
-        <h3 class="solo-suelo">Suelo: combinaciones de servicio</h3>
-        <p id="fun-servicio-estado" class="solo-suelo"></p>
-        <div class="tabla-wrap solo-suelo"><table class="tabla sap-tabla" id="fun-servicio"></table></div>
-        <h3>Zapata como viga de fundación y ala transversal</h3>
-        <div class="tabla-wrap"><table class="tabla sap-tabla" id="fun-viga"></table></div>
-        <h3 class="solo-suelo">Pedestal como muro (ACI 318-19 cap. 11)</h3>
-        <div class="tabla-wrap solo-suelo"><table class="tabla sap-tabla" id="fun-pedestal"></table></div>
       </div>
     </section>
 
@@ -875,26 +891,20 @@
             · diseño: <span style="color:#1b6e20">━ ≤0,7</span> <span style="color:#e0a000">━ ≤1</span> <span style="color:#b00020">━ &gt;1</span></div>
           <div class="tenue" id="cos-planta-nota"></div>
         </div>
+        <h2 class="sap-seccion">Cargas según la norma</h2>
         <div class="sap-cols">
-          <div class="panel"><div class="panel-tit"><span>Perfil, acero y tensores</span></div>
-            <div class="tenue">Perfil de cada tipo de Revit (mm): «CA 150x50x15x2» (C atiesada: alto × ala × labio × espesor),
-              «C 100x50x3», «ZA 200x70x20x2», «Tubular 100x50x2». Vacío = se lee del nombre del tipo.</div>
-            <div class="tabla-wrap"><table class="tabla sap-tabla" id="cos-perfiles"></table></div>
-            <div class="sap-form">
-              <label>fy (MPa; A270ES = 270) <input data-cos="fy" type="number" step="any" value="270"></label>
-              <label>Radio interior de doblado (mm) <input data-cos="radio_interior" type="number" step="any" placeholder="= espesor"></label>
-              <label>Tensores <select data-cos="tensores"><option value="auto" selected>auto (L/2 hasta 6 m; L/3 sobre 6 m)</option>
-                <option value="L/2">a L/2</option><option value="L/3">a L/3</option><option value="ninguno">sin tensores</option></select></label>
-              <label>La cubierta atornillada arriostra el ala superior <select data-cos="cubierta_arriostra"><option value="false" selected>no (Lb entre tensores)</option><option value="true">sí (flexión positiva)</option></select></label>
-              <label>Deformación máxima D + Lr: L / <input data-cos="limite_gravedad" type="number" step="any" value="200"></label>
-              <label>Deformación máxima viento: L / <input data-cos="limite_viento" type="number" step="any" value="150"></label>
-            </div></div>
-          <div class="panel"><div class="panel-tit"><span>Cargas (NCh1537, NCh432)</span></div>
+          <div class="panel"><div class="panel-tit"><span>Peso propio y sobrecargas <span class="tenue">· NCh1537</span></span></div>
             <div class="sap-form">
               <label>Cubierta, fijaciones y aislación (kgf/m²) <input data-cos="peso_cubierta" type="number" step="any" value="15"></label>
               <label>Lo sobrecarga de techo (kgf/m²) <input data-cos="lo_techo" type="number" step="any" value="102"></label>
               <label>Reducir Lr por área y pendiente (§8.2) <select data-cos="reducir_lr"><option value="true" selected>sí</option><option value="false">no</option></select></label>
               <label>Nieve (kgf/m² en proyección horizontal) <input data-cos="nieve" type="number" step="any" value="0"></label>
+              <label>Ancho colaborante (m) <input data-cos="ancho_colaborante" type="number" step="any" placeholder="según la separación"></label>
+              <label>Pendiente del techo (°) <input data-cos="pendiente" type="number" step="any" placeholder="desde Revit"></label>
+            </div>
+          </div>
+          <div class="panel"><div class="panel-tit"><span>Viento de componentes y revestimientos <span class="tenue">· NCh432</span></span></div>
+            <div class="sap-form">
               <label>Velocidad básica del viento (m/s) <input data-cos="v_viento" type="number" step="any" value="40"></label>
               <label>Exposición <select data-cos="exposicion"><option>B</option><option selected>C</option><option>D</option></select></label>
               <label>Kd <input data-cos="kd" type="number" step="any" value="0.85"></label>
@@ -904,13 +914,36 @@
               <label>Altura media del techo h (m) <input data-cos="h_techo" type="number" step="any" placeholder="desde Revit"></label>
               <label>Zona de viento <select data-cos="zona_viento"><option value="auto" selected>según la posición (1, 2 o 3)</option>
                 <option value="1">1 (interior) en todas</option><option value="2">2 (bordes) en todas</option><option value="3">3 (esquinas) en todas</option></select></label>
-              <label>Ancho colaborante (m) <input data-cos="ancho_colaborante" type="number" step="any" placeholder="según la separación"></label>
-              <label>Pendiente del techo (°) <input data-cos="pendiente" type="number" step="any" placeholder="desde Revit"></label>
-              <label>Distancia máx. a la viga de apoyo bajo la costanera (m) <input data-cos="tol_apoyo" type="number" step="any" value="1"></label>
-            </div></div>
+            </div>
+          </div>
         </div>
-        <div class="panel oculto" id="cos-res">
-          <div class="panel-tit"><span>Resultados</span></div>
+        <h2 class="sap-seccion">Análisis</h2>
+        <div class="panel"><div class="panel-tit"><span>Opciones del modelo</span></div>
+            <div class="sap-form">
+              <label>Distancia máx. a la viga de apoyo bajo la costanera (m) <input data-cos="tol_apoyo" type="number" step="any" value="1"></label>
+            </div>
+        </div>
+        <h2 class="sap-seccion">Diseño por material</h2>
+        <div class="panel material">
+          <div class="panel-tit"><span>Acero conformado en frío: costaneras <span class="tenue">· AISI S100-16 · NCh427/2 · combinaciones NCh3171</span></span></div>
+          <h4>Parámetros de diseño</h4>
+          <div class="tenue">Perfil de cada tipo de Revit (mm): «CA 150x50x15x2» (C atiesada: alto × ala × labio × espesor),
+              «C 100x50x3», «ZA 200x70x20x2», «Tubular 100x50x2». Vacío = se lee del nombre del tipo.</div>
+          <div class="tabla-wrap"><table class="tabla sap-tabla" id="cos-perfiles"></table></div>
+            <div class="sap-form">
+              <label>fy (MPa; A270ES = 270) <input data-cos="fy" type="number" step="any" value="270"></label>
+              <label>Radio interior de doblado (mm) <input data-cos="radio_interior" type="number" step="any" placeholder="= espesor"></label>
+              <label>Tensores <select data-cos="tensores"><option value="auto" selected>auto (L/2 hasta 6 m; L/3 sobre 6 m)</option>
+                <option value="L/2">a L/2</option><option value="L/3">a L/3</option><option value="ninguno">sin tensores</option></select></label>
+              <label>La cubierta atornillada arriostra el ala superior <select data-cos="cubierta_arriostra"><option value="false" selected>no (Lb entre tensores)</option><option value="true">sí (flexión positiva)</option></select></label>
+            </div>
+          <div class="mc-sub">Deformaciones (servicio)</div>
+            <div class="sap-form">
+              <label>Deformación máxima D + Lr: L / <input data-cos="limite_gravedad" type="number" step="any" value="200"></label>
+              <label>Deformación máxima viento: L / <input data-cos="limite_viento" type="number" step="any" value="150"></label>
+            </div>
+          <h4>Resultados</h4>
+          <div class="oculto" id="cos-res">
           <ul id="cos-resumen" class="tenue"></ul>
           <div class="tabla-wrap"><table class="tabla sap-tabla" id="cos-sistemas"></table></div>
           <div class="cos-iterar">
@@ -948,6 +981,7 @@
             <div class="tabla-wrap"><table class="tabla sap-tabla" id="cos-det-tramos"></table></div>
             <div class="tabla-wrap"><table class="tabla sap-tabla" id="cos-det-ver"></table></div>
           </div>
+        </div>
         </div>
       </div>
     </section>

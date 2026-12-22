@@ -589,3 +589,6 @@ body.sin-scroll { overflow: hidden; }
 .panel.material .guia-muro { margin-top: 10px; }
 .sap-form-gen { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); column-gap: 32px; }
 .sap-form-gen select { width: 260px; flex: none; }
+.panel.material > .mc-sub { margin: 12px 0 6px; }
+.panel.material > .mc-sub.fila-sap { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.fun-elementos:not(:has(> .panel:not(.oculto))) { display: none; }

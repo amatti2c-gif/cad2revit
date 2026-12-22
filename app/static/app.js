@@ -2918,7 +2918,7 @@ function funOrigen(tres) {
   if (!tres) { funGeoInputs(null, false); $("#fun-esquema3d-panel").classList.add("oculto"); }
   $("#fun-nota-3d").classList.toggle("oculto", !tres);
   $("#fun-lineas-panel").classList.add("oculto");
-  $("#fun-res").classList.add("oculto");
+  $("#fun-res").classList.add("oculto"); $$(".fun-res-parte").forEach(x => x.classList.add("oculto"));
   try { localStorage.setItem("c2r-fun-origen", tres ? "3d" : "2d"); } catch {}
 }
 async function cargarFundacion3d() {
@@ -3291,7 +3291,7 @@ async function cargarFundacion() {
     "Este eje no trae la sección de fundación: vuelve a exportarlo con el botón «Eje a análisis» de Revit";
   fun.res = null;
   funEsquema();
-  $("#fun-res").classList.add("oculto");
+  $("#fun-res").classList.add("oculto"); $$(".fun-res-parte").forEach(x => x.classList.add("oculto"));
   // imagen del detalle de armaduras exportada desde Revit
   const caja = $("#fun-detalle");
   caja.classList.add("oculto");
@@ -3354,10 +3354,10 @@ function funMostrar(d) {
   fun.res = d;
   const f2 = x => x == null ? "—" : Number(x).toFixed(2), pc = x => x == null ? "—" : (100 * x).toFixed(0) + " %";
   const celda = r => h("td", { class: r == null ? "" : (r > 1 ? "nocumple" : "cumple") }, r == null ? "—" : f2(r));
-  $("#fun-res").classList.remove("oculto");
+  $("#fun-res").classList.remove("oculto"); $$(".fun-res-parte").forEach(x => x.classList.remove("oculto"));
   const s = d.resumen_suelo;
   // viga de fundación: no apoya en el suelo; solo diseño de hormigón armado
-  $$("#fun-res .solo-suelo").forEach(el => el.classList.toggle("oculto", !s));
+  $$("#tab-fundaciones .solo-suelo").forEach(el => el.classList.toggle("oculto", !s));
   if (!s) {
     $("#fun-resumen").replaceChildren(h("strong", {}, `Viga de fundación, L = ${f2(d.L)} m. `),
       "No apoya en el terreno: no se verifica estabilidad (presión, área en compresión, deslizamiento). Se diseña como viga de ",
@@ -3625,12 +3625,12 @@ function funEsquema() {
 
 $("#btn-fundacion").addEventListener("click", () => intentar(() => fun3.activo ? funAnalizar3d() : funAnalizar()));
 $$('input[name="fun-origen"]').forEach(el => el.addEventListener("change", () => intentar(async () => { funOrigen(el.value === "3d"); await cargarFundacion(); })));
-$("#sel-m3d-fun").addEventListener("change", ev => intentar(async () => { fun3.nombre = ev.target.value || null; $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto"); await cargarFundacion3d(); }));
+$("#sel-m3d-fun").addEventListener("change", ev => intentar(async () => { fun3.nombre = ev.target.value || null; $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto"); $$(".fun-res-parte").forEach(x => x.classList.add("oculto")); await cargarFundacion3d(); }));
 FUN_GEO.forEach(k => $(`[data-sap="fundacion.${k}"]`)?.addEventListener("change", ev => {
   if (ev.target.dataset.linea) intentar(() => funCambioRevit(ev.target));
 }));
 $("#sel-geo-fun").addEventListener("change", ev => { fun3.geo = ev.target.value || null; funGeoInputs(null, !!fun3.geo);
-  fun3.d = null; $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto"); intentar(cargarFundacion3d); });
+  fun3.d = null; $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto"); $$(".fun-res-parte").forEach(x => x.classList.add("oculto")); intentar(cargarFundacion3d); });
 $("#inp-fun-revit").addEventListener("change", ev => intentar(async () => {
   const f = ev.target.files[0];
   if (!f) return;
@@ -3650,7 +3650,7 @@ $("#btn-fun-borrar-geo").addEventListener("click", ev => intentar(async () => {
   await api("DELETE", P(`/fundaciones-revit/${encodeURIComponent(fun3.geo)}`));
   toast(`Geometría ${fun3.geo.replace(/^fun-/, "")} eliminada`);
   fun3.geo = null; fun3.d = null; fun3.cambios = {}; fun3.edicion = { eliminados: [], agregados: [] };
-  $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto");
+  $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto"); $$(".fun-res-parte").forEach(x => x.classList.add("oculto"));
   await cargarFundacion3d();
 }));
 $("#btn-fun-borrar-m3d").addEventListener("click", ev => intentar(async () => {
@@ -3662,7 +3662,7 @@ $("#btn-fun-borrar-m3d").addEventListener("click", ev => intentar(async () => {
   toast(`Modelo 3D ${fun3.nombre.replace(/^3d-/, "")} eliminado`);
   if (m3d.nombre === fun3.nombre) m3d.nombre = null;
   fun3.nombre = null; fun3.d = null;
-  $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto");
+  $("#fun-lineas-panel").classList.add("oculto"); $("#fun-res").classList.add("oculto"); $$(".fun-res-parte").forEach(x => x.classList.add("oculto"));
   await cargarFundacion3d();
 }));
 $("#btn-fun-borrar-eje").addEventListener("click", ev => intentar(async () => {
@@ -3673,7 +3673,7 @@ $("#btn-fun-borrar-eje").addEventListener("click", ev => intentar(async () => {
   await api("DELETE", P(`/sap/${encodeURIComponent(n)}`));
   toast(`${n} eliminado`);
   if (sap.nombre === n) sap.nombre = null;
-  $("#fun-res").classList.add("oculto");
+  $("#fun-res").classList.add("oculto"); $$(".fun-res-parte").forEach(x => x.classList.add("oculto"));
   await cargarFundacion();
 }));
 try { if (localStorage.getItem("c2r-fun-origen") === "3d") funOrigen(true); } catch {}
@@ -5647,7 +5647,7 @@ function pbFormDeSeccion() {
   $$("[data-pb]").forEach(el => { const v = par[el.dataset.pb]; el.value = typeof v === "boolean" ? String(v) : (v ?? ""); });
   const i = pbPorSeccion(pb.datos?.pilares || []).findIndex(([x]) => x === sec);
   const t = $("#pb-par-tit");
-  if (t) t.textContent = sec ? `Parámetros de PB-${i + 1} · ${sec}` : "Parámetros";
+  if (t) t.textContent = sec ? `Parámetros de diseño de PB-${i + 1} · ${sec}` : "Parámetros de diseño";
 }
 
 function pbLeerForm() {
