@@ -1,4 +1,4 @@
-// Editor de láminas (pestaña 10): la hoja A1 a escala real con sus vistas, para moverlas, recortarlas, cambiar su escala,
+// Editor de láminas (pestaña «Planos IFC»): la hoja A1 a escala real con sus vistas, para moverlas, recortarlas, cambiar su escala,
 // alinearlas y agregar vistas desde el navegador de proyecto. Coordenadas en mm de papel (0..841 × 0..594), las mismas
 // con que el servidor arma el PDF.
 
@@ -172,7 +172,7 @@ function catalogo() {
     out.push(g);
   }
   const arm = E.armaduras() || [];
-  if (arm.length) out.push({ titulo: "Armaduras de fundación (pestaña 7)", grupos: [["Secciones", arm.map(a => ({ tipo: "armadura",
+  if (arm.length) out.push({ titulo: "Armaduras de fundación (pestaña «Fundaciones»)", grupos: [["Secciones", arm.map(a => ({ tipo: "armadura",
     fuente: a.fuente, elemento: a.elemento, nombre: `DETALLE ARMADURAS ${a.nombre.split(" · ").pop()}`.toUpperCase(), escala: 10 }))]] });
   return out;
 }

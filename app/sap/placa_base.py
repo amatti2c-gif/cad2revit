@@ -1,4 +1,4 @@
-"""Placas base y pernos de anclaje de los pilares, con las reacciones de los apoyos del análisis (pestaña 6), según la
+"""Placas base y pernos de anclaje de los pilares, con las reacciones de los apoyos del análisis (pestaña «Análisis y diseño»), según la
 AISC Design Guide 1, 3.ª edición (Base Connection Design for Steel Structures, 2024), capítulo 4, y ACI 318-19 cap. 17.
 
 Placa (DG1 4.3.1, 4.3.7, 4.3.8, 4.3.11):

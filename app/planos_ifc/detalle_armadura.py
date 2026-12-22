@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Detalle de armaduras de una sección de fundación (pedestal + zapata o viga de fundación) para las láminas, en SVG
 vectorial (mm de papel) con el estilo de los planos: hormigón, estribos, barras con su marca y línea guía, cotas en cm,
-niveles de terreno y sello, emplantillado y título con escala. Los datos son los de la pestaña 7 (geometría y
+niveles de terreno y sello, emplantillado y título con escala. Los datos son los de la pestaña «Fundaciones» (geometría y
 ArmadurasFundacion del modelo de cálculo)."""
 
 from __future__ import annotations

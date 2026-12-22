@@ -2174,7 +2174,7 @@ def _detalle_eje(f: Path, ext: str) -> Path:
 @app.post("/api/proyectos/{pid}/sap/{nombre}/detalle")
 async def subir_detalle_eje(pid: str, nombre: str, imagen: UploadFile = File(...)):
     """Imagen del detalle de armaduras del sobrecimiento (la exporta Revit con «Eje a análisis»): solo de referencia
-    para ingresar las armaduras en la pestaña 7 (no se lee con la API: no tiene costo)."""
+    para ingresar las armaduras en la pestaña «Fundaciones» (no se lee con la API: no tiene costo)."""
     f = _eje_sap(_proyecto(pid), nombre)
     datos = await imagen.read()
     if len(datos) > 8 * 1024 * 1024:
@@ -2205,10 +2205,10 @@ def fundacion_eje(pid: str, nombre: str, pedido: PedidoFundacion):
     f = _eje_sap(_proyecto(pid), nombre)
     rf = f.with_name(f.name.replace(".sap.json", ".resultado.json"))
     if not rf.is_file():
-        raise HTTPException(409, "Primero analiza el eje en la pestaña 6 (las cargas salen de sus apoyos)")
+        raise HTTPException(409, "Primero analiza el eje en la pestaña «Análisis y diseño» (las cargas salen de sus apoyos)")
     res = json.loads(rf.read_text(encoding="utf-8"))
     if res.get("version") != VERSION_RESULTADO or not res.get("apoyos"):
-        raise HTTPException(409, "El análisis del eje es de una versión anterior: vuelve a analizarlo en la pestaña 6")
+        raise HTTPException(409, "El análisis del eje es de una versión anterior: vuelve a analizarlo en la pestaña «Análisis y diseño»")
     par = dict(pedido.parametros or {})
     arm = par.pop("armaduras", {}) or {}
     try:
@@ -2246,7 +2246,7 @@ def fundacion_guardada(pid: str, nombre: str):
     return json.loads(r.read_text(encoding="utf-8"))
 
 
-# ------------------------------------------------------------------ modelos 3D (pestaña 6, modo 3D)
+# ------------------------------------------------------------------ modelos 3D (pestaña «Análisis y diseño», modo 3D)
 def _modelo3d_f(d: Path, nombre: str) -> Path:
     f = d / "modelos3d" / f"{nombre}.modelo3d.json"
     if not re.fullmatch(r"[\w.\-]+", nombre) or not f.is_file():
@@ -2588,10 +2588,10 @@ def fundacion_modelo3d(pid: str, nombre: str, pedido: PedidoFundacion):
     f = _modelo3d_f(_proyecto(pid), nombre)
     rf = _hermano3d(f, ".resultado.json")
     if not rf.is_file():
-        raise HTTPException(400, "Primero analiza el modelo 3D (pestaña 6): sus reacciones son las cargas de la fundación")
+        raise HTTPException(400, "Primero analiza el modelo 3D (pestaña «Análisis y diseño»): sus reacciones son las cargas de la fundación")
     res = json.loads(rf.read_text(encoding="utf-8"))
     if not res.get("apoyos"):
-        raise HTTPException(400, "El análisis del modelo 3D es de una versión anterior: vuelve a analizarlo en la pestaña 6")
+        raise HTTPException(400, "El análisis del modelo 3D es de una versión anterior: vuelve a analizarlo en la pestaña «Análisis y diseño»")
     par = dict(pedido.parametros or {})
     arm = par.pop("armaduras", None) or {}
     # cambios del usuario a la geometría de Revit, por fundación (clave: id de Revit de su primer elemento); el valor de
@@ -2782,7 +2782,7 @@ def resultado_modelo3d(pid: str, nombre: str):
     return json.loads(r.read_text(encoding="utf-8"))
 
 
-# ------------------------------------------------------------------ costaneras (elementos secundarios, pestaña 8)
+# ------------------------------------------------------------------ costaneras (elementos secundarios, pestaña «Elementos secundarios»)
 def _costaneras(d: Path, nombre: str) -> Path:
     f = d / "costaneras" / f"{nombre}.costaneras.json"
     if not re.fullmatch(r"[\w.\-]+", nombre) or not f.is_file():
@@ -2927,12 +2927,12 @@ def resultado_costaneras(pid: str, nombre: str):
     return json.loads(r.read_text(encoding="utf-8"))
 
 
-# ------------------------------------------------------------------ placas base y pernos de anclaje (pestaña 7)
+# ------------------------------------------------------------------ placas base y pernos de anclaje (pestaña «Placas base»)
 _CACHE_SECC: dict = {}
 
 
 def _fuente_placas(d: Path, tipo: str, nombre: str) -> tuple[Path, dict, bool]:
-    """Modelo analizado de la pestaña 6: (archivo del modelo, resultado, es_3d)."""
+    """Modelo analizado de la pestaña «Análisis y diseño»: (archivo del modelo, resultado, es_3d)."""
     if tipo == "m3d":
         f = _modelo3d_f(d, nombre)
         rf = _hermano3d(f, ".resultado.json")
@@ -2944,15 +2944,15 @@ def _fuente_placas(d: Path, tipo: str, nombre: str) -> tuple[Path, dict, bool]:
     else:
         raise HTTPException(404, "Fuente desconocida")
     if not rf.is_file():
-        raise HTTPException(409, "Ese modelo aún no está analizado (pestaña 6)")
+        raise HTTPException(409, "Ese modelo aún no está analizado (pestaña «Análisis y diseño»)")
     res = json.loads(rf.read_text(encoding="utf-8"))
     if not res.get("apoyos"):
-        raise HTTPException(409, "El análisis es de una versión anterior: vuelve a analizarlo en la pestaña 6")
+        raise HTTPException(409, "El análisis es de una versión anterior: vuelve a analizarlo en la pestaña «Análisis y diseño»")
     return f, res, es_3d
 
 
 def _secciones_pilares(d: Path, tipo: str, nombre: str, f: Path) -> dict:
-    """Sección (forma y medidas en m) de cada pilar por su id de Revit, desde el modelo armado de la pestaña 6."""
+    """Sección (forma y medidas en m) de cada pilar por su id de Revit, desde el modelo armado de la pestaña «Análisis y diseño»."""
     clave = (str(f), f.stat().st_mtime_ns)
     if clave in _CACHE_SECC:
         return _CACHE_SECC[clave]
@@ -2981,7 +2981,7 @@ def _rect_linea(t: float, L: float, ancho: float, dir_xy, aislada: bool) -> tupl
 
 
 def _hormigon_pilares(d: Path, tipo: str, nombre: str, f: Path, res: dict) -> dict:
-    """Pedestal o fundación donde apoya cada pilar (por nudo), desde las fundaciones de la pestaña 8: un dado de Revit
+    """Pedestal o fundación donde apoya cada pilar (por nudo), desde las fundaciones de la pestaña «Fundaciones»: un dado de Revit
     bajo el pilar; si no, la zapata aislada; si no, la fundación corrida (su pedestal, o la zapata si no tiene) o la viga
     de fundación. Devuelve {nudo: {origen, desc, Px, Py, alto (mm)}}; los pilares sin fundación no aparecen."""
     out: dict = {}
@@ -3064,7 +3064,7 @@ def _placas_archivo(d: Path, tipo: str, nombre: str) -> Path:
 
 @app.get("/api/proyectos/{pid}/placas")
 def placas_fuentes(pid: str):
-    """Modelos analizados de la pestaña 6 (3D y ejes) que pueden dar las cargas de las placas base."""
+    """Modelos analizados de la pestaña «Análisis y diseño» (3D y ejes) que pueden dar las cargas de las placas base."""
     from app.memoria import nombre_modelo3d
     d = _proyecto(pid)
     out = []
@@ -3124,7 +3124,7 @@ class PedidoPlacas(BaseModel):
 
 
 def _hormigon_de(a: dict, horm: dict, cambios: dict, par) -> dict:
-    """Hormigón bajo un pilar: lo cambiado por el usuario, o el de la fundación (pestaña 8), o el de los parámetros."""
+    """Hormigón bajo un pilar: lo cambiado por el usuario, o el de la fundación (pestaña «Fundaciones»), o el de los parámetros."""
     base = horm.get(a["nudo"]) or {"origen": "parámetros", "desc": "sin fundación: parámetros generales",
                                    "Px": par.pedestal_x, "Py": par.pedestal_y, "alto": par.pedestal_alto}
     c = cambios.get(a["nudo"]) or {}
@@ -3166,7 +3166,7 @@ def _hormigon_grupo(hcs: list[tuple[str, dict]]) -> dict:
 @app.post("/api/proyectos/{pid}/placas/{tipo}/{nombre}")
 def placas_disenar(pid: str, tipo: str, nombre: str, pedido: PedidoPlacas):
     """Diseño de las placas base y sus pernos de anclaje (AISC Design Guide 1, 3.ª ed., y ACI 318-19 cap. 17) con las
-    reacciones de los apoyos y las combinaciones del análisis de la pestaña 6. Siempre UNA placa por sección de pilar:
+    reacciones de los apoyos y las combinaciones del análisis de la pestaña «Análisis y diseño». Siempre UNA placa por sección de pilar:
     con la envolvente de las cargas de todos sus pilares y el hormigón más chico de ellos."""
     from app.sap import placa_base as PB
     d = _proyecto(pid)
@@ -3303,7 +3303,7 @@ class DatosEmpresa(BaseModel):
     nombre: str = ""
     calculista: str = ""
     rut: str = ""
-    direccion: str = ""                  # rótulo de las láminas (pestaña 10)
+    direccion: str = ""                  # rótulo de las láminas (pestaña «Planos IFC»)
     telefono: str = ""
     correo: str = ""
 
@@ -3356,7 +3356,7 @@ def empresa_borrar_imagen(tipo: str):
         x.unlink()
 
 
-# ------------------------------------------------------------------ planos desde IFC/Bonsai (pestaña 10)
+# ------------------------------------------------------------------ planos desde IFC/Bonsai (pestaña «Planos IFC»)
 MAX_IFC = 300 * 1024 * 1024
 
 
@@ -3370,7 +3370,7 @@ def _planos_ifc():
 
 
 def _armaduras_fuentes(d: Path) -> list[dict]:
-    """Secciones de fundación con armaduras de la pestaña 7 (modelos 3D y ejes), para los detalles de las láminas."""
+    """Secciones de fundación con armaduras de la pestaña «Fundaciones» (modelos 3D y ejes), para los detalles de las láminas."""
     out = []
     if (d / "modelos3d").is_dir():
         from app.memoria import nombre_modelo3d
@@ -3394,7 +3394,7 @@ def _armaduras_fuentes(d: Path) -> list[dict]:
 
 
 def _armadura_fp(d: Path, fuente: str) -> dict:
-    """Geometría y armaduras (pestaña 7) de una sección de fundación: lo mismo que dibuja la memoria."""
+    """Geometría y armaduras (pestaña «Fundaciones») de una sección de fundación: lo mismo que dibuja la memoria."""
     tipo, _, n = fuente.partition("|")
     leer = lambda p: json.loads(p.read_text(encoding="utf-8"))  # noqa: E731
     if tipo == "m3d":
@@ -3587,7 +3587,7 @@ def ifc_pdf(pid: str):
     return FileResponse(p, media_type="application/pdf", filename=f"{nombre} - planos.pdf")
 
 
-# ------------------------------------------------------------------ memoria de cálculo (pestaña 9)
+# ------------------------------------------------------------------ memoria de cálculo (pestaña «Memoria de cálculo»)
 class PedidoMemoria(BaseModel):
     ejes: list[str] = []
     techos: list[str] = []
@@ -3862,7 +3862,7 @@ def _fuentes_memoria(d: Path, pedido: "PedidoMemoria", estricto: bool = False):
         f = _eje_sap(d, nombre)
         res = leer(f.with_name(nombre + ".resultado.json"))
         if not res and estricto:
-            raise HTTPException(409, f"El {nombre} no tiene análisis: analízalo en la pestaña 6")
+            raise HTTPException(409, f"El {nombre} no tiene análisis: analízalo en la pestaña «Análisis y diseño»")
         if res:
             ejes.append({"nombre": nombre, "eje": leer(f), "ajustes": _ajustes_eje(f), "resultado": res,
                          "fundacion": None if nombre in sin_fun else leer(f.with_name(nombre + ".fundacion.json"))})
@@ -3871,7 +3871,7 @@ def _fuentes_memoria(d: Path, pedido: "PedidoMemoria", estricto: bool = False):
         f = _costaneras(d, nombre)
         res = leer(f.with_name(nombre + ".resultado.json"))
         if not res and estricto:
-            raise HTTPException(409, f"Las costaneras de {nombre} no están verificadas: verifícalas en la pestaña 8")
+            raise HTTPException(409, f"Las costaneras de {nombre} no están verificadas: verifícalas en la pestaña «Elementos secundarios»")
         if res:
             techos.append({"nombre": nombre, "resultado": res})
     modelos = []
@@ -3884,7 +3884,7 @@ def _fuentes_memoria(d: Path, pedido: "PedidoMemoria", estricto: bool = False):
             continue
         res = leer(_hermano3d(f, ".resultado.json"))
         if not res and estricto:
-            raise HTTPException(409, f"El modelo 3D {nombre} no tiene análisis: analízalo en la pestaña 6 (modo 3D)")
+            raise HTTPException(409, f"El modelo 3D {nombre} no tiene análisis: analízalo en la pestaña «Análisis y diseño» (modo 3D)")
         if res:
             aj = _hermano3d(f, ".ajustes.json")
             modelos.append({"nombre": nombre, "resultado": res, "ajustes": leer(aj) or {},

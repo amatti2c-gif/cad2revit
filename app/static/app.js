@@ -1739,7 +1739,6 @@ $("#btn-ejecutar").addEventListener("click", () => intentar(async () => {
 // ------------------------------------------------------------------ corridas
 async function cargarCorridas(seleccionar) {
   estado.corridas = await api("GET", P("/corridas"));
-  pintarHistorial();
   const op = $(`#sel-proyecto option[value="${CSS.escape(estado.proyecto)}"]`);
   if (op) op.textContent = etiquetaProyecto(op.textContent.replace(/\s+\(\d+ corridas?\)$/, ""), estado.corridas.length);
   const hay = estado.corridas.length > 0;
@@ -2004,60 +2003,6 @@ function habilitarZoom(svg) {
 habilitarZoom($("#svg-resultado"));
 habilitarZoom($("#svg-plano"));
 habilitarZoom($("#est-planta"));
-
-// ------------------------------------------------------------------ historial
-function pintarHistorial() {
-  const tb = $("#tabla-historial tbody");
-  if (!estado.corridas.length) {
-    tb.replaceChildren(h("tr", {}, h("td", { colspan: 11, class: "tenue" }, "Sin corridas todavía.")));
-    return;
-  }
-  tb.replaceChildren(...estado.corridas.map((c, i) => {
-    const k = c.conteos || {};
-    const anterior = estado.corridas[i + 1];
-    const notas = h("input", { value: c.notas || "", placeholder: "qué cambió / qué falta" });
-    notas.addEventListener("change", () => intentar(async () => {
-      await api("PUT", P(`/corridas/${c.n}/notas`), { notas: notas.value });
-      c.notas = notas.value;
-      toast("Notas guardadas");
-    }));
-    return h("tr", {},
-      h("td", {}, h("strong", {}, c.n)),
-      h("td", {}, new Date(c.fecha).toLocaleString()),
-      h("td", {}, c.lod ?? "—"),
-      h("td", {}, c.ok ? h("span", { class: "estado-ok" }, "✔") : h("span", { class: "estado-error", title: c.error || "" }, "✖")),
-      h("td", {}, k.muros ?? "—"), h("td", {}, k.puertas != null ? k.puertas + k.ventanas : "—"),
-      h("td", {}, k.columnas ?? "—"), h("td", {}, k.vigas ?? "—"), h("td", {}, k.advertencias ?? "—"),
-      h("td", {}, notas),
-      h("td", {}, h("div", { class: "acciones" },
-        h("button", { class: "sec", onclick: () => intentar(async () => { await abrirCorrida(c.n); irA("resultado"); }) }, "Ver"),
-        anterior ? h("button", { class: "sec", onclick: () => intentar(() => comparar(anterior.n, c.n)) }, `Comparar con ${anterior.n}`) : null,
-        h("button", { class: "sec", title: "Devuelve los lineamientos a los usados en esta corrida", onclick: () => intentar(async () => {
-          if (!confirm(`¿Reemplazar los lineamientos actuales por los de la corrida ${c.n}?`)) return;
-          estado.sucio.clear();
-          await api("POST", P(`/corridas/${c.n}/restaurar`));
-          await cargarEntradas();
-          toast(`Lineamientos restaurados desde la corrida ${c.n}`);
-        }) }, "Restaurar"))));
-  }));
-}
-
-async function comparar(a, b) {
-  const r = await api("GET", P(`/corridas/${a}/comparar/${b}`));
-  $("#comparacion").classList.remove("oculto");
-  $("#tit-comparacion").textContent = `Corrida ${a} → corrida ${b}`;
-  const filas = Object.entries(r.conteos).filter(([, [x, y]]) => x !== y);
-  $("#cmp-conteos").replaceChildren(filas.length
-    ? h("table", { class: "tabla" }, h("thead", {}, h("tr", {}, h("th", {}, "Elemento"), h("th", {}, `#${a}`), h("th", {}, `#${b}`))),
-        h("tbody", {}, filas.map(([k, [x, y]]) => h("tr", {}, h("td", {}, k), h("td", {}, x ?? "—"), h("td", {}, y ?? "—")))))
-    : h("p", { class: "tenue" }, "Mismos conteos de elementos."));
-  const difs = Object.entries(r.diferencias);
-  $("#cmp-difs").replaceChildren(...(difs.length ? difs.map(([f, d]) => h("div", {}, h("h3", {}, f),
-    h("pre", { class: "dif" }, d.split("\n").map(l => h("span", { class: l.startsWith("+") ? "mas" : l.startsWith("-") ? "menos" : "" }, l + "\n")))))
-    : [h("p", { class: "tenue" }, "Los lineamientos no cambiaron entre estas corridas.")]));
-  $("#comparacion").scrollIntoView({ behavior: "smooth" });
-}
-$("#cerrar-comparacion").addEventListener("click", () => $("#comparacion").classList.add("oculto"));
 
 // ------------------------------------------------------------------ Análisis y diseño de ejes exportados desde Revit
 // (PyNite en la nube; SAP2000 con el agente local queda como borrador opcional)
@@ -2731,7 +2676,7 @@ $("#sap-borrador").addEventListener("toggle", ev => { if (ev.target.open) sapAge
 $("#btn-sap-nube").addEventListener("click", () => intentar(sapNube));
 
 
-// ------------------------------------------------------------------ Fundaciones (pestaña 7)
+// ------------------------------------------------------------------ Fundaciones (pestaña «Fundaciones»)
 const fun = { res: null };
 
 const fun3 = { activo: false, nombre: null, d: null, geo: null, cambios: {}, edicion: { eliminados: [], agregados: [] }, vista: null };
@@ -2982,7 +2927,7 @@ async function cargarFundacion3d() {
   const sel = $("#sel-m3d-fun");
   sel.replaceChildren(...(lista.length ? lista.map(e => h("option", { value: e.nombre },
     `${e.nombre.replace(/^3d-/, "")} · ${e.pilares} pilares, ${e.vigas} vigas${e.analizado ? " · analizado" : " · sin analizar"}`))
-    : [h("option", { value: "" }, "— sin modelos 3D: súbelos en la pestaña 6 (modo 3D) —")]));
+    : [h("option", { value: "" }, "— sin modelos 3D: súbelos en la pestaña «Análisis y diseño» (modo 3D) —")]));
   const n = fun3.nombre || m3d.nombre;
   if (lista.some(e => e.nombre === n)) sel.value = n;
   fun3.nombre = sel.value || null;
@@ -3013,7 +2958,7 @@ async function cargarFundacion3d() {
   try { funMostrar3d(await api("GET", P(`/modelos3d/${encodeURIComponent(fun3.nombre)}/fundacion`))); } catch { /* aún sin análisis */ }
 }
 async function funAnalizar3d() {
-  if (!fun3.nombre) throw new Error("Elige un modelo 3D (pestaña 6, modo 3D)");
+  if (!fun3.nombre) throw new Error("Elige un modelo 3D (pestaña «Análisis y diseño», modo 3D)");
   const nombre = fun3.nombre, R3 = resto => P(`/modelos3d/${encodeURIComponent(nombre)}${resto}`);
   const d0 = await api("GET", R3(""));
   const aj = d0.ajustes || {};
@@ -3387,7 +3332,7 @@ async function conAvance(p, rutaAvance, boton, tarea) {
 }
 
 async function funAnalizar() {
-  if (!sap.nombre) throw new Error("Elige un eje (pestaña 6)");
+  if (!sap.nombre) throw new Error("Elige un eje (pestaña «Análisis y diseño»)");
   await api("PUT", P(`/sap/${encodeURIComponent(sap.nombre)}/ajustes`), sapAjustes());
   const nombre = sap.nombre;
   // el eje sin análisis vigente: se analiza primero (con la barra de esta pestaña) y después la fundación
@@ -3397,7 +3342,7 @@ async function funAnalizar() {
     $("#fun-estado").textContent = "Analizando el eje (sus reacciones son las cargas de la fundación)…";
     const res = await conAvance("fun", P(`/sap/${encodeURIComponent(nombre)}/avance`), $("#btn-fundacion"),
       () => api("POST", P(`/sap/${encodeURIComponent(nombre)}/analizar`), sapAjustes()));
-    if (typeof sapMostrarNube === "function") try { sapMostrarNube(res); } catch { /* la pestaña 6 se actualiza al abrirla */ }
+    if (typeof sapMostrarNube === "function") try { sapMostrarNube(res); } catch { /* la pestaña «Análisis y diseño» se actualiza al abrirla */ }
   }
   $("#fun-estado").textContent = "Analizando la fundación…";
   const d = await conAvance("fun", P(`/sap/${encodeURIComponent(nombre)}/fundacion/avance`), $("#btn-fundacion"),
@@ -3790,7 +3735,7 @@ $("#inp-eje-sap").addEventListener("change", ev => intentar(async () => {
   await cargarSap(r.nombre);
 }));
 
-// ------------------------------------------------------------------ Modelo 3D (pestaña 6, modo 3D): elementos elegidos en Revit
+// ------------------------------------------------------------------ Modelo 3D (pestaña «Análisis y diseño», modo 3D): elementos elegidos en Revit
 const m3d = { activo: false, nombre: null, modelo: null, vista: null, res: null, vigente: false, modo: "elementos",
   opciones: { excluir: [], apoyos: {}, l_fuera: {}, apoyos_nudo: {}, uniones: {} } };
 const M3D_APOYO_COLOR = { empotrado: "#1b6e20", rotula: "#1f4e9c", deslizante: "#c06000", x: "#7a3fb0" };
@@ -4044,7 +3989,7 @@ function m3dTabla() {
   const excl = new Set(op.excluir.map(String)), sin = new Set(v.sin_apoyo || []), auto = new Set(v.excluidos_auto || []);
   const largo = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], (b[2] ?? 0) - (a[2] ?? 0)).toFixed(2);
   const chk = id => h("input", { type: "checkbox", checked: !excl.has(id) || null, onchange: () => intentar(() => m3dAlternar(id)) });
-  const estadoTxt = id => excl.has(id) ? "excluido" : sin.has(id) ? "sin apoyo (no se modela)" : auto.has(id) ? "costanera (pestaña 8)" : "";
+  const estadoTxt = id => excl.has(id) ? "excluido" : sin.has(id) ? "sin apoyo (no se modela)" : auto.has(id) ? "costanera (pestaña «Elementos secundarios»)" : "";
   const sel = (valor, ops, cambio) => h("select", { onchange: ev => intentar(() => cambio(ev.target.value)) },
     ...ops.map(([v_, t]) => h("option", { value: v_, selected: v_ === valor || null }, t)));
   const baseOps = [["", "por defecto"], ["rotula", "fija (rotulada)"], ["empotrado", "empotrada"], ["deslizante", "deslizante"]];
@@ -4252,7 +4197,7 @@ $$("[data-sap]").forEach(el => el.addEventListener("change", () => {
 try { if (localStorage.getItem("c2r-sap-dim") === "3d") m3dModo(true, false); } catch {}
 
 
-// ------------------------------------------------------------------ Elementos secundarios: costaneras (pestaña 8)
+// ------------------------------------------------------------------ Elementos secundarios: costaneras (pestaña «Elementos secundarios»)
 const cos = { nombre: null, datos: null, res: null, sel: null, ids: new Set(), apoyosEd: {} };
 const colorFU = r => r == null ? "#1f4e9c" : r > 1 ? "#b00020" : r > 0.7 ? "#e0a000" : "#1b6e20";
 
@@ -4795,7 +4740,7 @@ $("#inp-costaneras").addEventListener("change", ev => intentar(async () => {
 }));
 $$("[data-cos]").forEach(el => { el.dataset.defecto = el.value; });
 
-// ------------------------------------------------------------------ Memoria de cálculo (pestaña 9)
+// ------------------------------------------------------------------ Memoria de cálculo (pestaña «Memoria de cálculo»)
 const mc = { cfg: null, opciones: null, ejes: new Set(), techos: new Set(), modelos3d: new Set(), sinFundacion: new Set() };
 
 async function cargarMemoria() {
@@ -4854,15 +4799,15 @@ function mcFuentes() {
   $("#mc-modelos3d").replaceChildren(...(m3.length ? m3.map(m => item(mc.modelos3d, m.nombre, m.analizado,
     m.analizado ? `· analizado ${fecha(m.fecha)} · ${m.elementos} elementos de acero` +
       (m.razon_max != null ? ` (razón máx. ${m.razon_max.toFixed(2)})` : "") +
-      (m.fundacion ? ` · ${m.n_fundaciones} fundación(es) analizada(s)` : " · sin fundación analizada (pestaña 7)")
-      : "· sin análisis (pestaña 6, modo 3D)", m.analizado && m.fundacion, m.titulo || m.nombre))
+      (m.fundacion ? ` · ${m.n_fundaciones} fundación(es) analizada(s)` : " · sin fundación analizada (pestaña «Fundaciones»)")
+      : "· sin análisis (pestaña «Análisis y diseño», modo 3D)", m.analizado && m.fundacion, m.titulo || m.nombre))
     : [h("span", { class: "tenue" }, "No hay modelos 3D: expórtalos desde Revit con «Modelo 3D a análisis».")]));
   $("#mc-ejes").replaceChildren(...(c.ejes.length ? c.ejes.map(e => item(mc.ejes, e.nombre, e.analizado,
-    e.analizado ? `· analizado ${fecha(e.fecha)}${e.vigente ? "" : " (versión anterior: vuelve a analizar)"}${e.fundacion ? " · con fundación" : " · sin fundación"}` : "· sin análisis (pestaña 6)",
+    e.analizado ? `· analizado ${fecha(e.fecha)}${e.vigente ? "" : " (versión anterior: vuelve a analizar)"}${e.fundacion ? " · con fundación" : " · sin fundación"}` : "· sin análisis (pestaña «Análisis y diseño»)",
     e.analizado && e.fundacion))
     : [h("span", { class: "tenue" }, "No hay ejes: expórtalos desde Revit con «Eje a análisis».")]));
   $("#mc-techos").replaceChildren(...(c.techos.length ? c.techos.map(t => item(mc.techos, t.nombre, t.verificado,
-    t.verificado ? `· ${t.n} costanera(s) verificada(s) ${fecha(t.fecha)}` : "· sin verificar (pestaña 8)"))
+    t.verificado ? `· ${t.n} costanera(s) verificada(s) ${fecha(t.fecha)}` : "· sin verificar (pestaña «Elementos secundarios»)"))
     : [h("span", { class: "tenue" }, "No hay techos: expórtalos desde Revit con «Costaneras a análisis».")]));
   const nFun = [...mc.cfg.ejes.filter(e => mc.ejes.has(e.nombre) && e.fundacion), ...m3.filter(m => mc.modelos3d.has(m.nombre) && m.fundacion)]
     .filter(x => !mc.sinFundacion.has(x.nombre)).length;
@@ -4897,7 +4842,7 @@ function mcCapitulos() {
       h("label", { class: "mc-cap-tit" }, h("input", { type: "checkbox", checked: o.incluir,
         onchange: ev => { o.incluir = ev.target.checked; mcCapitulos(); } }),
         ` ${entra && cap.clave !== "firma" ? n + ". " : ""}${cap.titulo}`,
-        aplica(cap.clave) ? "" : h("span", { class: "tenue" }, cap.clave === "fundacion" ? " — ninguna modelación elegida tiene su fundación (pestaña 7)" :
+        aplica(cap.clave) ? "" : h("span", { class: "tenue" }, cap.clave === "fundacion" ? " — ninguna modelación elegida tiene su fundación (pestaña «Fundaciones»)" :
           cap.clave === "costaneras" ? " — no hay techos elegidos" : cap.clave === "madera" ? " — no hay ejes elegidos" : " — no hay ejes ni modelos 3D elegidos")),
       cap.detalles.length ? h("div", { class: "mc-det" }, ...cap.detalles.map(d => h("label", {},
         h("input", { type: "checkbox", checked: o[d.clave] !== false, disabled: !o.incluir, onchange: ev => { o[d.clave] = ev.target.checked; } }),
@@ -5160,7 +5105,7 @@ const COMUNAS = {
 })();
 
 
-// ------------------------------------------------------------------ pestaña 10: planos A1 desde un IFC de Bonsai
+// ------------------------------------------------------------------ pestaña «Planos IFC»: planos A1 desde un IFC de Bonsai
 const pifc = { estado: null, cfg: null, tGuardar: null, tAvance: null, malla: null, mallaDe: null, visibles: null };
 const PIFC_OPC = [["ejes", "Ejes con burbuja"], ["cotas", "Cotas entre ejes / de detalle"], ["niveles", "Niveles (elevaciones y cortes)"],
   ["etiquetas", "Etiquetas de elementos"], ["solo_ejes_con_pilares", "Solo ejes principales (con pilares)"],
@@ -5340,7 +5285,7 @@ function pifcCampos() {
   if (tipo === "bonsai") c.push(sel("pifc-n-cam", "Cámara", inf.camaras.map(k => [k.nombre, `${k.nombre} (${k.escala})`])));
   if (tipo === "armadura") c.push((pifc.armaduras || []).length
     ? sel("pifc-n-arm", "Sección de fundación", pifc.armaduras.map(a => [a.fuente, a.nombre]))
-    : h("p", { class: "tenue" }, "No hay fundaciones analizadas en la pestaña 7 (modelos 3D o ejes)."));
+    : h("p", { class: "tenue" }, "No hay fundaciones analizadas en la pestaña «Fundaciones» (modelos 3D o ejes)."));
   $("#pifc-n-campos").replaceChildren(...c);
   const las = pifc.cfg?.laminas || [];
   const ls = $("#pifc-n-lamina"), ant = ls.value;
@@ -5360,7 +5305,7 @@ function pifcNuevaVista() {
   if (tipo === "bonsai") v.camara = val("pifc-n-cam");
   const arm = (pifc.armaduras || []).find(a => a.fuente === val("pifc-n-arm"));
   if (tipo === "armadura") {
-    if (!arm) throw new Error("No hay secciones de fundación analizadas en la pestaña 7");
+    if (!arm) throw new Error("No hay secciones de fundación analizadas en la pestaña «Fundaciones»");
     v.fuente = arm.fuente; v.elemento = arm.elemento;
   }
   if (+val("pifc-n-escala") > 0) v.escala = +val("pifc-n-escala");
@@ -5537,7 +5482,7 @@ $("#inp-pifc")?.addEventListener("change", ev => intentar(async () => {
 }));
 
 
-// ------------------------------------------------------------------ pestaña 7: placas base y pernos de anclaje
+// ------------------------------------------------------------------ pestaña «Placas base»: placas base y pernos de anclaje
 const pb = { fuentes: [], datos: null, res: null, sel: new Set(), elegida: null, horm: {}, ref: null, activa: null, t: null,
   defecto: {}, parSec: {} };
 const pbKey = f => `${f.tipo}/${encodeURIComponent(f.nombre)}`;
@@ -5548,11 +5493,11 @@ async function cargarPlacas() {
   pb.fuentes = await api("GET", P("/placas"));
   const sel = $("#pb-fuente"), ant = sel.value;
   sel.replaceChildren(...(pb.fuentes.length ? pb.fuentes.map((f, i) => h("option", { value: i, disabled: !f.analizado },
-    `${f.titulo}${f.analizado ? "" : " (sin analizar)"}${f.guardado ? " · con placas" : ""}`)) : [h("option", { value: "" }, "No hay modelos en la pestaña 6")]));
+    `${f.titulo}${f.analizado ? "" : " (sin analizar)"}${f.guardado ? " · con placas" : ""}`)) : [h("option", { value: "" }, "No hay modelos en la pestaña «Análisis y diseño»")]));
   const primero = pb.fuentes.findIndex(f => f.analizado);
   sel.value = ant && pb.fuentes[+ant]?.analizado ? ant : (primero >= 0 ? primero : "");
   if (sel.value !== "") await pbCargarPilares();
-  else $("#pb-estado").textContent = "Analiza un modelo (3D o eje) en la pestaña 6: sus reacciones son las cargas de las placas base.";
+  else $("#pb-estado").textContent = "Analiza un modelo (3D o eje) en la pestaña «Análisis y diseño»: sus reacciones son las cargas de las placas base.";
 }
 $("#pb-fuente")?.addEventListener("change", () => intentar(pbCargarPilares));
 $("#btn-pb-cargar")?.addEventListener("click", () => intentar(pbCargarPilares));
@@ -5577,7 +5522,7 @@ async function pbCargarPilares() {
   pb.horm = JSON.parse(JSON.stringify(gu?.hormigon || {}));
   pb.ref = pbPorSeccion(d.pilares)[0]?.[1][0]?.nudo || null;
   pbFormDeSeccion();
-  if (!d.con_fundacion) $("#pb-estado").textContent += " · sin fundaciones en la pestaña 8: el hormigón sale de los parámetros (o escríbelo en la tabla)";
+  if (!d.con_fundacion) $("#pb-estado").textContent += " · sin fundaciones en la pestaña «Fundaciones»: el hormigón sale de los parámetros (o escríbelo en la tabla)";
   pbTablaPilares();
   pbPredim();
   pb.res = d.guardado;

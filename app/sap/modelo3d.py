@@ -1,4 +1,4 @@
-"""Modelo 3D para análisis y diseño (pestaña 6, modo 3D): los elementos que se seleccionan en Revit con el botón
+"""Modelo 3D para análisis y diseño (pestaña «Análisis y diseño», modo 3D): los elementos que se seleccionan en Revit con el botón
 «Modelo 3D a análisis» (pilares, vigas y diagonales de acero, y muros), con la misma estructura que el modelo 2D de un
 eje: muros de marco plataforma como láminas con la rigidez del Manual (Ec. 2.22), mallados en su propio plano con la
 misma rutina del 2D; cargas NCh1537 / NCh432 / NCh433:2026; combinaciones NCh3171; análisis con PyNite (estático y
@@ -287,7 +287,7 @@ def mallar3d(datos: dict, pm: ParametrosMuroMadera | None = None, *, malla: floa
     for e in pilares + vigas:
         original[str(e.get("grupo") or e.get("id"))].append((np.array(e["p0"], float), np.array(e["p1"], float)))
     if mod.excluidos_auto:
-        mod.avisos.append(f"{len(mod.excluidos_auto)} costanera(s) de sistemas de vigas no se modelan (se verifican en la pestaña 8)")
+        mod.avisos.append(f"{len(mod.excluidos_auto)} costanera(s) de sistemas de vigas no se modelan (se verifican en la pestaña «Elementos secundarios»)")
     # Regla general (como los «offsets» rígidos de SAP2000): cada barra CONSERVA su eje de Revit. Para llegar a otro elemento
     # su extremo solo se alarga o acorta por su propio eje; si aún queda a un lado, se une con un enlace rígido corto.
     enlaces = []

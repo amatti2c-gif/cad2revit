@@ -31,13 +31,12 @@
     <button data-tab="legos">2 · Legos</button>
     <button data-tab="estructura">3 · Estructuración</button>
     <button data-tab="resultado">4 · Resultado</button>
-    <button data-tab="historial">5 · Historial</button>
-    <button data-tab="sap">6 · Análisis y diseño</button>
-    <button data-tab="placas">7 · Placas base</button>
-    <button data-tab="fundaciones">8 · Fundaciones</button>
-    <button data-tab="secundarios">9 · Elementos secundarios</button>
-    <button data-tab="memoria">10 · Memoria de cálculo</button>
-    <button data-tab="planosifc">11 · Planos IFC</button>
+    <button data-tab="sap">5 · Análisis y diseño</button>
+    <button data-tab="placas">6 · Placas base</button>
+    <button data-tab="fundaciones">7 · Fundaciones</button>
+    <button data-tab="secundarios">8 · Elementos secundarios</button>
+    <button data-tab="memoria">9 · Memoria de cálculo</button>
+    <button data-tab="planosifc">10 · Planos IFC</button>
     <span id="badge-errores" class="badge oculto" hidden></span>
   </nav>
 
@@ -522,12 +521,12 @@
           <span class="acciones"><select id="pb-fuente"></select>
             <button class="sec" id="btn-pb-cargar">Cargar pilares</button></span></div>
         <p class="tenue">Diseño de las placas base de los pilares y sus pernos de anclaje con las reacciones de los apoyos y las
-          combinaciones del análisis de la pestaña 6, según la <strong>AISC Design Guide 1, 3.ª edición</strong> (capítulo 4:
+          combinaciones del análisis de la pestaña «Análisis y diseño», según la <strong>AISC Design Guide 1, 3.ª edición</strong> (capítulo 4:
           aplastamiento, placa con momento chico o grande, tracción y flexión, flexión biaxial, corte) y el
           <strong>ACI 318-19, capítulo 17</strong> (acero de los pernos, arranque del hormigón, extracción, desprendimiento lateral,
           corte hacia el borde, pryout e interacción). Las combinaciones con sismo se expanden en ±EX ±0,3EY ±0,3EZ y reducen a
           0,75 las resistencias del hormigón en tracción (ACI 17.10.5.4). Lo que se deja en 0 se dimensiona solo.
-          El hormigón bajo cada pilar (dado, pedestal, zapata o viga de fundación) se lee de la pestaña 8 y se puede
+          El hormigón bajo cada pilar (dado, pedestal, zapata o viga de fundación) se lee de la pestaña «Fundaciones» y se puede
           cambiar en la tabla: con él la placa se predimensiona para que quepa (50 mm libres al borde) y el anclaje para su alto.</p>
         <div id="pb-estado" class="tenue"></div>
       </div>
@@ -550,9 +549,9 @@
             <div class="mc-sub">Hormigón</div>
             <label>f'c (MPa) <input data-pb="fc" type="number" step="1"></label>
             <label>Hormigón agrietado <select data-pb="agrietado"><option value="true">sí (ψc = 1,0)</option><option value="false">no</option></select></label>
-            <label title="Solo para los pilares sin fundación en la pestaña 8">Sin fundación: hormigón Px (mm; 0 = placa + 300) <input data-pb="pedestal_x" type="number" step="10"></label>
-            <label title="Solo para los pilares sin fundación en la pestaña 8">Sin fundación: hormigón Py (mm; 0 = placa + 300) <input data-pb="pedestal_y" type="number" step="10"></label>
-            <label title="Solo para los pilares sin fundación en la pestaña 8">Sin fundación: alto del hormigón (mm) <input data-pb="pedestal_alto" type="number" step="10"></label>
+            <label title="Solo para los pilares sin fundación en la pestaña «Fundaciones»">Sin fundación: hormigón Px (mm; 0 = placa + 300) <input data-pb="pedestal_x" type="number" step="10"></label>
+            <label title="Solo para los pilares sin fundación en la pestaña «Fundaciones»">Sin fundación: hormigón Py (mm; 0 = placa + 300) <input data-pb="pedestal_y" type="number" step="10"></label>
+            <label title="Solo para los pilares sin fundación en la pestaña «Fundaciones»">Sin fundación: alto del hormigón (mm) <input data-pb="pedestal_alto" type="number" step="10"></label>
             <label>Mortero de nivelación (mm; 0 = sin mortero) <input data-pb="mortero" type="number" step="5"></label>
             <div class="mc-sub">Placa</div>
             <label>Fy de la placa (MPa) <select data-pb="fy_placa"><option value="250">A36 (250)</option><option value="270">A270ES (270)</option><option value="345">A572 Gr.50 (345)</option></select></label>
@@ -589,7 +588,7 @@
       <div class="panel">
         <div class="panel-tit"><span>Fundación corrida del eje</span>
           <span class="acciones"><button class="pri" id="btn-fundacion">▶ Analizar y diseñar la fundación</button></span></div>
-        <p class="tenue">Usa las reacciones de los apoyos del análisis del eje (pestaña 6) por estado de carga. La fundación
+        <p class="tenue">Usa las reacciones de los apoyos del análisis del eje (pestaña «Análisis y diseño») por estado de carga. La fundación
           es una viga continua (pedestal sobre zapata) apoyada en resortes que solo trabajan en compresión: se verifica la
           presión de contacto, el % del área en compresión (≥ 80 %, NCh433:2026 7.2.1) y el deslizamiento con las
           combinaciones de servicio, y se diseñan la zapata como viga de fundación y el pedestal como muro (ACI 318-19)
@@ -995,7 +994,7 @@
         <p class="tenue">Láminas A1 de estructuras dibujadas desde el modelo IFC con ifcopenshell (sin Blender ni Revit): plantas de
           niveles, elevaciones, cortes por eje, vista 3D y detalles en planta y en sección, con ejes y sus burbujas, cotas encadenadas
           y totales, niveles y etiquetas de los perfiles. Las láminas se proponen por cada estructura del modelo (y con sus dibujos, si el IFC viene de Bonsai); puedes agregar o
-          quitar vistas y láminas. El rótulo usa el logo y los datos de la empresa (pestaña 9).</p>
+          quitar vistas y láminas. El rótulo usa el logo y los datos de la empresa (pestaña «Memoria de cálculo»).</p>
         <div id="pifc-info" class="tenue">Sin modelo IFC.</div>
         <div id="pifc-avance" class="sap-avance oculto"><div class="sap-avance-barra"><div id="pifc-avance-relleno" class="relleno-avance"></div></div>
           <span id="pifc-avance-txt"></span></div>
@@ -1075,7 +1074,7 @@
                 <option value="planta">Planta de nivel</option><option value="elevacion">Elevación</option>
                 <option value="corte">Corte / elevación de eje</option><option value="3d">Vista 3D</option>
                 <option value="detalle_planta">Detalle en planta</option><option value="detalle_seccion">Detalle en sección</option>
-                <option value="armadura">Detalle de armaduras (pestaña 7)</option>
+                <option value="armadura">Detalle de armaduras (pestaña «Fundaciones»)</option>
                 <option value="bonsai">Vista de Bonsai (del IFC)</option></select></label>
               <div id="pifc-n-campos" class="sap-form"></div>
               <label>Nombre <input id="pifc-n-nombre" placeholder="automático"></label>
@@ -1097,19 +1096,6 @@
       </div>
     </section>
 
-    <!-- ======================= HISTORIAL ======================= -->
-    <section id="tab-historial" class="tab">
-      <div class="tabla-wrap"><table class="tabla" id="tabla-historial">
-        <thead><tr><th>#</th><th>Fecha</th><th>LOD</th><th>Estado</th><th>Muros</th><th>Aberturas</th>
-          <th>Columnas</th><th>Vigas</th><th>Advert.</th><th>Notas</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table></div>
-      <div id="comparacion" class="panel oculto">
-        <div class="panel-tit"><span id="tit-comparacion"></span><button class="sec" id="cerrar-comparacion">Cerrar</button></div>
-        <div id="cmp-conteos"></div>
-        <div id="cmp-difs"></div>
-      </div>
-    </section>
   </main>
 
   <dialog id="dlg-nuevo">
@@ -1145,7 +1131,6 @@
         <li>En Revit abre un proyecto desde tu plantilla (con familias de puertas, ventanas, columnas y vigas cargadas).</li>
         <li>Pestaña <strong>cad2revit → Construir modelo</strong> y elige el JSON.</li>
         <li>Revisa el informe y guarda con <strong>Archivo → Guardar como</strong> (.rvt) donde quieras.</li>
-        <li>Anota en el Historial lo que haya que mejorar y vuelve a iterar.</li>
       </ol>
       <div class="acciones"><button class="pri">Entendido</button></div>
     </form>

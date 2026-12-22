@@ -557,7 +557,7 @@ def observaciones(ejes: list[dict], techos: list[dict], caps: dict, modelos: lis
             malos = [c for c in r.get("costaneras") or [] if (c.get("FU") or 0) > 1]
             if malos:
                 obs.append(("Costaneras que no cumplen", f"{len(malos)} costanera(s) con FU > 1 (máx. {f(max(c['FU'] for c in malos))}): "
-                            f"usa «Iterar la sección» en la pestaña 8."))
+                            f"usa «Iterar la sección» en la pestaña «Elementos secundarios»."))
             editadas = [k for k, v in ((r.get("parametros") or {}).get("apoyos_editados") or {}).items() if v.get("quitar") or v.get("agregar")]
             if editadas:
                 obs.append(("Apoyos de costaneras cambiados a mano",

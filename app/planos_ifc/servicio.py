@@ -200,17 +200,17 @@ def _clave(d: Path, v: dict, op: dict) -> str:
     return hashlib.sha1(txt.encode()).hexdigest()[:20]
 
 
-RESOLVER_ARMADURA = None              # (carpeta del proyecto, fuente) → geometría y armaduras de la pestaña 7
+RESOLVER_ARMADURA = None              # (carpeta del proyecto, fuente) → geometría y armaduras de la pestaña «Fundaciones»
 
 
 def _detalle_armadura(d: Path, v: dict) -> dict:
     from . import detalle_armadura
     if RESOLVER_ARMADURA is None or not v.get("fuente"):
-        raise ValueError("Elige la sección de fundación (pestaña 7)")
+        raise ValueError("Elige la sección de fundación (pestaña «Fundaciones»)")
     try:
         fp = RESOLVER_ARMADURA(d, v["fuente"])
     except (IndexError, KeyError, OSError) as e:
-        raise ValueError(f"La sección de fundación ya no existe en la pestaña 7 ({e})")
+        raise ValueError(f"La sección de fundación ya no existe en la pestaña «Fundaciones» ({e})")
     esc = int(v.get("escala") or 10)
     titulo = v.get("nombre") or "DETALLE DE ARMADURAS"
     op = v.get("opciones") or {}
@@ -239,7 +239,7 @@ def vista_en_cache(d: Path, v: dict, opciones: dict | None = None) -> dict | Non
 
 def dibujar_vista(d: Path, v: dict, opciones: dict | None = None) -> dict:
     """Vista dibujada (con caché en ifc/vistas): {svg, ancho_mm, alto_mm, escala, info}."""
-    if v.get("tipo") == "armadura":                       # no usa el IFC: siempre con los datos vigentes de la pestaña 7
+    if v.get("tipo") == "armadura":                       # no usa el IFC: siempre con los datos vigentes de la pestaña «Fundaciones»
         return _detalle_armadura(d, v)
     if not ruta_ifc(d).is_file():
         raise ValueError("Sube primero el modelo IFC")

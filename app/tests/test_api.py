@@ -769,7 +769,7 @@ def test_planos_ifc(cliente, tmp_path):
 
 
 def test_planos_ifc_detalle_armaduras_y_rotulo(cliente):
-    """Detalle de armaduras desde los datos de la pestaña 7 y lámina con el rótulo de la oficina (logo, firma, notas)."""
+    """Detalle de armaduras desde los datos de la pestaña «Fundaciones» y lámina con el rótulo de la oficina (logo, firma, notas)."""
     pytest.importorskip("cairosvg")
     from app.planos_ifc import detalle_armadura, lamina
     from app.planos_ifc.titulos import MARCA_NUMERO
@@ -787,7 +787,7 @@ def test_planos_ifc_detalle_armaduras_y_rotulo(cliente):
     assert ">1<" in svg and ">2<" in svg and MARCA_NUMERO not in svg            # vistas numeradas
     assert "NOTAS GENERALES PARA ESTRUCTURAS METÁLICAS" in svg and "NOTA 1:" in svg and "Dirección: Calle 1" in svg
     assert svg.count("data:image/png;base64") == 2 and inf["escala"] == "1 : 10"
-    # la API: lista de secciones de la pestaña 7 (vacía en un proyecto nuevo) y error claro sin sección
+    # la API: lista de secciones de la pestaña «Fundaciones» (vacía en un proyecto nuevo) y error claro sin sección
     pid = _crear(cliente, ejemplo=False)
     assert cliente.get(f"/api/proyectos/{pid}/ifc/armaduras").json() == []
     r = cliente.post(f"/api/proyectos/{pid}/ifc/vista", json={"vista": {"tipo": "armadura", "fuente": "m3d|no-existe#0"}})

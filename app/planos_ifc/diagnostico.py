@@ -353,7 +353,7 @@ def diagnosticar(f, cj: dict, est: list, convertido_desde: str | None = None) ->
                   f"{_pl(len(pernos), 'perno', 'pernos')} en el modelo." if pernos else "No hay pernos (IfcMechanicalFastener): los detalles salen sin pernos."))
     out.append(_r("3.8", 3, "Armaduras modeladas", "ok" if barras else "info",
                   f"{_pl(len(barras), 'barra', 'barras')} de refuerzo: se dibujan en los detalles." if barras else
-                  "No hay barras en el modelo: los detalles de armaduras salen del cálculo de fundaciones de la app (pestaña 7)."))
+                  "No hay barras en el modelo: los detalles de armaduras salen del cálculo de fundaciones de la app (pestaña «Fundaciones»)."))
     zap = f.by_type("IfcFooting")
     out.append(_r("3.9", 3, "Fundaciones como piezas separadas", "ok" if zap else "falta",
                   f"{_pl(len(zap), 'fundación modelada', 'fundaciones modeladas')} como pieza propia." if zap else

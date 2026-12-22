@@ -1,4 +1,4 @@
-// Visor 3D del modelo de análisis (pestaña 6, modo 3D): barras, láminas de los muros, apoyos, elementos excluidos
+// Visor 3D del modelo de análisis (pestaña «Análisis y diseño», modo 3D): barras, láminas de los muros, apoyos, elementos excluidos
 // (fantasmas) y deformadas. Análisis (x, y, z) con z vertical -> three (x, z, -y). Clic en un elemento: onClick(origen).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";

@@ -1,4 +1,4 @@
-// Vista preliminar del modelo IFC (pestaña 10): malla liviana del servidor coloreada por estructura independiente.
+// Vista preliminar del modelo IFC (pestaña «Planos IFC»): malla liviana del servidor coloreada por estructura independiente.
 // IFC (x, y, z) -> three (x, z, -y).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
